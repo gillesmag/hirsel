@@ -434,8 +434,8 @@ public struct ClientState: Sendable {
             }
             let work = mapped.reduce(fates.count) { count, group in
                 switch group {
-                case let .complete(_, _, rows): return count + 1 + rows.count
-                case let .delta(_, _, rows, events): return count + 1 + rows.count + events.count
+                case let .complete(_, _, rows, _): return count + 1 + rows.count
+                case let .delta(_, _, rows, events, _): return count + 1 + rows.count + events.count
                 }
             }
             try enqueue(.batch(PublishedBatch(version: version, groups: mapped, fates: fates)),
@@ -661,13 +661,36 @@ public struct ClientState: Sendable {
 
     private func wireID(_ group: Group) -> UInt32 {
         switch group {
-        case let .complete(wire, _, _), let .delta(wire, _, _, _): return wire
+        case let .complete(wire, _, _, _), let .delta(wire, _, _, _, _): return wire
+        }
+    }
+
+    // A group's boundaries name each slot once, and a covered slot's spans are nonempty,
+    // ascending and disjoint (RUNNER-SPEC §3 Coverage).
+    private static func validCovers(_ covers: [SlotCover]) -> Bool {
+        guard Set(covers.map(\.slot)).count == covers.count else { return false }
+        return covers.allSatisfy { entry in
+            guard case let .covered(spans, _) = entry.cover else { return true }
+            var floor: Data?, open = false
+            for (index, span) in spans.enumerated() {
+                if open { return false }
+                if index > 0 {
+                    guard let lo = span.lo, let floor, !lo.lexicographicallyPrecedes(floor) else { return false }
+                }
+                if let lo = span.lo, let hi = span.hi, !lo.lexicographicallyPrecedes(hi) { return false }
+                if let hi = span.hi { floor = hi } else { open = true }
+            }
+            return true
         }
     }
 
     private mutating func apply(_ group: Group, roomGrants: inout [Int: Data]) throws -> Group? {
         switch group {
-        case let .complete(wire, value, rows):
+        case let .complete(_, _, _, covers), let .delta(_, _, _, _, covers):
+            guard Self.validCovers(covers) else { throw HirselCodecError.invalidTag }
+        }
+        switch group {
+        case let .complete(wire, value, rows, covers):
             guard let index = try subscription(wire) else { return nil }
             let sub = subscriptions[index]
             let entry = place.entries[sub.entry]
@@ -678,8 +701,8 @@ public struct ClientState: Sendable {
             }
             subscriptions[index].established = true
             if entry.kind == .room { roomGrants[index] = value }
-            return .complete(sub.handle, value, rows)
-        case let .delta(wire, value, rows, events):
+            return .complete(sub.handle, value, rows, covers)
+        case let .delta(wire, value, rows, events, covers):
             guard let index = try subscription(wire) else { return nil }
             let sub = subscriptions[index]
             let entry = place.entries[sub.entry]
@@ -694,7 +717,7 @@ public struct ClientState: Sendable {
                 try validate(event.payload)
                 previous = event.order
             }
-            return .delta(sub.handle, value, rows, events)
+            return .delta(sub.handle, value, rows, events, covers)
         }
     }
 

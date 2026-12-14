@@ -5,13 +5,16 @@ import { ClientError } from './client-api.js';
 /**
  * @import {BatchFrame, Proof, Sub, Subscription, SubscriptionCodec} from './image.js'
  */
-import { commitImage, foldGroups, rawSubscription, stageImageValue, subscriptionHandle } from './image.js';
+import { commitImage, foldGroups, groupCovers, rawSubscription, stageImageValue, subscriptionHandle } from './image.js';
 /**
  * @import {FindWant} from './bindings.js'
  */
 import { copyWant } from './bindings.js';
 /**
  * @import {Content} from './publication.js'
+ */
+/**
+ * @import {Cover} from './cover.js'
  */
 /**
  * @import {Messages, LiveLink, LiveRoom, RoomCodec, RoomHandlers} from './room.js'
@@ -64,7 +67,7 @@ export class Subscriptions {
     stage(frame) {
         const [version, , , groups] = frame.values;
         /**
-         * @type {{sub: Sub; wire: number; edit: ReturnType<typeof stageImageValue>}[]}
+         * @type {{sub: Sub; wire: number; edit: ReturnType<typeof stageImageValue>; replaced: boolean; covers: Map<number, Cover>}[]}
          */
         const edits = [];
         /**
@@ -86,6 +89,8 @@ export class Subscriptions {
             const sub = this.instances.get(wire);
             if (!sub)
                 continue;
+            if (!groupCovers(group))
+                return;
             if (group.tag === 'Complete') {
                 initialized.add(sub);
             }
@@ -126,7 +131,8 @@ export class Subscriptions {
             const sub = this.instances.get(group.sub);
             if (!sub)
                 continue;
-            edits.push({ sub, wire: group.sub, edit: stageImageValue(sub.codec, sub.image, group, group.replaced, group.value) });
+            edits.push({ sub, wire: group.sub, edit: stageImageValue(sub.codec, sub.image, group, group.replaced, group.value),
+                replaced: group.replaced, covers: group.covers });
         }
         events.sort((a, b) => a.occurrence.order - b.occurrence.order || a.wire - b.wire);
         const mapped = accepted.map((/**
@@ -136,11 +142,11 @@ export class Subscriptions {
             ? { tag: 'Complete', values: [(/**
                      * @type {Sub}
                      */
-                    (this.instances.get(group.values[0]))).handle, group.values[1], group.values[2]] }
+                    (this.instances.get(group.values[0]))).handle, group.values[1], group.values[2], group.values[3]] }
             : { tag: 'Delta', values: [(/**
                      * @type {Sub}
                      */
-                    (this.instances.get(group.values[0]))).handle, group.values[1], group.values[2], group.values[3]] }));
+                    (this.instances.get(group.values[0]))).handle, group.values[1], group.values[2], group.values[3], group.values[4]] }));
         return { edits, groups: mapped, completes: initialized, events: events.map(({ handle, occurrence }) => ({ handle, occurrence })) };
     }
     /**
@@ -159,11 +165,12 @@ export class Subscriptions {
          * @type {Sub[]}
          */
         const subs = [];
-        for (const { sub, wire, edit } of batch.edits) {
+        for (const { sub, wire, edit, replaced, covers } of batch.edits) {
             if (sub.wireId !== wire)
                 continue;
             // The instance's first group is a Complete, which replaces a restored image from empty.
             sub.restored = sub.restorable = false;
+            sub.cover = replaced ? covers : new Map([...sub.cover ?? [], ...covers]);
             content.push({ handle: sub.handle, change: commitImage(sub, edit) });
             subs.push(sub);
             const raw = edit.value?.raw;
@@ -214,6 +221,15 @@ export class Subscriptions {
             else if (round && !sub.due && sub.proof)
                 sub.proof = progress;
         }
+    }
+    /**
+     * @param {bigint} queue
+     * @returns {void}
+     */
+    undecided(queue) {
+        for (const sub of this.entries)
+            if (sub.proof && !sub.proof.has(queue))
+                sub.proof = new Map(sub.proof).set(queue, null);
     }
     /**
      * @param {readonly Part[]} parts
@@ -282,6 +298,7 @@ export class Subscriptions {
         }
         sub.restorable = false;
         sub.restored = true;
+        sub.cover = undefined;
         return { handle: sub.handle, change: commitImage(sub, edit) };
     }
     /**
@@ -403,7 +420,7 @@ export class Subscriptions {
                 // A Gap invalidates a restored image like any other, and none is restored in its place.
                 sub.restored = sub.restorable = false;
             }
-            sub.image = sub.proof = undefined;
+            sub.image = sub.proof = sub.cover = undefined;
             sub.due = false;
             sub.wireId = undefined;
         }
@@ -420,7 +437,7 @@ export class Subscriptions {
             this.instances.delete(sub.wireId);
         sub.active = false;
         sub.wireId = undefined;
-        sub.image = sub.proof = undefined;
+        sub.image = sub.proof = sub.cover = undefined;
         this.entries.delete(sub);
         this.rooms.get(sub)?.drop();
         this.rooms.delete(sub);

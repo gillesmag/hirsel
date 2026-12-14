@@ -103,11 +103,11 @@ function sseBatch(binding, envelope, initialized, {httpVersion, batchGroups, com
       return {slot, key: binding.keys[slot].encode(row.key), value: row.present
         ? {tag: 'Some', value: binding.rows[slot].encode(row.value)} : {tag: 'None'}};
     });
-    if (complete) return {tag: 'Complete', values: [0, binding.value.encode(decoded.value), rows]};
+    if (complete) return {tag: 'Complete', values: [0, binding.value.encode(decoded.value), rows, []]};
     /** @type {import('./protocol/codec.js').Option<Uint8Array>} */
     const value = own(decoded, 'value') ? {tag: 'Some', value: binding.value.encode(decoded.value)} : {tag: 'None'};
     const events = binding.event ? sseOccurrences(binding, group.events, convert) : [];
-    return {tag: 'Delta', values: [0, value, rows, events]};
+    return {tag: 'Delta', values: [0, value, rows, events, []]};
   });
   const step = /** @type {GroupStep} */ (foldGroups(groups).get(0));
   if (!step.first && !initialized) throw new TypeError('delta before complete');

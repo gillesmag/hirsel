@@ -6,7 +6,7 @@ pub type Viewed: shareable + send {
 }
 
 pub type Queried =
-    Covered(Viewed)
+    Imaged(Viewed)
     | Stopped(Outcome)
     | Faulted(Outcome, List[store.Read])
     | Lost(store.Error, List[store.Read])
@@ -146,7 +146,7 @@ fn query_projection[Outer: send](
             match take projected {
                 Ok(
                     Ok(take spans),
-                ) => Covered(Viewed(covers: take spans, value: take value, reads: take reads)),
+                ) => Imaged(Viewed(covers: take spans, value: take value, reads: take reads)),
                 Ok(Error(take problem)) => finish_projection(take problem, take reads),
                 Error(limit) => Faulted(Failed(OutOfTime(limit.steps)), take reads),
             }

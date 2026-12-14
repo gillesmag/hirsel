@@ -1,7 +1,7 @@
 /**
  * @import {EventTransport, Options, State} from './client-api.js'
  */
-import { resolveSettings, ClientError, WindowRefused, connectionError } from './client-api.js';
+import { resolveSettings, ClientError, StorageVersion, WindowRefused, connectionError } from './client-api.js';
 export { Behind, ClientError, StorageVersion, SubjectTooLong, WindowRefused } from './client-api.js';
 /**
  * @import {Socket} from './browser.js'
@@ -127,7 +127,7 @@ export class Client extends Session {
             throw new RangeError('Unknown client option deadlineMs');
         // A driver that does not hold this version's three record kinds is refused (sdk.md "Storage records").
         if (options.storage.version !== RECOVERY_VERSION)
-            throw new ClientError('StorageUnavailable');
+            throw new StorageVersion(options.storage.version, RECOVERY_VERSION);
         const settings = resolveSettings(options.settings);
         /**
          * @type {Open}

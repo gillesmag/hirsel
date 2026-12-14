@@ -22,8 +22,9 @@ export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,ba
     }
     return h;
   }
-  async function board(second=false) {
-    const h=seeded(await setup(undefined,{stubs:[{key:'main/board',args:raw}]})); await ready(h);
+  async function board(second=false,seed=true) {
+    const opened=await setup(undefined,{stubs:[{key:'main/board',args:raw}]});
+    const h=seed ? seeded(opened) : opened; await ready(h);
     const scripts=[];
     const adapter=signals(h.client,{previews:{'main/board':(args,projection)=>scripts[args[0]]?.(projection)},
       onError:error=>h.diagnostics.push(String(error))});
@@ -176,6 +177,38 @@ export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,ba
       assert.equal(at(view),11,'a sent intent is withheld over a restored image, which may hold it already');
       h.server.emit(h.server.sockets.at(-1),batch(1n,[complete(0,[row(0,1,11)])]));await settle();
       assert.equal(at(view),11,'a Complete whose proof covers the intent shows it committed');
+    },
+    async 'L-4h_cold_queue_is_undecided'() {
+      const {sub,call,emit,done}=await board(false,false);
+      const result=call(bump(sub));
+      await settle();
+      const trace=[at(sub)], reply=done(0);
+      await emit(2,[],[reply],{advances:[]});
+      assert.equal((await result).tag,'Returned');
+      trace.push(at(sub));
+      await emit(3,[],[],{due:[0]});
+      trace.push(at(sub));
+      await emit(4,[complete(0,[row(0,1,11)],bytes(4))],[],{advances:advanceOf(reply)});
+      trace.push(at(sub));
+      assert.deepEqual(trace,[11,11,11,11],'an image held before a queue issued any position holds none of its decisions');
+    },
+    async 'L-4i_restored_sent_intent_offline'() {
+      const query={...want,identity:bytes(3),recovery:{tag:'None'}};
+      const options={wants:[want,query],kinds:['transact','query'],stubs:[{key:'main/board',args:raw},{key:'main/q',args:raw}]};
+      const first=seeded(await setup(new Memory(),options));await ready(first);
+      first.client.subscribe(query,bytes(1));await settle();
+      const written=new Promise(resolve=>{first.storage.onImage=resolve;});
+      first.server.emit(first.server.sockets[0],batch(1n,[complete(0,[row(0,1,10)])]));await written;
+      void first.client.call(want,bytes(0),x=>x).catch(()=>{});await settle();
+      assert.equal(first.server.calls.length,1);
+      await first.client.close();await settle();
+      const h=await setup(first.storage,{...options,prepare:server=>{server.welcome=false;}});
+      assert.deepEqual(h.client.pending('arguments').map(intent=>intent.phase.tag),['Sent']);
+      const committed=h.client.subscribe(query,bytes(1));
+      const view=signals(h.client,{previews:{'main/board':(_,projection)=>bump(committed)(projection)},onError:error=>{throw error;}})
+        .track(committed,()=>{});
+      await settle();
+      assert.equal(at(view),10,'a sent intent restored offline is withheld until an image proves its queue');
     },
     async 'L-D3a_queue_order'() {
       const {sub,call,server,emit,done}=await board();

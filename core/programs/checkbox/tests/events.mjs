@@ -19,8 +19,8 @@ export async function eventBatches({Client, MemoryStorage, Frame, bind, want, ki
     slot: 0, key: bytes(0, 0, 0, 1, 0, 0, 0, 0),
     value: some(bytes(64, 0, 0, 0, bit, ...new Uint8Array(63))),
   }];
-  const complete = (sub, bit) => ({tag: 'Complete', values: [sub, bytes(), rows(bit)]});
-  const delta = (sub, events, bit) => ({tag: 'Delta', values: [sub, none, rows(bit), events]});
+  const complete = (sub, bit) => ({tag: 'Complete', values: [sub, bytes(), rows(bit), []]});
+  const delta = (sub, events, bit) => ({tag: 'Delta', values: [sub, none, rows(bit), events, []]});
   const emit = (socket, frame) => {
     const encoded = Frame.encode(frame);
     queueMicrotask(() => socket.onmessage({data: encoded.slice().buffer}));

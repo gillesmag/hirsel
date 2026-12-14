@@ -1,6 +1,7 @@
 export { equal } from './bindings.js';
 import type { Frame, Group, GroupEvent, Row as SlotRow, Want } from './protocol/frame.js';
 import type { EventFeed } from './event.js';
+import { type Cover, type SlotCover } from './cover.js';
 export type Access<T> = {
     tag: 'Pending' | 'Ended';
 } | {
@@ -72,6 +73,7 @@ export interface Sub extends ImageState {
     restorable?: boolean;
     proof?: Proof;
     due?: boolean;
+    cover?: ReadonlyMap<number, Cover>;
 }
 export type Proof = ReadonlyMap<bigint, bigint | null>;
 export declare const key: (b: Uint8Array) => string;
@@ -110,7 +112,10 @@ export interface GroupStep {
     value: Uint8Array | undefined;
     rows: SlotRow[];
     events: GroupEvent[];
+    covers: Map<number, Cover>;
 }
+export declare function groupCovers(group: Group): Map<number, Cover> | undefined;
+export declare function imageCovers(sub: Sub): SlotCover[];
 export declare function foldGroups(groups: readonly Group[]): Map<number, GroupStep>;
 export declare const rawSubscription: SubscriptionCodec<Uint8Array, Record<number, SlotRow>>;
 export declare function freezeDecoded(value: unknown): unknown;

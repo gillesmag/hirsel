@@ -7,13 +7,13 @@ use crate::codec::{CodecError, Reader, encode};
 use crate::lanes::Lane;
 use crate::playout::{RoomPlayback, RoomSample, Tick};
 use crate::protocol::{
-    Budget, CallCredit, CallItem, CallStart, Caller, Capability, CapacityEnd, Completion,
+    Budget, CallCredit, CallItem, CallStart, Caller, Capability, CapacityEnd, Completion, Coverage,
     DriverRequest, EndReason, Entry, Fate, FateOutcome, Frame, Group, HostCommand, IntentPhase,
     LocalItem, Open, Outcome, Page, Part, PendingIntent, ProtocolTuple1, Publication,
     PublishedBatch, PublishedEnd, PublishedGap, PullResult, QueueBinding, QueueCallItem,
     QueuePendingSize, QueuePlacementStatus, QueueReply, QueueResult, Recovery, Refusal,
-    ResumeQueue, SettledCursor, StepEffect, StepInput, StepOutput, StoreId, StorePosition,
-    StreamId, Want, WindowWant,
+    ResumeQueue, SettledCursor, SlotCover, StepEffect, StepInput, StepOutput, StoreId,
+    StorePosition, StreamId, Want, WindowWant,
 };
 use std::collections::VecDeque;
 

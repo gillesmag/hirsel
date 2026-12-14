@@ -284,7 +284,7 @@ fn relay_law_apply_groups(mut rows: Map[u64, u64], groups: List[Group], target_s
     let mut touched = false
     for g in groups {
         match g {
-            Complete(sub, _, items) if sub == target_sub => {
+            Complete(sub, _, items, _) if sub == target_sub => {
                 touched = true
                 rows = map.new()
                 for r in items {
@@ -299,7 +299,7 @@ fn relay_law_apply_groups(mut rows: Map[u64, u64], groups: List[Group], target_s
                     }
                 }
             },
-            Delta(sub, _, items, _) if sub == target_sub => {
+            Delta(sub, _, items, _, _) if sub == target_sub => {
                 touched = true
                 for r in items {
                     let k = result
@@ -990,7 +990,7 @@ fn test_reader_b_l2_outcome_with_its_state(
         }
         if let Batch(_, _, _, gs, _, _, _, _, _) = f {
             for g in gs {
-                if let Complete(2u32, _, _) = g {
+                if let Complete(2u32, _, _, _) = g {
                     primary_ready = true
                 }
             }

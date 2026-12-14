@@ -82,6 +82,7 @@ export declare class PublicationDriver {
     private receiveAdjacentLegacy;
     private publishAdjacent;
     receive(frame: Update, epoch: number): Promise<void>;
+    undecided(queue: bigint): void;
     private advance;
     recovered(items: readonly Item[]): boolean;
     record(delivery: Delivery): void;

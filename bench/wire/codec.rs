@@ -176,12 +176,30 @@ pub struct GroupEvent {
     pub order: u32,
     pub payload: Vec<u8>,
 }
-/// One subscription's part of a Batch (RUNNER-SPEC §3). `Complete` replaces the image from
-/// empty. `Delta` applies to the image the subscription holds, and only it carries occurrences.
+/// A half-open range `[lo, hi)` of row keys; an absent bound is unbounded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeySpan {
+    pub lo: Option<Vec<u8>>,
+    pub hi: Option<Vec<u8>>,
+}
+/// What an image certifies about a slot's absent keys (RUNNER-SPEC §3 Coverage).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Coverage {
+    Opaque,
+    Covered(Vec<KeySpan>, Option<u64>),
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SlotCover {
+    pub slot: u16,
+    pub cover: Coverage,
+}
+/// One subscription's part of a Batch (RUNNER-SPEC §3). `Complete` replaces the image and every
+/// slot's boundary from empty. `Delta` applies to the image the subscription holds, replaces the
+/// boundaries it lists, and only it carries occurrences.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Group {
-    Complete(u32, Vec<u8>, Vec<Row>),
-    Delta(u32, Option<Vec<u8>>, Vec<Row>, Vec<GroupEvent>),
+    Complete(u32, Vec<u8>, Vec<Row>, Vec<SlotCover>),
+    Delta(u32, Option<Vec<u8>>, Vec<Row>, Vec<GroupEvent>, Vec<SlotCover>),
 }
 
 impl Group {
@@ -192,14 +210,14 @@ impl Group {
     }
     pub fn rows(&self) -> &[Row] {
         match self {
-            Self::Complete(_, _, rows) | Self::Delta(_, _, rows, _) => rows,
+            Self::Complete(_, _, rows, _) | Self::Delta(_, _, rows, _, _) => rows,
         }
     }
     pub fn whole(sub: u32, rows: Vec<Row>) -> Self {
-        Self::Complete(sub, Vec::new(), rows)
+        Self::Complete(sub, Vec::new(), rows, Vec::new())
     }
     pub fn changed(sub: u32, rows: Vec<Row>) -> Self {
-        Self::Delta(sub, None, rows, Vec::new())
+        Self::Delta(sub, None, rows, Vec::new(), Vec::new())
     }
 }
 
@@ -574,6 +592,8 @@ record!(Caller { issuer, subject });
 record!(Bad { kind, at });
 record!(Row { slot, key, value });
 record!(GroupEvent { order, payload });
+record!(KeySpan { lo, hi });
+record!(SlotCover { slot, cover });
 record!(StreamId { t, n });
 record!(StoreId { hi, lo });
 record!(Position {
@@ -602,7 +622,8 @@ macro_rules! sum {
 sum!(Recovery { 0 => Recovered, 1 => Unrecovered, 2 => Participating });
 sum!(RoomFullReason { 0 => RoomSeats, 1 => RosterBytes, 2 => PeerIds, 3 => AdmissionIds });
 sum!(Part { 0 => Waiting(sub, reason), 1 => Complete(sub, you, update), 2 => Delta(sub, update) });
-sum!(Group { 0 => Complete(sub, value, rows), 1 => Delta(sub, value, rows, events) });
+sum!(Coverage { 0 => Opaque, 1 => Covered(spans, tail) });
+sum!(Group { 0 => Complete(sub, value, rows, covers), 1 => Delta(sub, value, rows, events, covers) });
 sum!(Entry { 0 => Ready(slot), 1 => Resolve(slot, args), 2 => Gone });
 sum!(Refusal { 0 => NoEntry, 1 => Malformed(bad), 2 => Overloaded, 3 => Deadline, 4 => Budget(room), 5 => NotAllowed, 6 => RequestMismatch, 7 => HistoryUnavailable, 8 => StreamFuture(at), 9 => Behind(applied), 10 => RoomMembershipQuota(limit) });
 sum!(Freshness { 0 => Primary, 1 => AtLeast(position), 2 => BoundedStale(ms) });

@@ -396,7 +396,9 @@ call credit and an optional `Round` in that order. Even an empty Batch includes 
 four-byte option tags, for a 48-byte payload. A `Round` lists queue handles with the
 highest terminal position the Batch's images include, and the subscriptions whose
 content is still due (RUNNER-SPEC §3 "Queue progress"). Reset carries the same metadata
-and outcomes without groups, credit or a round. A Group is a Complete or Delta for one subscription. Each
+and outcomes without groups, credit or a round. A Group is a Complete or Delta for one subscription,
+ending with its per-slot `SlotCover {slot, cover}` list, where `cover` is `Opaque` or
+`Covered(spans, tail)` (RUNNER-SPEC §3 "Coverage"). Each
 Row is `{slot, key, value}`. A Row key
 is the logical key, with big-endian table and integer key components;
 its optional value contains the current value codec's bytes without a stored

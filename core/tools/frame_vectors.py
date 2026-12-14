@@ -58,13 +58,22 @@ def board_row(chunk):
     return row(0, key, blob(pixels))
 
 
-def complete(sub, value, rows):
-    return u32(0) + u32(sub) + blob(value) + seq(rows)
+def complete(sub, value, rows, covers=()):
+    return u32(0) + u32(sub) + blob(value) + seq(rows) + seq(covers)
 
 
-def delta(sub, value, rows, events):
+def delta(sub, value, rows, events, covers=()):
     changed = optional(None if value is None else blob(value))
-    return u32(1) + u32(sub) + changed + seq(rows) + seq([u32(order) + blob(payload) for order, payload in events])
+    events = seq([u32(order) + blob(payload) for order, payload in events])
+    return u32(1) + u32(sub) + changed + seq(rows) + events + seq(covers)
+
+
+def slot_cover(slot, spans=None, tail=None):
+    if spans is None:
+        return pack('<HI', slot, 0)
+    bound = lambda key: optional(None if key is None else blob(key))
+    covered = seq([bound(lo) + bound(hi) for lo, hi in spans]) + optional(None if tail is None else pack('<Q', tail))
+    return pack('<HI', slot, 1) + covered
 
 
 def batch(groups, outcomes, version=V, local=(), ordered=(), credit=None, round=None):
@@ -243,6 +252,12 @@ def vectors():
     replaced = [delta(7, None, [sample], []), complete(7, pack('<I', 19), [])]
     frame('delta_then_complete', 'batch_replaced()', batch(replaced, []),
           'a Delta then a Complete for the same sub, in wire order', True)
+    covers = [slot_cover(0, [(bytes.fromhex('0000000a'), bytes.fromhex('00000014')), (bytes.fromhex('0000001e'), None)], 10),
+              slot_cover(2)]
+    frame('complete_covered', 'batch_covered()', batch([complete(7, b'', [sample], covers)], []),
+          'one Complete whose slot 0 is Covered by two spans and a tail of 10, and whose slot 2 is Opaque', True)
+    frame('delta_cover_only', 'batch_cover_only()', batch([delta(7, None, [], [], [slot_cover(0, [])])], []),
+          'one Delta that changes no value, row or event and replaces slot 0 with Covered by no span and no tail', True)
     reset = pack('<IQIQ', 8, V, 0, 0)
     frame('revoked_send', 'Revoked(7u64)', pack('<IQ', 25, 7), 'A send retirement without an outcome')
     ordered = 'runner.QueueReply(send_id: 7u64, handle: 8u64, epoch: 9u64, position: 2u64, result: Decided(Returned(b("aabb"))))'

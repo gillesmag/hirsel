@@ -3,20 +3,33 @@ pub type GroupEvent: codec + send {
     payload: Bytes
 }
 
+pub type KeySpan: codec + shareable + send {
+    lo: Option[Bytes],
+    hi: Option[Bytes]
+}
+
+pub type Coverage: codec + shareable + send = Opaque | Covered(List[KeySpan], Option[u64])
+
+pub type SlotCover: codec + shareable + send {
+    slot: u16,
+    cover: Coverage
+}
+
 pub type Group: codec + send =
-    Complete(u32, Bytes, List[Row])
-    | Delta(u32, Option[Bytes], List[Row], List[GroupEvent])
+    Complete(u32, Bytes, List[Row], List[SlotCover])
+    | Delta(u32, Option[Bytes], List[Row], List[GroupEvent], List[SlotCover])
 
 pub fn group_sub(group: Group) -> u32 {
     match group {
-        Complete(sub, _, _) => sub,
-        Delta(sub, _, _, _) => sub,
+        Complete(sub, _, _, _) => sub,
+        Delta(sub, _, _, _, _) => sub,
     }
 }
 
 // One subscription's group as the wire carries it after the union tag and sub. A complete
-// payload encodes (Bytes, List[Row]). A delta payload encodes (Option[Bytes], List[Row],
-// List[GroupEvent]).
+// payload encodes (Bytes, List[Row], List[SlotCover]). A delta payload encodes (Option[Bytes],
+// List[Row], List[GroupEvent], List[SlotCover]). Every slot the Runner publishes is opaque, so
+// its covers are empty.
 type OwedGroup: send {
     sub: u32,
     complete: bool,
@@ -28,7 +41,7 @@ fn owed_group_size(group: OwedGroup) -> u64 noalloc {
 }
 
 fn delta_payload_size(value: Option[u64], projected: List[Row], events: List[OrderedEvent]) -> u64 {
-    let mut wanted = 12u64 + slot_payload_size(0u64, projected)
+    let mut wanted = 16u64 + slot_payload_size(0u64, projected)
     if let Some(n) = value {
         wanted = int.saturating_add(wanted, 4u64 + n)
     }
@@ -51,13 +64,14 @@ fn packed_result(
 }
 
 fn pack_complete(value: Bytes, projected: List[Row]) -> Result[Arc[Bytes], Capacity] {
-    let requested = int.saturating_add(8u64, slot_payload_size(list.len(value), projected))
+    let requested = int.saturating_add(12u64, slot_payload_size(list.len(value), projected))
     let packed = isolate(
         scoped fn() -> Result[Arc[Bytes], std.codec.EncodeError] {
             let mut body_bytes: Bytes = list.with_capacity(requested)
             std.codec.encode(std.codec.of_bytes(), mut body_bytes, value)?
             let row_codec: std.codec.Codec[List[Row]] = std.codec.of_list()
             std.codec.encode(row_codec, mut body_bytes, projected)?
+            std.codec.put_u32(mut body_bytes, 0u32)
             Ok(arc.new(take body_bytes))
         },
     )
@@ -99,6 +113,7 @@ fn pack_delta(
                 std.codec.put_u32(mut body_bytes, occurrence.order)
                 std.codec.encode(std.codec.of_bytes(), mut body_bytes, occurrence.payload)?
             }
+            std.codec.put_u32(mut body_bytes, 0u32)
             Ok(arc.new(take body_bytes))
         },
     )

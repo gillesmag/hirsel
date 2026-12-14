@@ -1,19 +1,40 @@
-use crate::codec::{Frame, Group, Row, Server};
+use crate::codec::{Coverage, Frame, Group, Row, Server, SlotCover};
 use std::collections::BTreeMap;
 
 pub(super) fn row_bytes(row: &Row) -> usize {
     2 + 4 + row.key.len() + 4 + row.value.as_ref().map_or(0, |v| 4 + v.len())
 }
 
-pub(super) fn group_bytes(group: &Group) -> usize {
-    let head = match group {
-        Group::Complete(_, value, _) => 16 + value.len(),
-        Group::Delta(_, value, _, events) => {
-            20 + value.as_ref().map_or(0, |v| 4 + v.len())
-                + events.iter().map(|e| 8 + e.payload.len()).sum::<usize>()
+fn cover_bytes(cover: &SlotCover) -> usize {
+    let bound = |b: &Option<Vec<u8>>| 4 + b.as_ref().map_or(0, |b| 4 + b.len());
+    6 + match &cover.cover {
+        Coverage::Opaque => 0,
+        Coverage::Covered(spans, tail) => {
+            8 + tail.map_or(0, |_| 8)
+                + spans.iter().map(|s| bound(&s.lo) + bound(&s.hi)).sum::<usize>()
         }
+    }
+}
+
+pub(super) fn group_bytes(group: &Group) -> usize {
+    let (head, covers) = match group {
+        Group::Complete(_, value, _, covers) => (20 + value.len(), covers),
+        Group::Delta(_, value, _, events, covers) => (
+            24 + value.as_ref().map_or(0, |v| 4 + v.len())
+                + events.iter().map(|e| 8 + e.payload.len()).sum::<usize>(),
+            covers,
+        ),
     };
     head + group.rows().iter().map(row_bytes).sum::<usize>()
+        + covers.iter().map(cover_bytes).sum::<usize>()
+}
+
+fn merge_covers(prior: &mut Vec<SlotCover>, newer: Vec<SlotCover>) {
+    for cover in newer {
+        prior.retain(|kept| kept.slot != cover.slot);
+        prior.push(cover);
+    }
+    prior.sort_by_key(|cover| cover.slot);
 }
 
 fn merge_rows(prior: &mut Vec<Row>, newer: Vec<Row>) {
@@ -38,17 +59,22 @@ pub(super) fn coalesce(old: Frame, new: Frame) -> Option<Frame> {
             let mut kept: BTreeMap<u32, Group> = BTreeMap::new();
             for group in groups.into_iter().chain(newer) {
                 match (kept.get_mut(&group.sub()), group) {
-                    (Some(Group::Complete(_, value, rows)), Group::Delta(_, changed, newer, _)) => {
+                    (
+                        Some(Group::Complete(_, value, rows, covers)),
+                        Group::Delta(_, changed, newer, _, bounds),
+                    ) => {
                         merge_rows(rows, newer);
+                        merge_covers(covers, bounds);
                         if let Some(changed) = changed {
                             *value = changed;
                         }
                     }
                     (
-                        Some(Group::Delta(_, value, rows, events)),
-                        Group::Delta(_, changed, newer, later),
+                        Some(Group::Delta(_, value, rows, events, covers)),
+                        Group::Delta(_, changed, newer, later, bounds),
                     ) => {
                         merge_rows(rows, newer);
+                        merge_covers(covers, bounds);
                         if changed.is_some() {
                             *value = changed;
                         }

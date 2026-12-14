@@ -671,6 +671,18 @@ export class PublicationDriver {
             }
         }
     }
+    // A queue with no issued position has no decision, so every image that proves progress already
+    // proves it through no decision. Runner's seed Round later states the same.
+    /**
+     * @param {bigint} queue
+     * @returns {void}
+     */
+    undecided(queue) {
+        if (this.progress.has(queue))
+            return;
+        this.progress = new Map(this.progress).set(queue, null);
+        this.subscriptions.undecided(queue);
+    }
     // Only a handle the client claimed in this connection names a queue; an advance of any other,
     // retired or never assigned, proves nothing the client holds.
     /**

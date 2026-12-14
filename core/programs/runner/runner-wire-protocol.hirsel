@@ -228,7 +228,7 @@ fn wire_round_bytes(round: Option[Round]) -> u64 noalloc {
     size
 }
 
-const COMPLETE_HEADER_BYTES: u64 = 16u64
+const COMPLETE_HEADER_BYTES: u64 = 20u64
 
 pub const WIRE_FRAME_FLOOR: u64 = SESSION_OUTPUT_C * (DEFAULT_REPLY_MAX + REFUSAL_ROW_BYTES)
     + BATCH_HEADER_BYTES
@@ -549,8 +549,8 @@ pub fn publication_rows(take groups: List[Group]) -> List[SubRow] {
     let mut output: List[SubRow] = list.new()
     for take group in groups {
         let (sub, take members) = match take group {
-            Complete(sub, _, take rows) => (sub, take rows),
-            Delta(sub, _, take rows, _) => (sub, take rows),
+            Complete(sub, _, take rows, _) => (sub, take rows),
+            Delta(sub, _, take rows, _, _) => (sub, take rows),
         }
         for take row in members {
             let Row(key: take key, value: take value, ..) = take row
@@ -563,7 +563,7 @@ pub fn publication_rows(take groups: List[Group]) -> List[SubRow] {
 pub fn complete_subs(groups: List[Group]) -> List[u32] {
     let mut complete: List[u32] = list.new()
     for group in groups {
-        if let Complete(sub, _, _) = group {
+        if let Complete(sub, _, _, _) = group {
             list.push(mut complete, sub)
         }
     }
@@ -572,19 +572,24 @@ pub fn complete_subs(groups: List[Group]) -> List[u32] {
 
 fn unpack_group(packed: OwedGroup) -> Group {
     if packed.complete {
-        let payload_codec: std.codec.Codec[(Bytes, List[Row])] = std.codec.of()
-        let (take value, take rows) = result.unwrap(std.codec.decode(payload_codec, packed.payload))
-        return Complete(packed.sub, take value, take rows)
+        let payload_codec: std.codec.Codec[(Bytes, List[Row], List[SlotCover])] = std.codec.of()
+        let (
+            take value,
+            take rows,
+            take covers,
+        ) = result.unwrap(std.codec.decode(payload_codec, packed.payload))
+        return Complete(packed.sub, take value, take rows, take covers)
     }
     let payload_codec: std.codec.Codec[
-        (Option[Bytes], List[Row], List[GroupEvent]),
+        (Option[Bytes], List[Row], List[GroupEvent], List[SlotCover]),
     ] = std.codec.of()
     let (
         take value,
         take rows,
         take events,
+        take covers,
     ) = result.unwrap(std.codec.decode(payload_codec, packed.payload))
-    Delta(packed.sub, take value, take rows, take events)
+    Delta(packed.sub, take value, take rows, take events, take covers)
 }
 
 fn wire_group_size(group: Group) -> u64 noalloc {
@@ -593,15 +598,63 @@ fn wire_group_size(group: Group) -> u64 noalloc {
             _,
             value,
             rows,
-        ) => COMPLETE_HEADER_BYTES + slot_payload_size(list.len(value), rows),
-        Delta(_, value, rows, events) => {
-            let mut size = 20u64 + slot_payload_size(wire_optional_bytes(value), rows)
+            covers,
+        ) => COMPLETE_HEADER_BYTES
+            + slot_payload_size(list.len(value), rows)
+            + wire_covers_size(covers),
+        Delta(_, value, rows, events, covers) => {
+            let mut size = DELTA_HEADER_BYTES
+                + slot_payload_size(wire_optional_bytes(value), rows)
+                + wire_covers_size(covers)
             for occurrence in events {
                 size += 8u64 + list.len(occurrence.payload)
             }
             size
         },
     }
+}
+
+const DELTA_HEADER_BYTES: u64 = 24u64
+
+const SLOT_COVER_BYTES: u64 = 6u64
+
+const COVERED_BYTES: u64 = 8u64
+
+const SPAN_BYTES: u64 = 8u64
+
+fn wire_covers_size(covers: List[SlotCover]) -> u64 noalloc {
+    let mut size = 0u64
+    for entry in covers {
+        size += SLOT_COVER_BYTES
+        if let Covered(spans, tail) = entry.cover {
+            size += COVERED_BYTES
+            if let Some(_) = tail {
+                size += 8u64
+            }
+            for span in spans {
+                size += SPAN_BYTES + wire_optional_bytes(span.lo) + wire_optional_bytes(span.hi)
+            }
+        }
+    }
+    size
+}
+
+fn retained_covers_charge(covers: List[SlotCover]) -> u64 noalloc {
+    let mut room_needed = wire_round(48u64 * list.capacity(covers))
+    for entry in covers {
+        if let Covered(spans, _) = entry.cover {
+            room_needed += wire_round(48u64 * list.capacity(spans))
+            for span in spans {
+                if let Some(lo) = span.lo {
+                    room_needed += wire_round(list.capacity(lo))
+                }
+                if let Some(hi) = span.hi {
+                    room_needed += wire_round(list.capacity(hi))
+                }
+            }
+        }
+    }
+    room_needed
 }
 
 fn wire_groups_size(groups: List[Group]) -> u64 noalloc {
@@ -627,10 +680,13 @@ fn retained_groups_charge(groups: List[Group]) -> u64 noalloc {
     let mut room_needed = wire_round(64u64 * list.capacity(groups))
     for group in groups {
         match group {
-            Complete(_, value, rows) => {
-                room_needed += wire_round(list.capacity(value)) + retained_rows_charge(rows)
+            Complete(_, value, rows, covers) => {
+                room_needed += wire_round(list.capacity(value))
+                    + retained_rows_charge(rows)
+                    + retained_covers_charge(covers)
             },
-            Delta(_, value, rows, events) => {
+            Delta(_, value, rows, events, covers) => {
+                room_needed += retained_covers_charge(covers)
                 if let Some(changed) = value {
                     room_needed += wire_round(list.capacity(changed))
                 }

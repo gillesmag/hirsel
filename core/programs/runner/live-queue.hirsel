@@ -30,7 +30,7 @@ fn validate_and_extract_groups[B: shareable + send, P: send](
         let slot_idx: u64 = int.widen(sub.slot)
         let meta = view a.entries[slot_idx]
         match group {
-            Complete(_, raw, rows) => {
+            Complete(_, raw, rows, _) => {
                 validate_meta_rows(meta.row_checks, rows)?
                 (meta.validate_reply)(raw) ?=> |_| string.from("invalid complete value")
                 map.insert(mut completed, handle, ())
@@ -46,7 +46,7 @@ fn validate_and_extract_groups[B: shareable + send, P: send](
                     ),
                 )
             },
-            Delta(_, value, rows, occurrences) => {
+            Delta(_, value, rows, occurrences, _) => {
                 validate_meta_rows(meta.row_checks, rows)?
                 if !sub.established && !map.contains(completed, handle) {
                     return Error(string.from("delta before complete"))

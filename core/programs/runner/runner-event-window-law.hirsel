@@ -207,7 +207,7 @@ fn window_round(
     } else {
         let mut matching = 0u64
         for row in content.groups {
-            if let Delta(sub, _, rows, occurrences) = unpack_group(row) {
+            if let Delta(sub, _, rows, occurrences, _) = unpack_group(row) {
                 if sub == 1u32 || sub == 2u32 {
                     if list.len(occurrences) != 1u64
                         || occurrences[0u64].order != 0u32

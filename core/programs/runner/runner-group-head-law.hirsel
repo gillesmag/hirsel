@@ -566,7 +566,7 @@ fn digest_held_through_writer_reset(
             2u64,
             Holder,
             0u64,
-            [Complete(1u32, list.new(), list.new())],
+            [Complete(1u32, list.new(), list.new(), list.new())],
             list.new(),
             list.new(),
             list.new(),
@@ -624,7 +624,7 @@ pub fn law_dropped_keeps_outcomes(tasks: Tasks, c: Clock, r: Random) -> bool {
     for first in 0 .. 2u64 {
         let p = first * 2u64
         let mut whole: List[Group] = list.new()
-        list.push(mut whole, Complete(1u32, list.new(), list.new()))
+        list.push(mut whole, Complete(1u32, list.new(), list.new(), list.new()))
         let mut done: List[Done] = list.new()
         list.push(mut done, Done(stream, p, outcome: Refused(NoEntry)))
         let CreditParts(owner: take older, ..) = credit_parts(to, 1u64, p, 40u64, 128u64, None)
@@ -1745,7 +1745,7 @@ fn front_receipt_write_keeps_versions_and_credit_until_sent(
                     20u64,
                     Holder,
                     0u64,
-                    [Complete(1u32, b"", list.new())],
+                    [Complete(1u32, b"", list.new(), list.new())],
                     list.new(),
                     list.new(),
                     list.new(),

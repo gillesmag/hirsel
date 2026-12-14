@@ -252,6 +252,7 @@ fn add_event_group(
             take old_value,
             take old_rows,
             take old_events,
+            _,
         ) = unpack_group(owed.groups[index]) else {
             fail("runner: complete group taken as a delta")
         }

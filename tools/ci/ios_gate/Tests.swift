@@ -115,12 +115,12 @@ final class RuntimeTests: XCTestCase {
             XCTAssertEqual(initial, .ok(512))
             try await session.submit(Place.Modules.main.Entries.rows.command(42, HirselUnit()))
             guard case let .batch(image) = try await nextUnit(session),
-                  case .complete(42, _, _)? = image.groups.first else { return XCTFail("missing initial rows") }
+                  case .complete(42, _, _, _)? = image.groups.first else { return XCTFail("missing initial rows") }
             for value: UInt64 in [513, 514] {
                 let intent = Data([UInt8(truncatingIfNeeded: value)])
                 try await session.submit(Place.Modules.main.Entries.write.command(intent, value, deadline: 5_000))
                 guard case let .batch(batch) = try await nextUnit(session),
-                      case let .delta(42, _, rows, _)? = batch.groups.first,
+                      case let .delta(42, _, rows, _, _)? = batch.groups.first,
                       let fate = batch.fates.first, fate.intent == intent,
                       case let .runner(.returned(bytes), _) = fate.outcome else {
                     return XCTFail("write did not publish its rows and fate")

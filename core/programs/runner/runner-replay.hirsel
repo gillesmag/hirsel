@@ -49,7 +49,7 @@ pub fn host_replay[G: send, H: shareable + inert + send](
         rows,
     )
     let viewed = match take queried {
-        Covered(take viewed) => take viewed,
+        Imaged(take viewed) => take viewed,
         Stopped(take why) | Faulted(take why, _) => return Error(ReplayStopped(take why)),
         Lost(take why, _) => return Error(ReplayRead(take why)),
     }

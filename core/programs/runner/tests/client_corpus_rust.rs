@@ -390,11 +390,11 @@ impl Peer {
                 let groups = groups
                     .into_iter()
                     .map(|group| match group {
-                        Group::Complete(wire, value, rows) => {
-                            Group::Complete(self.handles[&wire], value, rows)
+                        Group::Complete(wire, value, rows, covers) => {
+                            Group::Complete(self.handles[&wire], value, rows, covers)
                         }
-                        Group::Delta(wire, value, rows, events) => {
-                            Group::Delta(self.handles[&wire], value, rows, events)
+                        Group::Delta(wire, value, rows, events, covers) => {
+                            Group::Delta(self.handles[&wire], value, rows, events, covers)
                         }
                     })
                     .collect();
@@ -424,12 +424,12 @@ impl Peer {
                 let mut changed: HashMap<u32, bool> = HashMap::new();
                 for group in &batch.groups {
                     let (handle, rows) = match group {
-                        Group::Complete(id, _, writes) => {
+                        Group::Complete(id, _, writes, _) => {
                             changed.insert(*id, true);
                             self.images.insert(*id, BTreeMap::new());
                             (id, writes)
                         }
-                        Group::Delta(id, _, writes, _) => {
+                        Group::Delta(id, _, writes, _, _) => {
                             changed.entry(*id).or_insert(false);
                             (id, writes)
                         }
@@ -556,7 +556,7 @@ fn malformed_and_budget() -> Law {
         key: unhex("000000010000000000000001"),
         value: Some(codec(encode(&1u64))?),
     };
-    let good = Group::Complete(1, Vec::new(), vec![row.clone()]);
+    let good = Group::Complete(1, Vec::new(), vec![row.clone()], Vec::new());
     let frame = Frame::Batch(
         1,
         Server::Holder,

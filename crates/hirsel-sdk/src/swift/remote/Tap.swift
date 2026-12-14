@@ -34,10 +34,10 @@ public struct TapProjection: Codable, Equatable, Sendable {
             if let version = batch.version { self.version = version }
             for group in batch.groups {
                 switch group {
-                case let .complete(handle, value, rows):
+                case let .complete(handle, value, rows, _):
                     images[handle] = TapImage(value: tapHex(value), rows: [:])
                     edit(handle, rows)
-                case let .delta(handle, value, rows, _):
+                case let .delta(handle, value, rows, _, _):
                     guard images[handle] != nil else { continue }
                     if let value { images[handle]!.value = tapHex(value) }
                     edit(handle, rows)

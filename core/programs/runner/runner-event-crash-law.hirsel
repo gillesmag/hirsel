@@ -46,7 +46,7 @@ fn event_crash_client(n: Net, argv: Args) waits {
         || list.len(done) + list.len(local) != 0u64 {
         fail("crash client saw an event, an outcome, or the wrong fresh state")
     }
-    let Complete(1u32, value, rows) = view groups[0u64] else {
+    let Complete(1u32, value, rows, _) = view groups[0u64] else {
         fail("crash client saw an event, an outcome, or the wrong fresh state")
     }
     if list.len(value) != 0u64

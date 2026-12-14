@@ -220,8 +220,8 @@ crate::wire! {
 
 crate::wire! {
     enum Group {
-        0 => Complete(f0: u32, f1: Vec<u8>, f2: Vec<Row>),
-        1 => Delta(f0: u32, f1: Option<Vec<u8>>, f2: Vec<Row>, f3: Vec<GroupEvent>),
+        0 => Complete(f0: u32, f1: Vec<u8>, f2: Vec<Row>, f3: Vec<SlotCover>),
+        1 => Delta(f0: u32, f1: Option<Vec<u8>>, f2: Vec<Row>, f3: Vec<GroupEvent>, f4: Vec<SlotCover>),
     }
 }
 
@@ -230,6 +230,27 @@ crate::wire! {
         slot: u16,
         key: Vec<u8>,
         value: Option<Vec<u8>>,
+    }
+}
+
+crate::wire! {
+    struct SlotCover {
+        slot: u16,
+        cover: Coverage,
+    }
+}
+
+crate::wire! {
+    enum Coverage {
+        0 => Opaque,
+        1 => Covered(f0: Vec<KeySpan>, f1: Option<u64>),
+    }
+}
+
+crate::wire! {
+    struct KeySpan {
+        lo: Option<Vec<u8>>,
+        hi: Option<Vec<u8>>,
     }
 }
 

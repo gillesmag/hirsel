@@ -639,16 +639,16 @@ fn protocol_laws_peer(take job: (Inbox[std.wsock.Dial], Clock)) waits {
         fail("expected sub wire 2")
     }
     let mut g1: List[runner.Group] = list.new()
-    list.push(mut g1, Complete(0u32, b"\x00", list.new()))
-    list.push(mut g1, Complete(1u32, b"\x00", list.new()))
-    list.push(mut g1, Complete(2u32, b"\x0a", list.new()))
+    list.push(mut g1, Complete(0u32, b"\x00", list.new(), list.new()))
+    list.push(mut g1, Complete(1u32, b"\x00", list.new(), list.new()))
+    list.push(mut g1, Complete(2u32, b"\x0a", list.new(), list.new()))
     let mut ev1: List[runner.GroupEvent] = list.new()
     list.push(mut ev1, runner.GroupEvent(order: 1u32, payload: b"\x77"))
     list.push(mut ev1, runner.GroupEvent(order: 2u32, payload: b"\x77"))
     let mut ev0: List[runner.GroupEvent] = list.new()
     list.push(mut ev0, runner.GroupEvent(order: 1u32, payload: b"\x77"))
-    list.push(mut g1, Delta(1u32, None, list.new(), take ev1))
-    list.push(mut g1, Delta(0u32, None, list.new(), take ev0))
+    list.push(mut g1, Delta(1u32, None, list.new(), take ev1, list.new()))
+    list.push(mut g1, Delta(0u32, None, list.new(), take ev0, list.new()))
     send_wire_frame(
         mut w,
         mut out,
@@ -656,7 +656,7 @@ fn protocol_laws_peer(take job: (Inbox[std.wsock.Dial], Clock)) waits {
         Batch(10u64, Holder, 0u64, take g1, list.new(), list.new(), list.new(), None, None),
     )
     let mut g2: List[runner.Group] = list.new()
-    list.push(mut g2, Delta(2u32, Some(b"\x0b"), list.new(), list.new()))
+    list.push(mut g2, Delta(2u32, Some(b"\x0b"), list.new(), list.new(), list.new()))
     send_wire_frame(
         mut w,
         mut out,
@@ -713,8 +713,8 @@ fn protocol_laws_peer(take job: (Inbox[std.wsock.Dial], Clock)) waits {
         fail("Reset did not resubscribe handles in original subscription order")
     }
     let mut bad_groups: List[runner.Group] = list.new()
-    list.push(mut bad_groups, Complete(5u32, b"\x63", list.new()))
-    list.push(mut bad_groups, Delta(3u32, None, list.new(), list.new()))
+    list.push(mut bad_groups, Complete(5u32, b"\x63", list.new(), list.new()))
+    list.push(mut bad_groups, Delta(3u32, None, list.new(), list.new(), list.new()))
     send_wire_frame(
         mut w,
         mut out,

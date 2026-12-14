@@ -72,7 +72,7 @@ fn batch_initial() -> runner.Frame {
         0x0102030405060708u64,
         Reader,
         0x4142434445464748u64,
-        one(Complete(7u32, list.new(), list.new())),
+        one(Complete(7u32, list.new(), list.new(), list.new())),
         list.new(),
         list.new(),
         list.new(),
@@ -86,7 +86,7 @@ fn batch_viewer() -> runner.Frame {
         0x0102030405060708u64,
         Reader,
         0x4142434445464748u64,
-        one(Delta(7u32, None, one(row(0x05060708u32)), list.new())),
+        one(Delta(7u32, None, one(row(0x05060708u32)), list.new(), list.new())),
         list.new(),
         list.new(),
         list.new(),
@@ -100,7 +100,7 @@ fn batch_caller() -> runner.Frame {
         0x0102030405060708u64,
         Reader,
         0x4142434445464748u64,
-        one(Delta(7u32, None, one(row(0x05060708u32)), list.new())),
+        one(Delta(7u32, None, one(row(0x05060708u32)), list.new(), list.new())),
         one(done()),
         list.new(),
         list.new(),
@@ -118,7 +118,7 @@ fn batch_board() -> runner.Frame {
         0x0102030405060708u64,
         Reader,
         0x4142434445464748u64,
-        one(Complete(7u32, list.new(), take rows)),
+        one(Complete(7u32, list.new(), take rows, list.new())),
         list.new(),
         list.new(),
         list.new(),
@@ -135,7 +135,7 @@ fn batch_move() -> runner.Frame {
         0x0102030405060708u64,
         Reader,
         0x4142434445464748u64,
-        one(Delta(7u32, Some(b("13000000")), take rows, list.new())),
+        one(Delta(7u32, Some(b("13000000")), take rows, list.new(), list.new())),
         list.new(),
         list.new(),
         list.new(),
@@ -152,7 +152,7 @@ fn batch_events() -> runner.Frame {
         0x0102030405060708u64,
         Reader,
         0x4142434445464748u64,
-        one(Delta(7u32, None, list.new(), take events)),
+        one(Delta(7u32, None, list.new(), take events, list.new())),
         list.new(),
         list.new(),
         list.new(),
@@ -163,8 +163,8 @@ fn batch_events() -> runner.Frame {
 
 fn batch_replaced() -> runner.Frame {
     let mut groups: List[runner.Group] = list.new()
-    list.push(mut groups, Delta(7u32, None, one(row(0x05060708u32)), list.new()))
-    list.push(mut groups, Complete(7u32, b("13000000"), list.new()))
+    list.push(mut groups, Delta(7u32, None, one(row(0x05060708u32)), list.new(), list.new()))
+    list.push(mut groups, Complete(7u32, b("13000000"), list.new(), list.new()))
     Batch(
         0x0102030405060708u64,
         Reader,
@@ -215,4 +215,44 @@ fn hex_bytes(text: Bytes) -> Bytes {
     let mut out: Bytes = list.new()
     assert(std.hex.decode(mut out, text))
     out
+}
+
+fn batch_covered() -> runner.Frame {
+    let mut spans: List[runner.KeySpan] = list.new()
+    list.push(mut spans, runner.KeySpan(lo: Some(b("0000000a")), hi: Some(b("00000014"))))
+    list.push(mut spans, runner.KeySpan(lo: Some(b("0000001e")), hi: None))
+    let mut covers: List[runner.SlotCover] = list.new()
+    list.push(mut covers, runner.SlotCover(slot: 0u16, cover: Covered(take spans, Some(10u64))))
+    list.push(mut covers, runner.SlotCover(slot: 2u16, cover: Opaque))
+    Batch(
+        0x0102030405060708u64,
+        Reader,
+        0x4142434445464748u64,
+        one(Complete(7u32, list.new(), one(row(0x05060708u32)), take covers)),
+        list.new(),
+        list.new(),
+        list.new(),
+        None,
+        None,
+    )
+}
+
+fn batch_cover_only() -> runner.Frame {
+    Batch(
+        0x0102030405060708u64,
+        Reader,
+        0x4142434445464748u64,
+        one(Delta(
+            7u32,
+            None,
+            list.new(),
+            list.new(),
+            one(runner.SlotCover(slot: 0u16, cover: Covered(list.new(), None))),
+        )),
+        list.new(),
+        list.new(),
+        list.new(),
+        None,
+        None,
+    )
 }

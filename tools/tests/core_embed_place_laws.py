@@ -168,7 +168,7 @@ def extract_first_outcome_from_batch(payload: bytes) -> bytes:
     assert tag == 6, f"expected Batch tag 6, got {tag}"
     off += 28
     for _ in range(n_groups):
-        # Complete (0): sub, value, rows. Delta (1): sub, Option[value], rows, events.
+        # Complete (0): sub, value, rows, covers. Delta (1): sub, Option[value], rows, events, covers.
         kind, _ = struct.unpack_from("<II", payload, off)
         off += 8
         if kind == 1:
@@ -193,13 +193,38 @@ def extract_first_outcome_from_batch(payload: bytes) -> bytes:
             for _ in range(n_events):
                 _, plen = struct.unpack_from("<II", payload, off)
                 off += 8 + plen
+        off = skip_covers(payload, off)
     (n_out,) = struct.unpack_from("<I", payload, off)
     assert n_out == 1, "expected one outcome in Batch"
     off += 4
-    # Done carries the stream and position. The two trailing lists count local and ordered outcomes.
+    # Done carries the stream and position, then the outcome: Returned (0) is its result bytes.
     off += 24
-    assert payload[-8:] == bytes(8), "expected empty local and ordered outcome lists"
-    return payload[off:-8]
+    kind, length = struct.unpack_from("<II", payload, off)
+    assert kind == 0, f"expected a Returned outcome, got {kind}"
+    end = off + 8 + length
+    # The empty local and ordered outcome lists follow, then Option[CallCredit] and Option[Round].
+    assert payload[end:end + 8] == bytes(8), "expected empty local and ordered outcome lists"
+    return payload[off:end]
+
+
+def skip_covers(payload: bytes, off: int) -> int:
+    # List[SlotCover]: slot u16, then Coverage Opaque (0) or Covered (1) spans and Option[u64] tail.
+    def bound(off):
+        (present,) = struct.unpack_from("<I", payload, off)
+        return off + 4 + (4 + struct.unpack_from("<I", payload, off + 4)[0] if present else 0)
+    (n_covers,) = struct.unpack_from("<I", payload, off)
+    off += 4
+    for _ in range(n_covers):
+        _, kind = struct.unpack_from("<HI", payload, off)
+        off += 6
+        if kind == 1:
+            (n_spans,) = struct.unpack_from("<I", payload, off)
+            off += 4
+            for _ in range(n_spans):
+                off = bound(bound(off))
+            (tail,) = struct.unpack_from("<I", payload, off)
+            off += 4 + (8 if tail else 0)
+    return off
 
 
 def recv_batch_outcome(sock: socket.socket) -> str:

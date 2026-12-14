@@ -367,7 +367,7 @@ fn apply_batch(
     let mut repaired = false;
     for group in groups.iter().filter(|group| group.sub() == sub) {
         match group {
-            codec::Group::Complete(_, _, rows) => {
+            codec::Group::Complete(_, _, rows, _) => {
                 let mut whole = vec![0; IMAGE_BYTES];
                 for row in rows {
                     codec::apply_row(&mut whole, row)?;
@@ -376,7 +376,7 @@ fn apply_batch(
                 repaired |= !*pending;
                 *pending = false;
             }
-            codec::Group::Delta(_, _, rows, _) => {
+            codec::Group::Delta(_, _, rows, _, _) => {
                 if *pending {
                     return Err("live subscription row arrived before its Complete".into());
                 }

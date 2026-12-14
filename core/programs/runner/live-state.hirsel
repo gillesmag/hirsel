@@ -108,10 +108,10 @@ pub fn frame_cost(frame: runner.Frame, encoded_len: u64) -> Budget noalloc {
             work += list.len(done) + list.len(local)
             for group in groups {
                 match group {
-                    Complete(_, _, rows) => {
+                    Complete(_, _, rows, _) => {
                         work += 1u64 + list.len(rows)
                     },
-                    Delta(_, _, rows, events) => {
+                    Delta(_, _, rows, events, _) => {
                         work += 1u64 + list.len(rows) + list.len(events)
                     },
                 }

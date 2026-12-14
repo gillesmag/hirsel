@@ -12,7 +12,7 @@ pub fn entry_validators_follow_the_entry_variant() -> Law {
             swift_events.query.command(&place, 90, &7),
             Publication::Batch(PublishedBatch {
                 version: Some(2),
-                groups: vec![Group::Delta(90, None, Vec::new(), vec![event.clone()])],
+                groups: vec![Group::Delta(90, None, Vec::new(), vec![event.clone()], Vec::new())],
                 fates: Vec::new(),
             }),
         ),
@@ -31,7 +31,7 @@ pub fn entry_validators_follow_the_entry_variant() -> Law {
             return Err("generated subscription was not sent".into());
         };
         let wire = *wire;
-        let complete = Group::Complete(wire, Vec::new(), Vec::new());
+        let complete = Group::Complete(wire, Vec::new(), Vec::new(), Vec::new());
         peer.received(Frame::Batch(
             1,
             Server::Holder,
@@ -47,12 +47,12 @@ pub fn entry_validators_follow_the_entry_variant() -> Law {
             peer.page()?
                 == Publication::Batch(PublishedBatch {
                     version: Some(1),
-                    groups: vec![Group::Complete(90, Vec::new(), Vec::new())],
+                    groups: vec![Group::Complete(90, Vec::new(), Vec::new(), Vec::new())],
                     fates: Vec::new(),
                 }),
             "generated subscription was not established",
         )?;
-        let delta = Group::Delta(wire, None, Vec::new(), vec![event.clone()]);
+        let delta = Group::Delta(wire, None, Vec::new(), vec![event.clone()], Vec::new());
         peer.received(Frame::Batch(
             2,
             Server::Holder,
@@ -82,7 +82,7 @@ pub fn entry_validators_follow_the_entry_variant() -> Law {
         return Err("generated Room subscription was not sent".into());
     };
     let wire = *wire;
-    let complete = Group::Complete(wire, vec![3, 0, 0, 0], Vec::new()); // Grant::Join
+    let complete = Group::Complete(wire, vec![3, 0, 0, 0], Vec::new(), Vec::new()); // Grant::Join
     peer.received(Frame::Batch(
         1,
         Server::Holder,

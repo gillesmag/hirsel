@@ -57,10 +57,10 @@ impl<'a> Query<'a> {
                     };
                     for group in &batch.groups {
                         let line = match group {
-                            Group::Complete(HANDLE, value, rows) => {
+                            Group::Complete(HANDLE, value, rows, _) => {
                                 self.cut(version, Some(value), rows, true)?
                             }
-                            Group::Delta(HANDLE, value, rows, events) => {
+                            Group::Delta(HANDLE, value, rows, events, _) => {
                                 if !self.complete {
                                     return Err(
                                         "query received a delta before its complete image".into()

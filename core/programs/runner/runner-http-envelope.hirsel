@@ -84,8 +84,8 @@ const HTTP_EVENT_ORDER: String = "{\"order\":"
 
 const HTTP_EVENT_PAYLOAD: String = ",\"payload\":"
 
-// Where a group payload's R and row count lie. A complete payload is (Bytes, List[Row]); a
-// delta payload is (Option[Bytes], List[Row], List[GroupEvent]).
+// Where a group payload's R and row count lie. A complete payload is (Bytes, List[Row],
+// List[SlotCover]); a delta payload is (Option[Bytes], List[Row], List[GroupEvent], List[SlotCover]).
 type HttpGroupHead {
     value: Option[std.http1.Span],
     rows_at: u64
@@ -142,7 +142,8 @@ fn http_event_measure(
         )?
         http_size_add(mut length, size)?
     }
-    if at != list.len(payload) {
+    let covers_codec: std.codec.Codec[List[SlotCover]] = std.codec.of()
+    if let Error(_) = std.codec.decode(covers_codec, list.slice(payload, at, list.len(payload))) {
         return Error(Binary(Invalid(at)))
     }
     Ok(())

@@ -2,6 +2,7 @@ import type { DecodePayload, Occurrence } from './event.js';
 import { stageImageValue, type BatchFrame, type Proof, type Sub, type Subscription, type SubscriptionCodec } from './image.js';
 import { type FindWant } from './bindings.js';
 import type { Content } from './publication.js';
+import type { Cover } from './cover.js';
 import { RoomMember, SendCredit, type LiveLink, type LiveRoom, type RoomCodec, type RoomHandlers } from './room.js';
 import type { Frame, Group, Part, Round, Want } from './protocol/frame.js';
 import type { Snapshot } from './persistence.js';
@@ -23,6 +24,8 @@ export declare class Subscriptions {
             sub: Sub;
             wire: number;
             edit: ReturnType<typeof stageImageValue>;
+            replaced: boolean;
+            covers: Map<number, Cover>;
         }[];
         groups: Group[];
         completes: Set<Sub>;
@@ -37,6 +40,7 @@ export declare class Subscriptions {
         subs: Sub[];
     };
     prove(completes: ReadonlySet<Sub>, round: Round | undefined, progress: Proof): void;
+    undecided(queue: bigint): void;
     receiveLive(parts: readonly Part[]): {
         parts: Part[];
     } | {

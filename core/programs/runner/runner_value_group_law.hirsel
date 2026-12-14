@@ -32,12 +32,14 @@ fn law_group_payload(group: OwedGroup) -> GroupLawPayload {
             _,
             take value,
             take rows,
+            _,
         ) => GroupLawPayload(value: take value, rows: take rows, events: list.new()),
         Delta(
             _,
             take changed,
             take rows,
             take events,
+            _,
         ) => GroupLawPayload(
             value: match take changed {
                 Some(take value) => take value,

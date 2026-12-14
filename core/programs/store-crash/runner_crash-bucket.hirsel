@@ -133,7 +133,7 @@ fn live_counter(cn: runner.wire_client.Conn, out: Stdout) -> u64 waits {
         fail("L61: missing initial Batch")
     }
     want(list.len(groups) == 1u64 && list.len(outcomes) == 0u64, "L61: initial completion")
-    let Complete(1u32, value, rows) = groups[0u64] else {
+    let Complete(1u32, value, rows, _) = groups[0u64] else {
         fail("L61: initial group is not the sub's Complete")
     }
     want(list.len(rows) == 0u64, "L61: initial value-only group")
@@ -166,7 +166,7 @@ fn bump_once(
                             published == None && list.len(groups) == 1u64,
                             "L61: expected one delta group",
                         )
-                        let Delta(1u32, Some(value), rows, events) = groups[0u64] else {
+                        let Delta(1u32, Some(value), rows, events, _) = groups[0u64] else {
                             fail("L61: counter group is not the sub's Delta")
                         }
                         want(

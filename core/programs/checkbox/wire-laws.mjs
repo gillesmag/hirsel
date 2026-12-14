@@ -241,7 +241,7 @@ async function toggle_no_rerun() {
     const rows = initial.values[3][0].values[2];
     const marker = {slot: 0, key: new Uint8Array(), value: none};
     assert.deepEqual(initial.values[3], [{tag: 'Complete', values: [sub, new Uint8Array(),
-      rows.length ? [marker] : []]}]);
+      rows.length ? [marker] : [], []]}]);
     return rows.length;
   }));
   assert.equal(initialRuns.reduce((a, b) => a + b, 0), 1, 'the eight subscriptions share one initial query');

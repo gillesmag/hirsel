@@ -1705,7 +1705,7 @@ by default. Use `--lifetime` to set a whole number from 1 to 3600 seconds.
 to `local`. The starter's `auth.hirsel` still allows edits only from `local`
 unless the application policy explicitly admits another subject.
 
-A registration that declares a view no session could serve fails the edit before it serves (RUNNER-SPEC §1.1 "Unservable bounds"). Describe reports `UnservableView(D, Room { requested: 16, available: A })`, where `D` is the view's definition identity, and `hirsel serve` prints `Place registration: view D cannot be served: its reply_max leaves A B for a 16 B Complete in the largest frame`.
+A registration that declares a view no session could serve fails the edit before it serves (RUNNER-SPEC §1.1 "Unservable bounds"). Describe reports `UnservableView(D, Room { requested: 20, available: A })`, where `D` is the view's definition identity, and `hirsel serve` prints `Place registration: view D cannot be served: its reply_max leaves A B for a 20 B Complete in the largest frame`.
 
 A view whose declared `bytes` allowance A exceeds the publisher's staging bound S (derived from [`place.publisher_bytes`](../operator-settings.md#place-publisher-bytes) after slot binding and the outcome reserve, optionally capped by [`place.publisher_staging_bytes`](../operator-settings.md#place-publisher-staging-bytes)) fails the start when the Place opens (RUNNER-SPEC §1.1 "Unfunded views"). `hirsel serve` prints `Place publisher grant: view D declares a A B allowance but place.publisher_bytes leaves its queries S B of staging; raise place.publisher_bytes by at least (A - S) B or lower the view's bytes`.
 

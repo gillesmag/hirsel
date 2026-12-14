@@ -231,10 +231,10 @@ fn test_repair_complete_follows_delta(
     if list.len(sent) != 2u64 {
         return Error("the Delta and the Complete did not both reach the wire")
     }
-    let Delta(3u32, None, before, events) = sent[0u64] else {
+    let Delta(3u32, None, before, events, _) = sent[0u64] else {
         return Error("the Complete overtook the Delta")
     }
-    let Complete(3u32, _, after) = sent[1u64] else {
+    let Complete(3u32, _, after, _) = sent[1u64] else {
         return Error("the Complete lost its place behind the Delta")
     }
     if list.len(events) != 0u64

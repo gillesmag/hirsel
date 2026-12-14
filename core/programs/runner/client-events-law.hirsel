@@ -108,7 +108,7 @@ fn event_client_peer(take seed: EventClientPeer) waits {
             fail("E6 subscription placement")
         }
         let mut groups: List[runner.Group] = list.new()
-        list.push(mut groups, Complete(id, list.new(), list.new()))
+        list.push(mut groups, Complete(id, list.new(), list.new(), list.new()))
         event_client_send(
             mut outgoing,
             mut output,
@@ -142,7 +142,7 @@ fn event_client_peer(take seed: EventClientPeer) waits {
         mut initial_rows,
         runner.Row(slot: 0u16, key: b"\x00\x00\x00\x01A", value: Some(text_bytes(b"old"))),
     )
-    list.push(mut initial, Complete(query, b"\x01", take initial_rows))
+    list.push(mut initial, Complete(query, b"\x01", take initial_rows, list.new()))
     event_client_send(
         mut outgoing,
         mut output,
@@ -205,18 +205,18 @@ fn event_client_peer(take seed: EventClientPeer) waits {
     let mut groups: List[runner.Group] = list.new()
     let mut later: List[runner.GroupEvent] = list.new()
     list.push(mut later, runner.GroupEvent(order: 1u32, payload: b"B"))
-    list.push(mut groups, Delta(1u32, None, clone(rows), take later))
+    list.push(mut groups, Delta(1u32, None, clone(rows), take later, list.new()))
     let mut outer: List[runner.GroupEvent] = list.new()
     list.push(mut outer, runner.GroupEvent(order: 0u32, payload: b"A"))
     list.push(mut outer, runner.GroupEvent(order: 2u32, payload: b"A"))
-    list.push(mut groups, Delta(0u32, None, take rows, take outer))
+    list.push(mut groups, Delta(0u32, None, take rows, take outer, list.new()))
     let mut slot_rows: List[runner.Row] = list.new()
     list.push(
         mut slot_rows,
         runner.Row(slot: 1u16, key: b"\x00\x00\x00\x01A", value: Some(b"\x00\x00\x00\x00")),
     )
-    list.push(mut groups, Delta(query, Some(b"\x02"), list.new(), list.new()))
-    list.push(mut groups, Delta(query, None, take slot_rows, list.new()))
+    list.push(mut groups, Delta(query, Some(b"\x02"), list.new(), list.new(), list.new()))
+    list.push(mut groups, Delta(query, None, take slot_rows, list.new(), list.new()))
     event_client_send(
         mut outgoing,
         mut output,
@@ -234,7 +234,7 @@ fn event_client_peer(take seed: EventClientPeer) waits {
     let mut replies: List[runner.Done] = list.new()
     list.push(mut replies, runner.Done(stream: item.stream, p: item.p, outcome: Returned(b"\x09")))
     let mut repair: List[runner.Group] = list.new()
-    list.push(mut repair, Complete(query, b"\x03", list.new()))
+    list.push(mut repair, Complete(query, b"\x03", list.new(), list.new()))
     event_client_send(
         mut outgoing,
         mut output,
@@ -271,7 +271,7 @@ fn event_client_peer(take seed: EventClientPeer) waits {
         mut image_rows,
         runner.Row(slot: 0u16, key: b"\x00\x00\x00\x01B", value: Some(text_bytes(b"two"))),
     )
-    list.push(mut image, Complete(once, b"\x05", take image_rows))
+    list.push(mut image, Complete(once, b"\x05", take image_rows, list.new()))
     event_client_send(
         mut outgoing,
         mut output,
@@ -304,8 +304,8 @@ fn event_client_peer(take seed: EventClientPeer) waits {
         seed.clock,
         3u64,
         [
-            Complete(query, b"\x04", [take optional, clone(text_row)]),
-            Delta(query, None, [take deletion], list.new()),
+            Complete(query, b"\x04", [take optional, clone(text_row)], list.new()),
+            Delta(query, None, [take deletion], list.new(), list.new()),
         ],
     )
     event_client_groups(
@@ -313,7 +313,7 @@ fn event_client_peer(take seed: EventClientPeer) waits {
         mut output,
         seed.clock,
         4u64,
-        [Complete(query, b"\x07", [clone(text_row)])],
+        [Complete(query, b"\x07", [clone(text_row)], list.new())],
     )
     for bad in [
         runner.Row(slot: 1u16, key: clone(key), value: Some(b"\xff")),
@@ -327,8 +327,8 @@ fn event_client_peer(take seed: EventClientPeer) waits {
             seed.clock,
             5u64,
             [
-                Complete(query, b"\x05", [clone(text_row), clone(bad)]),
-                Complete(query, b"\x06", list.new()),
+                Complete(query, b"\x05", [clone(text_row), clone(bad)], list.new()),
+                Complete(query, b"\x06", list.new(), list.new()),
             ],
         )
     }
@@ -337,7 +337,10 @@ fn event_client_peer(take seed: EventClientPeer) waits {
         mut output,
         seed.clock,
         5u64,
-        [Complete(query, b"\x05", list.new()), Delta(query, Some(b""), list.new(), list.new())],
+        [
+            Complete(query, b"\x05", list.new(), list.new()),
+            Delta(query, Some(b""), list.new(), list.new(), list.new()),
+        ],
     )
     event_client_groups(
         mut outgoing,
@@ -345,7 +348,7 @@ fn event_client_peer(take seed: EventClientPeer) waits {
         seed.clock,
         5u64,
         [
-            Complete(query, b"\x05", list.new()),
+            Complete(query, b"\x05", list.new(), list.new()),
             Delta(
                 0u32,
                 None,
@@ -354,6 +357,7 @@ fn event_client_peer(take seed: EventClientPeer) waits {
                     runner.GroupEvent(order: 0u32, payload: b"A"),
                     runner.GroupEvent(order: 1u32, payload: b""),
                 ],
+                list.new(),
             ),
         ],
     )
@@ -362,7 +366,7 @@ fn event_client_peer(take seed: EventClientPeer) waits {
         mut output,
         seed.clock,
         3u64,
-        [Complete(query, b"\x05", list.new())],
+        [Complete(query, b"\x05", list.new(), list.new())],
     )
     event_client_send(
         mut outgoing,
@@ -378,8 +382,8 @@ fn event_client_peer(take seed: EventClientPeer) waits {
         seed.clock,
         5u64,
         [
-            Delta(0u32, None, list.new(), [clone(occurrence)]),
-            Delta(0u32, None, list.new(), [take occurrence]),
+            Delta(0u32, None, list.new(), [clone(occurrence)], list.new()),
+            Delta(0u32, None, list.new(), [take occurrence], list.new()),
         ],
     )
     let Window(
@@ -449,8 +453,14 @@ fn event_client_peer(take seed: EventClientPeer) waits {
             Holder,
             0u64,
             [
-                Complete(query, b"\x05", list.new()),
-                Delta(0u32, None, list.new(), [runner.GroupEvent(order: 0u32, payload: b"A")]),
+                Complete(query, b"\x05", list.new(), list.new()),
+                Delta(
+                    0u32,
+                    None,
+                    list.new(),
+                    [runner.GroupEvent(order: 0u32, payload: b"A")],
+                    list.new(),
+                ),
             ],
             [runner.Done(stream: head.stream, p: head.p, outcome: Returned(b""))],
             list.new(),
@@ -949,7 +959,10 @@ fn changed_peer(take seed: ChangedPeer) waits {
             fail("expected a query Subscribe")
         }
         let mut groups: List[runner.Group] = list.new()
-        list.push(mut groups, Complete(id, b"\x01", changed_rows(b"\x00\x00\x00\x01K", b"old")))
+        list.push(
+            mut groups,
+            Complete(id, b"\x01", changed_rows(b"\x00\x00\x00\x01K", b"old"), list.new()),
+        )
         event_client_send(
             mut outgoing,
             mut output,
@@ -962,7 +975,7 @@ fn changed_peer(take seed: ChangedPeer) waits {
     let mut only_b: List[runner.Group] = list.new()
     list.push(
         mut only_b,
-        Delta(ids[1u64], None, changed_rows(b"\x00\x00\x00\x01K", b"b2"), list.new()),
+        Delta(ids[1u64], None, changed_rows(b"\x00\x00\x00\x01K", b"b2"), list.new(), list.new()),
     )
     event_client_send(
         mut outgoing,
@@ -973,7 +986,7 @@ fn changed_peer(take seed: ChangedPeer) waits {
     let mut only_a: List[runner.Group] = list.new()
     list.push(
         mut only_a,
-        Delta(ids[0u64], None, changed_rows(b"\x00\x00\x00\x01K", b"a3"), list.new()),
+        Delta(ids[0u64], None, changed_rows(b"\x00\x00\x00\x01K", b"a3"), list.new(), list.new()),
     )
     event_client_send(
         mut outgoing,
@@ -1022,7 +1035,10 @@ fn changed_peer(take seed: ChangedPeer) waits {
         fail("expected the third live query")
     }
     let mut before: List[runner.Group] = list.new()
-    list.push(mut before, Complete(third, b"\x03", changed_rows(b"\x00\x00\x00\x01O", b"three")))
+    list.push(
+        mut before,
+        Complete(third, b"\x03", changed_rows(b"\x00\x00\x00\x01O", b"three"), list.new()),
+    )
     event_client_send(
         mut outgoing,
         mut output,
@@ -1062,7 +1078,7 @@ fn changed_peer(take seed: ChangedPeer) waits {
         previous = id
         list.push(
             mut repair,
-            Complete(id, [argument], changed_rows(b"\x00\x00\x00\x01N", [argument])),
+            Complete(id, [argument], changed_rows(b"\x00\x00\x00\x01N", [argument]), list.new()),
         )
     }
     event_client_send(
@@ -2309,112 +2325,5 @@ fn sealed_token_rides_tls_only(
     close(take c)
     result.unwrap(task.join(take peer))
     let _ = task.cancel_join(take owner)
-    Ok(())
-}
-
-type RefusingPeer: send {
-    listener: Listener,
-    clock: Clock,
-    accepted: Sender[u64],
-}
-
-fn refusing_peer(take job: RefusingPeer) waits {
-    let mut server = take job
-    let config = std.wsock.defaults(std.http_origin.native_origin())
-    let pool = result.unwrap(std.wsock.pending(config))
-    let mut accepted = 0u64
-    loop {
-        let until = if accepted == 0u64 {
-            Never
-        } else {
-            tls_until(server.clock, 300u64)
-        }
-        let Ok((take socket, remote)) = host.accept(mut server.listener, until) else {
-            break
-        }
-        accepted += 1u64
-        let pending = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
-        let std.wsock.Upgraded(
-            reader: take input,
-            writer: take writer,
-            pending: take opening,
-            ..,
-        ) = result
-            .unwrap(std.wsock.server(
-            take socket,
-            take pending,
-            remote.ip,
-            config,
-            server.clock,
-            host.mono_ns(server.clock),
-        ))
-        let mut r = take input
-        let mut w = take writer
-        let mut out = result.unwrap(std.wsock.outbound(Server, config, None))
-        let Hello(
-            ..,
-        ) = result.unwrap(wire_client.receive(mut r, mut w, mut out, server.clock, Never)) else {
-            fail("expected Hello before the refusal")
-        }
-        std.wsock.hello_accepted(take opening)
-        result.unwrap(wire_client.send(mut w, mut out, 8u8, b"\x03\xf0", server.clock))
-    }
-    result.unwrap(channel.send(server.accepted, accepted))
-}
-
-fn same_serial(asks: Sender[()]) -> Option[credential.Issued] waits {
-    result.unwrap(channel.send(asks, ()))
-    Some(credential.Issued(token: Clear(clone(b"refused-30072")), serial: 7u64))
-}
-
-@test
-fn refused_serial_again_ends_source(
-    clock: Clock,
-    random: Random,
-    tasks: Tasks,
-    net: Net,
-) -> Result[(), ()] waits {
-    let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16), 2u16))
-    let (accepted_out, accepted): (Sender[u64], Receiver[u64]) = channel.new(1u64)
-    let peer = task.spawn(
-        tasks,
-        bytes 1048576u64,
-        RefusingPeer(listener: take listener, clock, accepted: accepted_out),
-        refusing_peer,
-    )
-    let (asks, asked): (Sender[()], Receiver[()]) = channel.new(4u64)
-    let (
-        handle,
-        take owner,
-    ) = result
-        .unwrap(credential.source(tasks, worker_cost(CredentialSource), take asks, same_serial))
-    let (_, keys) = start_entry()
-    match client_at(
-        tasks,
-        worker_cost(SocketWorkers),
-        net,
-        clock,
-        random,
-        keys,
-        std.wsock.defaults(std.http_origin.native_origin()),
-        address,
-        b"127.0.0.1",
-        credential.shared(handle),
-        None,
-        5000u64,
-    ) {
-        Error(Unbound(Some(1008u16))) => (),
-        _ => fail("a refused serial returned again did not end the client as Unbound(1008)"),
-    }
-    if result.unwrap(channel.receive(accepted)) != 1u64 {
-        fail("the client connected again with the serial the Place refused")
-    }
-    result.unwrap(channel.try_receive(asked))
-    result.unwrap(channel.try_receive(asked))
-    if let Ok(()) = channel.try_receive(asked) {
-        fail("the source ran again after returning the refused serial")
-    }
-    result.unwrap(task.join(take peer))
-    let _ = task.join(take owner)
     Ok(())
 }

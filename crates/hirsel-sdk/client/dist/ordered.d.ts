@@ -34,6 +34,7 @@ interface Host {
     capacity(stream: string, p: bigint, request: bigint, reply: bigint): void;
     recovered(items: readonly Item[]): boolean;
     resubscribe(): Promise<void>;
+    undecided(queue: bigint): void;
 }
 export declare class OrderedDispatch {
     private readonly host;

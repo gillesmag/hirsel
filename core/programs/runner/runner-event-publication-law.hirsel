@@ -110,7 +110,7 @@ fn board_packet(
         || list.len(local) != 1u64 {
         return Error("batch boundaries or outcomes changed")
     }
-    let Delta(1u32, None, rows, events) = view groups[0u64] else {
+    let Delta(1u32, None, rows, events, _) = view groups[0u64] else {
         return Error("the update was not a delta that leaves the value alone")
     }
     if list.len(rows) != 1u64

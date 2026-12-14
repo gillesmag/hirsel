@@ -1,11 +1,15 @@
 import { equal } from './bindings.js';
 export { equal } from './bindings.js';
 /**
- * @import {Frame, Group, GroupEvent, Row as SlotRow, Want} from './protocol/frame.js'
+ * @import {Coverage, Frame, Group, GroupEvent, Row as SlotRow, SlotCover as WireCover, Want} from './protocol/frame.js'
  */
 /**
  * @import {EventFeed} from './event.js'
  */
+/**
+ * @import {Cover, SlotCover, Span} from './cover.js'
+ */
+import { normalizeSpans } from './cover.js';
 /**
  * @template T
  * @typedef {{tag: 'Pending' | 'Ended'} | {tag: 'Ready'; value: T}} Access
@@ -47,7 +51,7 @@ export { equal } from './bindings.js';
  * @typedef {{ deadlineMs?: number; signal?: AbortSignal; queue?: string }} CallOptions
  */
 /**
- * @typedef {ImageState & { want: Want; args: Uint8Array; wireId?: number; handle: number; active: boolean; codec: SubscriptionCodec<unknown, ImageSlots, ImageSlots>; event?: EventFeed; restorable?: boolean; proof?: Proof; due?: boolean }} Sub
+ * @typedef {ImageState & { want: Want; args: Uint8Array; wireId?: number; handle: number; active: boolean; codec: SubscriptionCodec<unknown, ImageSlots, ImageSlots>; event?: EventFeed; restorable?: boolean; proof?: Proof; due?: boolean; cover?: ReadonlyMap<number, Cover> }} Sub
  */
 /**
  * @typedef {ReadonlyMap<bigint, bigint | null>} Proof
@@ -84,8 +88,98 @@ export const key = (/**
  * @typedef {Extract<Frame, {tag: 'Batch'}>} BatchFrame
  */
 /**
- * @typedef {{ sub: number; first: boolean; replaced: boolean; value: Uint8Array | undefined; rows: SlotRow[]; events: GroupEvent[] }} GroupStep
+ * @typedef {{ sub: number; first: boolean; replaced: boolean; value: Uint8Array | undefined; rows: SlotRow[]; events: GroupEvent[]; covers: Map<number, Cover> }} GroupStep
  */
+/**
+ * @param {Uint8Array} a
+ * @param {Uint8Array} b
+ * @returns {number}
+ */
+function compareKeys(a, b) {
+    const n = Math.min(a.length, b.length);
+    for (let i = 0; i < n; i++)
+        if (a[i] !== b[i])
+            return (/**
+             * @type {number}
+             */
+            (a[i])) - (/**
+             * @type {number}
+             */
+            (b[i]));
+    return a.length - b.length;
+}
+const bound = (/**
+ * @param {{tag: 'None'} | {tag: 'Some'; value: Uint8Array}} key
+ */
+(key) => key.tag === 'Some' ? key.value : null);
+// One slot's boundary as received, or undefined when it is malformed: spans must be nonempty,
+// ascending and disjoint, and a tail a safe integer.
+/**
+ * @param {Coverage} cover
+ * @returns {Cover | undefined}
+ */
+function wireCover(cover) {
+    if (cover.tag === 'Opaque')
+        return { tag: 'Opaque' };
+    const [wire, tail] = cover.values;
+    /**
+     * @type {Span[]}
+     */
+    const spans = wire.map(({ lo, hi }) => [bound(lo), bound(hi)]);
+    for (let i = 0; i < spans.length; i++) {
+        const [lo, hi] = (/**
+         * @type {Span}
+         */
+        (spans[i]));
+        if (lo !== null && hi !== null && compareKeys(lo, hi) >= 0)
+            return;
+        const next = spans[i + 1];
+        if (next && (hi === null || next[0] === null || compareKeys(hi, next[0]) > 0))
+            return;
+    }
+    if (tail.tag === 'Some' && tail.value > BigInt(Number.MAX_SAFE_INTEGER))
+        return;
+    return { tag: 'Covered', spans: normalizeSpans(spans), tail: tail.tag === 'Some' && tail.value > 0n ? Number(tail.value) : null };
+}
+// A group's boundaries by slot, or undefined when one is malformed or a slot repeats.
+/**
+ * @param {Group} group
+ * @returns {Map<number, Cover> | undefined}
+ */
+export function groupCovers(group) {
+    /**
+     * @type {readonly WireCover[]}
+     */
+    const wire = group.tag === 'Complete' ? group.values[3] : group.values[4];
+    const covers = (/**
+     * @type {Map<number, Cover>}
+     */
+    (new Map()));
+    for (const { slot, cover } of wire) {
+        const parsed = wireCover(cover);
+        if (!parsed || covers.has(slot))
+            return;
+        covers.set(slot, parsed);
+    }
+    return covers;
+}
+// The boundary of every slot the image holds, opaque unless a group covered it, in slot order.
+/**
+ * @param {Sub} sub
+ * @returns {SlotCover[]}
+ */
+export function imageCovers(sub) {
+    const slots = (/**
+     * @type {Map<number, Cover>}
+     */
+    (new Map(sub.cover)));
+    for (const slot of sub.image?.slots.values() ?? []) {
+        for (const entry of slot.entries.values())
+            if (entry.row && !slots.has(entry.row.slot))
+                slots.set(entry.row.slot, { tag: 'Opaque' });
+    }
+    return [...slots].sort((a, b) => a[0] - b[0]).map(([slot, cover]) => ({ slot, cover }));
+}
 // Groups apply in wire order. A Complete discards the value and rows that earlier groups
 // of its sub carried and keeps their events; a later Delta's rows follow the earlier rows.
 /**
@@ -100,18 +194,22 @@ export function foldGroups(groups) {
     for (const group of groups) {
         const sub = group.values[0];
         const prior = steps.get(sub);
+        const covers = (/**
+         * @type {Map<number, Cover>}
+         */
+        (groupCovers(group)));
         if (group.tag === 'Complete') {
             steps.set(sub, { sub, first: !prior || prior.first, replaced: true, value: group.values[1],
-                rows: group.values[2], events: prior?.events ?? [] });
+                rows: group.values[2], events: prior?.events ?? [], covers });
             continue;
         }
         const [, value, rows, events] = group.values;
         const bytes = value.tag === 'Some' ? value.value : undefined;
         if (!prior)
-            steps.set(sub, { sub, first: false, replaced: false, value: bytes, rows, events });
+            steps.set(sub, { sub, first: false, replaced: false, value: bytes, rows, events, covers });
         else
             steps.set(sub, { ...prior, value: bytes ?? prior.value, rows: [...prior.rows, ...rows],
-                events: [...prior.events, ...events] });
+                events: [...prior.events, ...events], covers: new Map([...prior.covers, ...covers]) });
     }
     return steps;
 }

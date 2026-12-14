@@ -1,0 +1,106 @@
+type RefusingPeer: send {
+    listener: Listener,
+    clock: Clock,
+    accepted: Sender[u64],
+}
+
+fn refusing_peer(take job: RefusingPeer) waits {
+    let mut server = take job
+    let config = std.wsock.defaults(std.http_origin.native_origin())
+    let pool = result.unwrap(std.wsock.pending(config))
+    let mut accepted = 0u64
+    loop {
+        let until = if accepted == 0u64 {
+            Never
+        } else {
+            tls_until(server.clock, 300u64)
+        }
+        let Ok((take socket, remote)) = host.accept(mut server.listener, until) else {
+            break
+        }
+        accepted += 1u64
+        let pending = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
+        let std.wsock.Upgraded(
+            reader: take input,
+            writer: take writer,
+            pending: take opening,
+            ..,
+        ) = result
+            .unwrap(std.wsock.server(
+            take socket,
+            take pending,
+            remote.ip,
+            config,
+            server.clock,
+            host.mono_ns(server.clock),
+        ))
+        let mut r = take input
+        let mut w = take writer
+        let mut out = result.unwrap(std.wsock.outbound(Server, config, None))
+        let Hello(
+            ..,
+        ) = result.unwrap(wire_client.receive(mut r, mut w, mut out, server.clock, Never)) else {
+            fail("expected Hello before the refusal")
+        }
+        std.wsock.hello_accepted(take opening)
+        result.unwrap(wire_client.send(mut w, mut out, 8u8, b"\x03\xf0", server.clock))
+    }
+    result.unwrap(channel.send(server.accepted, accepted))
+}
+
+fn same_serial(asks: Sender[()]) -> Option[credential.Issued] waits {
+    result.unwrap(channel.send(asks, ()))
+    Some(credential.Issued(token: Clear(clone(b"refused-30072")), serial: 7u64))
+}
+
+@test
+fn refused_serial_again_ends_source(
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+) -> Result[(), ()] waits {
+    let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16), 2u16))
+    let (accepted_out, accepted): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+    let peer = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        RefusingPeer(listener: take listener, clock, accepted: accepted_out),
+        refusing_peer,
+    )
+    let (asks, asked): (Sender[()], Receiver[()]) = channel.new(4u64)
+    let (
+        handle,
+        take owner,
+    ) = result
+        .unwrap(credential.source(tasks, worker_cost(CredentialSource), take asks, same_serial))
+    let (_, keys) = start_entry()
+    match client_at(
+        tasks,
+        worker_cost(SocketWorkers),
+        net,
+        clock,
+        random,
+        keys,
+        std.wsock.defaults(std.http_origin.native_origin()),
+        address,
+        b"127.0.0.1",
+        credential.shared(handle),
+        None,
+        5000u64,
+    ) {
+        Error(Unbound(Some(1008u16))) => (),
+        _ => fail("a refused serial returned again did not end the client as Unbound(1008)"),
+    }
+    if result.unwrap(channel.receive(accepted)) != 1u64 {
+        fail("the client connected again with the serial the Place refused")
+    }
+    result.unwrap(channel.try_receive(asked))
+    result.unwrap(channel.try_receive(asked))
+    if let Ok(()) = channel.try_receive(asked) {
+        fail("the source ran again after returning the refused serial")
+    }
+    result.unwrap(task.join(take peer))
+    let _ = task.join(take owner)
+    Ok(())
+}

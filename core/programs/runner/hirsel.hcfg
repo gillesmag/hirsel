@@ -314,6 +314,7 @@ pkg_v1.Package(
             ("runner_hub_places_io_laws.hirsel", "runner"),
             ("runner-event-group-law.hirsel", "runner"),
             ("client-events-law.hirsel", "client"),
+            ("client-refusal-law.hirsel", "client"),
             ("client-lane-law.hirsel", "client"),
             ("client-budget-law.hirsel", "client"),
             ("live-law.hirsel", "live"),

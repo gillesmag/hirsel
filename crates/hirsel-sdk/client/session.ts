@@ -140,6 +140,7 @@ export abstract class Session {
       },
       capacity: (stream, p, request, reply) => eventCallback(() => options.onQueueCapacity?.(stream, p, request, reply)),
       recovered: items => this.publications.recovered(items), resubscribe: () => this.subscribeAll(),
+      undecided: queue => this.publications.undecided(queue),
       gone: slot => this.absent.has(slot),
       queues: this.queues, caller: () => this.caller, now: () => this.keyed.now(),
       clock: () => this.clock.now(), deadline: () => this.settings.deadlineMs,

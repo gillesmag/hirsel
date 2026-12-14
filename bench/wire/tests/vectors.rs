@@ -1,8 +1,9 @@
 use hirsel_wire_bench::Result;
 use hirsel_wire_bench::codec::{
-    self, Bad, CallCredit, Caller, Done, Entry, Fault, Frame, Freshness, Group, GroupEvent,
-    LocalDone, LocalItem, Outcome, Part, Position, Recovery, Refusal, ReplyOver, Room,
-    RoomFullReason, RoomUpdate, Round, Row, Server, StoreId, StreamId, Want, WindowWant,
+    self, Bad, CallCredit, Caller, Coverage, Done, Entry, Fault, Frame, Freshness, Group,
+    GroupEvent, KeySpan, LocalDone, LocalItem, Outcome, Part, Position, Recovery, Refusal,
+    ReplyOver, Room, RoomFullReason, RoomUpdate, Round, Row, Server, SlotCover, StoreId, StreamId,
+    Want, WindowWant,
 };
 
 const N: u32 = 0x01020304;
@@ -394,6 +395,7 @@ fn frame(name: &str) -> Frame {
                         payload: bytes("cafe"),
                     },
                 ],
+                vec![],
             )],
             vec![],
             vec![],
@@ -407,7 +409,7 @@ fn frame(name: &str) -> Frame {
             AGE,
             vec![
                 Group::changed(7, vec![row(0x05060708)]),
-                Group::Complete(7, bytes("13000000"), vec![]),
+                Group::Complete(7, bytes("13000000"), vec![], vec![]),
             ],
             vec![],
             vec![],
@@ -446,6 +448,64 @@ fn frame(name: &str) -> Frame {
                     },
                 ],
                 vec![],
+                vec![],
+            )],
+            vec![],
+            vec![],
+            vec![],
+            None,
+            None,
+        ),
+        "complete_covered" => Frame::Batch(
+            V,
+            Server::Reader,
+            AGE,
+            vec![Group::Complete(
+                7,
+                vec![],
+                vec![row(0x05060708)],
+                vec![
+                    SlotCover {
+                        slot: 0,
+                        cover: Coverage::Covered(
+                            vec![
+                                KeySpan {
+                                    lo: Some(bytes("0000000a")),
+                                    hi: Some(bytes("00000014")),
+                                },
+                                KeySpan {
+                                    lo: Some(bytes("0000001e")),
+                                    hi: None,
+                                },
+                            ],
+                            Some(10),
+                        ),
+                    },
+                    SlotCover {
+                        slot: 2,
+                        cover: Coverage::Opaque,
+                    },
+                ],
+            )],
+            vec![],
+            vec![],
+            vec![],
+            None,
+            None,
+        ),
+        "delta_cover_only" => Frame::Batch(
+            V,
+            Server::Reader,
+            AGE,
+            vec![Group::Delta(
+                7,
+                None,
+                vec![],
+                vec![],
+                vec![SlotCover {
+                    slot: 0,
+                    cover: Coverage::Covered(vec![], None),
+                }],
             )],
             vec![],
             vec![],

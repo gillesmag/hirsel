@@ -721,22 +721,25 @@ export class Queues {
                     this.tally(queue);
                     this.schedule(item);
                 }
-                restore.push(this.pendingIntent(item, record.position ?? state.streams[bound.get(key) ?? '']?.pending?.p));
+                const pending = state.streams[bound.get(key) ?? '']?.pending;
+                restore.push(this.pendingIntent(item, record.position ?? pending?.p, record.position !== undefined || !!pending?.inflight));
             }
         }
         return { edits, restore, fates };
     }
+    // A durable position is written at dispatch, so the intent it names may be on the wire already.
     /**
      * @param {Item} arg0
-     * @param {bigint} [p]
+     * @param {bigint | undefined} p
+     * @param {boolean} dispatched
      * @returns {PendingIntent}
      */
-    pendingIntent({ record }, p) {
+    pendingIntent({ record }, p, dispatched) {
         /**
          * @type {IntentPhase}
          */
         const phase = !record.delivery && record.retained ? { tag: 'Retained', value: fateOutcome(record.retained) }
-            : p !== undefined ? { tag: 'Persisted', value: p } : { tag: 'Queued' };
+            : p === undefined ? { tag: 'Queued' } : dispatched || record.sent ? { tag: 'Sent', value: p } : { tag: 'Persisted', value: p };
         return { intent: intentBytes(record.intent), queue: intentBytes(record.queue), order: record.order, entry: record.want,
             arguments: record.args, phase };
     }

@@ -29,6 +29,8 @@ interface Host {
   retry(ms: number, fn: () => void): void; fail(): Promise<void>; fence(): Promise<void>;
   capacity(stream: string, p: bigint, request: bigint, reply: bigint): void;
   recovered(items: readonly Item[]): boolean; resubscribe(): Promise<void>;
+  // The Runner has issued no position of `queue`, so no image the client holds includes a decision of it.
+  undecided(queue: bigint): void;
 }
 interface Claim {
   queue: Queue; record: StreamRecord & {ordered: QueueHeader}; owned: boolean;
@@ -622,6 +624,7 @@ export class OrderedDispatch {
         claim.record = record; claim.handle = handle; return true;
       });
       if (!installed) { await this.host.fail(); return; }
+      if (q.tag === 'None') this.host.undecided(claim.queue.token);
       const head = claim.queue.items.first;
       if (head?.record.sent && !head.record.delivery && head.inFlight === undefined) {
         if (!await this.settle([{claim, item: head, outcome: {tag: 'LocallyUnknown'}}], new Map())) { await this.host.fail(); return; }

@@ -69,11 +69,11 @@ public final class ObservableSession {
             guard let version = batch.version else { break }
             for group in batch.groups {
                 switch group {
-                case let .complete(handle, value, rows):
+                case let .complete(handle, value, rows, _):
                     var image = HandleImage(version: version, value: value)
                     image.apply(version, nil, rows)
                     next.images[handle] = image
-                case let .delta(handle, value, rows, events):
+                case let .delta(handle, value, rows, events, _):
                     next.images[handle]?.apply(version, value, rows)
                     next.events += events.map { ExactEvent(handle: handle, version: version, event: $0) }
                 }

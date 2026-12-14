@@ -219,6 +219,7 @@ class Decode:
                 else:
                     events = [(self.word(), self.blob()) for _ in range(self.word())]
                     groups.append(('delta', sub, value, rows, events))
+                assert self.word() == 0, 'unexpected slot boundaries'
             done = [self.done() for _ in range(self.word())]
             out = ('batch', version, groups, done)
         elif tag == 7:
@@ -232,6 +233,7 @@ class Decode:
             assert (self.word(), self.word()) == (0, 0), 'unexpected local or queued outcomes'
         if tag == 6 and (has_credit := self.word()):
             assert has_credit == 1 and self.word(28) >= 0, has_credit
+        assert tag != 6 or self.word() == 0, 'unexpected queue progress'
         assert self.at == len(self.b), (out, self.at, len(self.b))
         return out
 

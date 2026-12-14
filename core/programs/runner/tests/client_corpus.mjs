@@ -475,7 +475,7 @@ export function corpusLaws({tap,setup,ready,settle,streamKey,codec,corpus,caller
       const late=watch(p,first.slot,Uint8Array.of(9,0,0,0)); await settle();
       late.id=p.subscribes().at(-1).values[0];
       const value=shape==='delta_with_value' ? {tag:'Some',value:bytes(9)} : {tag:'None'};
-      const lateDelta={tag:'Delta',values:[late.id,value,groups[0].values[2],[]]};
+      const lateDelta={tag:'Delta',values:[late.id,value,groups[0].values[2],[],[]]};
       const frame={tag:'Batch',values:[version, {tag:'Holder'}, 0n,[groups[0],lateDelta],outcomes,[],update.values[6],{tag:'None'}, {tag: 'None'}]};
       const start=p.log.length;
       p.h.server.emit(p.socket(),frame); await settle();

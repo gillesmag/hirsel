@@ -149,12 +149,12 @@ export async function vectors(c,frame,entries,http) {
   vector({tag:'Batch',values:[2n, {tag:'Holder'}, 0n,[],[],[],[],{tag:'None'},{tag:'None'}]},'06000000 0200000000000000 00000000 0000000000000000 00000000 00000000 00000000 00000000 00000000 00000000');
   vector({tag:'Batch',values:[2n, {tag:'Holder'}, 0n,[],[],[],[],{tag:'None'},{tag:'Some',value:{advances:[[3n,{tag:'Some',value:9n}],[4n,{tag:'None'}]],due:[7]}}]},'06000000 0200000000000000 00000000 0000000000000000 00000000 00000000 00000000 00000000 00000000 01000000 02000000 0300000000000000 01000000 0900000000000000 0400000000000000 00000000 01000000 07000000');
   vector({tag:'Batch',values:[2n, {tag:'Holder'}, 0n,[],[],[],[],{tag:'Some',value:windowGrant},{tag:'None'}]},'06000000 0200000000000000 00000000 0000000000000000 00000000 00000000 00000000 00000000 01000000 '+creditHex+' 00000000');
-  vector({tag:'Batch',values:[2n, {tag:'Holder'}, 0n,[{tag:'Complete',values:[7,bytes(''),[]]}],[],[],[],{tag:'None'},{tag:'None'}]},
-    '06000000 0200000000000000 00000000 0000000000000000 01000000 00000000 07000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000');
-  vector({tag:'Batch',values:[2n, {tag:'Holder'}, 0n,[{tag:'Delta',values:[3,{tag:'None'},[{slot:2,key:bytes('aa'),value:{tag:'None'}}],[{order:1,payload:bytes('dd')}]]}],[{stream:{t:0n,n:4n},p:5n,outcome:{tag:'Returned',value:bytes('')}}],[],[],{tag:'None'},{tag:'None'}]},
-    '06000000 0200000000000000 00000000 0000000000000000 01000000 01000000 03000000 00000000 01000000 0200 01000000 aa 00000000 01000000 01000000 01000000 dd 01000000 0000000000000000 0400000000000000 0500000000000000 00000000 00000000 00000000 00000000 00000000 00000000');
-  vector({tag:'Batch',values:[2n, {tag:'Holder'}, 0n,[{tag:'Complete',values:[7,bytes('cc'),[{slot:3,key:bytes('aa'),value:{tag:'Some',value:bytes('bb')}}]]}],[],[],[],{tag:'None'},{tag:'None'}]},
-    '06000000 0200000000000000 00000000 0000000000000000 01000000 00000000 07000000 01000000 cc 01000000 0300 01000000 aa 01000000 01000000 bb 00000000 00000000 00000000 00000000 00000000');
+  vector({tag:'Batch',values:[2n, {tag:'Holder'}, 0n,[{tag:'Complete',values:[7,bytes(''),[],[]]}],[],[],[],{tag:'None'},{tag:'None'}]},
+    '06000000 0200000000000000 00000000 0000000000000000 01000000 00000000 07000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000');
+  vector({tag:'Batch',values:[2n, {tag:'Holder'}, 0n,[{tag:'Delta',values:[3,{tag:'None'},[{slot:2,key:bytes('aa'),value:{tag:'None'}}],[{order:1,payload:bytes('dd')}],[]]}],[{stream:{t:0n,n:4n},p:5n,outcome:{tag:'Returned',value:bytes('')}}],[],[],{tag:'None'},{tag:'None'}]},
+    '06000000 0200000000000000 00000000 0000000000000000 01000000 01000000 03000000 00000000 01000000 0200 01000000 aa 00000000 01000000 01000000 01000000 dd 00000000 01000000 0000000000000000 0400000000000000 0500000000000000 00000000 00000000 00000000 00000000 00000000 00000000');
+  vector({tag:'Batch',values:[2n, {tag:'Holder'}, 0n,[{tag:'Complete',values:[7,bytes('cc'),[{slot:3,key:bytes('aa'),value:{tag:'Some',value:bytes('bb')}}],[]]}],[],[],[],{tag:'None'},{tag:'None'}]},
+    '06000000 0200000000000000 00000000 0000000000000000 01000000 00000000 07000000 01000000 cc 01000000 0300 01000000 aa 01000000 01000000 bb 00000000 00000000 00000000 00000000 00000000 00000000');
   vector({tag:'Reset',values:[2n, {tag:'Holder'}, 0n,[],[],[]]},'08000000 0200000000000000 00000000 0000000000000000 00000000 00000000 00000000');
   vector({tag:'Reset',values:[2n, {tag:'Holder'}, 0n,[{stream:{t:0n,n:3n},p:4n,outcome:{tag:'Refused',value:{tag:'HistoryUnavailable'}}}],[],[]]},'08000000 0200000000000000 00000000 0000000000000000 01000000 0000000000000000 0300000000000000 0400000000000000 02000000 07000000 00000000 00000000');
   for (const [outcome,hex] of [
@@ -223,8 +223,8 @@ export function differential(c,frame) {
       case 6: {
         const rows = [{slot:0,key:bytes('01'),value:{tag:'Some',value:bytes('03')}}];
         const arm = Math.floor(i / 12) % 3;
-        const group = arm === 0 ? {tag:'Complete',values:[i,bytes('05'),rows]}
-          : {tag:'Delta',values:[i,arm === 1 ? {tag:'Some',value:bytes('05')} : {tag:'None'},rows,[]]};
+        const group = arm === 0 ? {tag:'Complete',values:[i,bytes('05'),rows,[]]}
+          : {tag:'Delta',values:[i,arm === 1 ? {tag:'Some',value:bytes('05')} : {tag:'None'},rows,[],[]]};
         value={tag:'Batch',values:[n, {tag:'Holder'}, 0n,[group],[{stream,p,outcome:{tag:'Returned',value:bytes('04')}}],[],[],{tag:'None'},{tag:'None'}]};
         break;
       }

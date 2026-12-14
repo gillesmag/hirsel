@@ -865,7 +865,7 @@ fn at_base_generation[G: send, H: shareable + inert + send](
             }
             o.body = Reset(reset_reasons(false, read_failed(problem)))
         },
-        Error(Covered(_)) => fail("runner: query image was not staged"),
+        Error(Imaged(_)) => fail("runner: query image was not staged"),
     }
     take o
 }
@@ -953,7 +953,7 @@ fn initial_view[G: send, H: shareable + inert + send](
         None,
         rows,
     ) {
-        Covered(take image) => Ok(arc.new(take image)),
+        Imaged(take image) => Ok(arc.new(take image)),
         take problem => Error(take problem),
     }
 }
@@ -1388,7 +1388,7 @@ fn advance_view[G: send, H: shareable + inert + send](
             Some(previous_spans),
             rows,
         ) {
-            Covered(take v) => {
+            Imaged(take v) => {
                 let changed = v.value != image.value
                 let group = project_group(take rows, v.value, changed)
                 Refreshed(take v, take group)

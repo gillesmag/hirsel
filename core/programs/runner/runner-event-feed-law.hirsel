@@ -13,7 +13,7 @@ fn event_law_at_base[G: send, H: shareable + inert + send](
 }
 
 fn event_law_occurrence(group: OwedGroup, order: u32, payload: Bytes) -> bool {
-    let Delta(_, None, rows, events) = unpack_group(group) else {
+    let Delta(_, None, rows, events, _) = unpack_group(group) else {
         return false
     }
     list.len(rows) == 0u64

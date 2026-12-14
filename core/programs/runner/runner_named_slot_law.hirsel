@@ -86,7 +86,7 @@ fn test_named_slots(clock: Clock, random: Random) -> Result[(), String] waits {
         caller: arc.new(store.Caller(issuer: 1u8, subject: list.new())),
     )
     let observed = run_query(r, h, access, read_handle, base, good, base, None, output)
-    let Covered(projected) = observed else {
+    let Imaged(projected) = observed else {
         return Error("matching slots did not project")
     }
     let mut expected: Bytes = list.new()

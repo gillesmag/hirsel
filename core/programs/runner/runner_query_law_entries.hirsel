@@ -16,13 +16,13 @@ fn owe_content_view(o: Owe) -> OweContent {
 
 fn law_group_rows(group: Group) -> List[Row] {
     match group {
-        Complete(_, _, rows) => clone(rows),
-        Delta(_, _, rows, _) => clone(rows),
+        Complete(_, _, rows, _) => clone(rows),
+        Delta(_, _, rows, _, _) => clone(rows),
     }
 }
 
 fn law_complete_value(group: Group, expected: Bytes) -> bool {
-    if let Complete(_, value, _) = group {
+    if let Complete(_, value, _, _) = group {
         return value == expected
     }
     false

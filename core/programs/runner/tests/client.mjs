@@ -35,8 +35,8 @@ const equalBytes = (a, b) => a.length === b.length && a.every((x, i) => x === b[
 const settle = async () => { for (let i=0;i<40;i++) await new Promise(resolve => setImmediate(resolve)); };
 const row = (slot, key, value) => ({slot,key:bytes(key),value:value === undefined
   ? {tag:'None'} : {tag:'Some',value:bytes(value)}});
-const complete = (sub, rows, value = bytes()) => ({tag:'Complete',values:[sub,value,rows]});
-const delta = (sub, rows, value, events = []) => ({tag:'Delta',values:[sub,value === undefined ? {tag:'None'} : {tag:'Some',value},rows,events]});
+const complete = (sub, rows, value = bytes()) => ({tag:'Complete',values:[sub,value,rows,[]]});
+const delta = (sub, rows, value, events = []) => ({tag:'Delta',values:[sub,value === undefined ? {tag:'None'} : {tag:'Some',value},rows,events,[]]});
 const batch = (version, groups, outcomes = [], queued = [], credit = {tag:'None'}, round = {tag:'None'}) => ({tag:'Batch',values:[version, {tag:'Holder'}, 0n,groups,outcomes,[],queued,credit,round]});
 const queueReply = ({send_id,frame:{handle,epoch,p}}, outcome) =>
   ({handle,epoch,send_id,position:p,result:{tag:'Decided',value:outcome}});
@@ -336,6 +336,13 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     return {client,server,storage,time,events,tap,opts,get diagnostics(){return tap?tap.diagnostics().map(d=>d.message):sink;}};
   }
   async function ready(h){await h.client.whenReady();h.server.check();}
+  tests.refuses_driver_of_another_version=async()=>{
+    const storage=new Memory();storage.version=7;
+    const original=structuredClone(storage.raw);
+    await assert.rejects(setup(storage),error=>
+      error instanceof runtime.StorageVersion && error.found===7 && error.current===8);
+    assert.deepEqual(storage.raw,original);
+  };
   tests.refuses_v7_before_recovery=async()=>{
     const storage=new Memory();
     storage.raw={...initial(),version:7};
@@ -2017,6 +2024,26 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     const b=h.client.call(want,bytes(8),x=>x);await settle();
     assert.deepEqual(callFields(h.server.calls.at(-1).frame),call(stream.id,1n,8));
     h.server.answer(h.server.sockets[1],stream.id,1n,returned(8));assert.deepEqual(await b,returned(8));
+  };
+  tests.group_covers_are_validated=async()=>{
+    const span=(lo,hi)=>({lo:lo===undefined?{tag:'None'}:{tag:'Some',value:bytes(lo)},hi:hi===undefined?{tag:'None'}:{tag:'Some',value:bytes(hi)}});
+    const covered=(spans,tail)=>({tag:'Covered',values:[spans,tail===undefined?{tag:'None'}:{tag:'Some',value:tail}]});
+    for(const [covers,valid] of [
+      [[{slot:0,cover:covered([span(1,3),span(5)],10n)},{slot:2,cover:{tag:'Opaque'}}],true],
+      [[{slot:0,cover:covered([],undefined)}],true],
+      [[{slot:0,cover:{tag:'Opaque'}},{slot:0,cover:{tag:'Opaque'}}],false],
+      [[{slot:0,cover:covered([span(5),span(1,3)])}],false],
+      [[{slot:0,cover:covered([span(1,4),span(3,6)])}],false],
+      [[{slot:0,cover:covered([span(3,3)])}],false],
+    ]){
+      const h=await setup();await ready(h);const changes=[];
+      observeSubscription(h.client,want,bytes(1),(sub,change)=>{if(!change.invalidated)changes.push(sub.rows(0).value.length);});await settle();
+      h.server.emit(h.server.sockets[0],batch(1n,[{tag:'Complete',values:[0,bytes(),[row(0,1,2)],covers]}]));await settle();
+      h.server.emit(h.server.sockets[0],batch(2n,[{tag:'Delta',values:[0,{tag:'None'},[],[],covers]}]));await settle();
+      assert.equal(h.client.state,valid?'Ready':'Incompatible',JSON.stringify(covers,(_,v)=>typeof v==='bigint'?String(v):v));
+      if(valid)assert.deepEqual(changes,[1],'a Delta that changes only boundaries changes no rows');
+      await h.client.close();
+    }
   };
   tests.batch_complete=async()=>{
     const h=await setup();await ready(h);const caches=[];

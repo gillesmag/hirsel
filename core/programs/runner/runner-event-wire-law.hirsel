@@ -100,7 +100,7 @@ fn event_blocked_writer(clock: Clock, random: Random, tasks: Tasks) -> Result[()
         let mut generations: List[(u32, u64)] = list.new()
         list.push(mut generations, (1u32, 4u64))
         let mut groups: List[Group] = list.new()
-        list.push(mut groups, Complete(1u32, b"private-first-byte", list.new()))
+        list.push(mut groups, Complete(1u32, b"private-first-byte", list.new(), list.new()))
         let private_frame = Batch(
             7u64,
             Holder,
@@ -398,7 +398,7 @@ fn event_law_batch() -> Bytes {
     let mut groups: List[Group] = list.new()
     let mut payload: Bytes = list.with_capacity(128u64)
     list.fill(mut payload, 128u64, 65u8)
-    list.push(mut groups, Delta(1u32, Some(take payload), list.new(), list.new()))
+    list.push(mut groups, Delta(1u32, Some(take payload), list.new(), list.new(), list.new()))
     let frame: Frame = Batch(
         6u64,
         Holder,
@@ -592,11 +592,11 @@ fn reply_ceiling_subscribe(clock: Clock, random: Random, tasks: Tasks) -> Result
         )
             ?=> |_| string.from("Subscribe closed the session during admission")
         let available = 262144u64 - BATCH_HEADER_BYTES - 5u64 * (reply_max + 48u64)
-        if available < 16u64 {
+        if available < 20u64 {
             let _ = wire_step(mut service.context, mut work, WPrepared(box.new(take plan)))
                 ?=> |_| string.from("Subscribe closed the session instead of sending Ended")
             if let Some(
-                Ended(id, Refused(Budget(Room(requested: 16u64, available: have)))),
+                Ended(id, Refused(Budget(Room(requested: 20u64, available: have)))),
             ) = transport_receive(mut service.context, mut work) {
                 if id != sub || have != available {
                     return Error("Subscribe refusal reported the wrong id or available bytes")
@@ -625,14 +625,14 @@ fn unservable_view_at(reply_max: u64) -> Result[(), RegisterError] {
 
 @test
 fn unservable_view_refused_at_registration() -> Result[(), String] {
-    if let Error(_) = unservable_view_at(52368u64) {
-        return Error("a view with 20 B left for its Complete was refused")
+    if let Error(_) = unservable_view_at(52367u64) {
+        return Error("a view with 21 B left for its Complete was refused")
     }
-    match unservable_view_at(52369u64) {
+    match unservable_view_at(52368u64) {
         Error(
             Unservable(u),
-        ) => if u.requested != 16u64
-            || u.available != 15u64
+        ) => if u.requested != 20u64
+            || u.available != 16u64
             || u.entry != code.identity(code.describe(q1)) {
             Error("the refusal named the wrong view or sizes")
         } else {

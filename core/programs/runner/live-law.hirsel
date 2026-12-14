@@ -182,7 +182,7 @@ fn script_peer(take job: ScriptPeer) waits {
                 fail("expected Subscribe 0")
             }
             let mut groups: List[runner.Group] = list.new()
-            list.push(mut groups, Complete(0u32, b"\x2a", list.new()))
+            list.push(mut groups, Complete(0u32, b"\x2a", list.new(), list.new()))
             send_wire_frame(
                 mut w,
                 mut out,
@@ -233,7 +233,7 @@ fn script_peer(take job: ScriptPeer) waits {
                 runner.Done(stream: item.stream, p: item.p, outcome: Returned(take ret)),
             )
             let mut groups: List[runner.Group] = list.new()
-            list.push(mut groups, Complete(0u32, take big_payload, list.new()))
+            list.push(mut groups, Complete(0u32, take big_payload, list.new(), list.new()))
             send_wire_frame(
                 mut w,
                 mut out,
@@ -268,7 +268,7 @@ fn script_peer(take job: ScriptPeer) waits {
                 let mut groups: List[runner.Group] = list.new()
                 let mut val: Bytes = list.new()
                 list.push(mut val, int.narrow(v))
-                list.push(mut groups, Complete(0u32, take val, list.new()))
+                list.push(mut groups, Complete(0u32, take val, list.new(), list.new()))
                 let mut raw: Bytes = list.new()
                 result
                     .unwrap(std.codec.encode(
@@ -304,7 +304,7 @@ fn script_peer(take job: ScriptPeer) waits {
                 fail("expected Subscribe 0")
             }
             let mut groups: List[runner.Group] = list.new()
-            list.push(mut groups, Complete(0u32, b"\x55", list.new()))
+            list.push(mut groups, Complete(0u32, b"\x55", list.new(), list.new()))
             send_wire_frame(
                 mut w,
                 mut out,

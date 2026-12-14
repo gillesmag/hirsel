@@ -127,7 +127,7 @@ fn first_batch(take publisher: Publisher) -> runner.Frame waits {
                 )
             }
             let mut groups: List[runner.Group] = list.new()
-            let initial: runner.Group = Complete(0u32, list.new(), take members)
+            let initial: runner.Group = Complete(0u32, list.new(), take members, list.new())
             list.push(mut groups, take initial)
             Batch(v, Holder, 0u64, take groups, list.new(), list.new(), list.new(), None, None)
         },

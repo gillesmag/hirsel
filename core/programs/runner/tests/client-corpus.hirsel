@@ -492,8 +492,8 @@ fn corpus_deliver(
             let mut complete: List[u32] = list.new()
             for g in groups {
                 let (sub, whole, rows) = match g {
-                    Complete(sub, _, rows) => (sub, true, rows),
-                    Delta(sub, _, rows, _) => (sub, false, rows),
+                    Complete(sub, _, rows, _) => (sub, true, rows),
+                    Delta(sub, _, rows, _, _) => (sub, false, rows),
                 }
                 let Some(i) = corpus_sub_slot(p, sub) else {
                     fail("corpus: content for a subscription the case does not hold")
@@ -594,7 +594,7 @@ fn corpus_batch_shape(
         Batch(v, _, _, groups, outcomes, _, _, _, _) => {
             let mut whole = 0u64
             for g in groups {
-                if let Complete(_, _, _) = g {
+                if let Complete(_, _, _, _) = g {
                     whole += 1u64
                 }
             }

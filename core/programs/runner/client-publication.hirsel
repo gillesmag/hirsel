@@ -137,13 +137,13 @@ fn apply(mut images: PublicationState, version: u64, take groups: List[runner.Gr
         }
         let mut s = take held
         let rows = match take group {
-            Complete(_, take value, take rows) => {
+            Complete(_, take value, take rows, _) => {
                 s.value = Some(take value)
                 s.rows = map.new()
                 s.changed_at = version
                 take rows
             },
-            Delta(_, take value, take rows, _) => {
+            Delta(_, take value, take rows, _, _) => {
                 if let Some(take raw_value) = take value {
                     s.value = Some(take raw_value)
                     s.changed_at = version
@@ -416,14 +416,14 @@ fn validate_groups(
             continue
         }
         match group {
-            Complete(_, raw, rows) => {
+            Complete(_, raw, rows, _) => {
                 validate_rows(s.row_checks, rows)?
                 (s.validate)(raw) ?=> Decode
                 if s.value == None {
                     map.insert(mut completed, sub, ())
                 }
             },
-            Delta(_, value, rows, occurrences) => {
+            Delta(_, value, rows, occurrences, _) => {
                 validate_rows(s.row_checks, rows)?
                 if s.value == None && !map.contains(completed, sub) {
                     return Error(Protocol("delta before complete"))

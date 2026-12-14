@@ -51,7 +51,7 @@ impl TapProjection {
                 }
                 for group in &batch.groups {
                     match group {
-                        Group::Complete(handle, value, rows) => {
+                        Group::Complete(handle, value, rows, _) => {
                             let image = self.images.entry(*handle).or_default();
                             *image = TapImage {
                                 value: hex(value),
@@ -59,7 +59,7 @@ impl TapProjection {
                             };
                             edit(image, rows);
                         }
-                        Group::Delta(handle, value, rows, _) => {
+                        Group::Delta(handle, value, rows, _, _) => {
                             let Some(image) = self.images.get_mut(handle) else {
                                 continue;
                             };

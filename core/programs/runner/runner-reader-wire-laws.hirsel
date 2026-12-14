@@ -150,7 +150,7 @@ fn test_reader_omission_fences_cached_content(
     if at != position.version || list.len(groups) != 1u64 {
         fail("omission: initial image was not at the holder's released version")
     }
-    let Complete(1u32, _, rows) = view groups[0u64] else {
+    let Complete(1u32, _, rows, _) = view groups[0u64] else {
         fail("omission: initial image was not complete")
     }
     if list.len(rows) != 1u64

@@ -1,4 +1,4 @@
-import {resolveSettings, ClientError, WindowRefused, connectionError, type EventTransport, type Options, type State} from './client-api.js';
+import {resolveSettings, ClientError, StorageVersion, WindowRefused, connectionError, type EventTransport, type Options, type State} from './client-api.js';
 export {Behind, ClientError, StorageVersion, SubjectTooLong, WindowRefused} from './client-api.js';
 export type {EntryKind, EventTransport, Identity, Options, State, Transport} from './client-api.js';
 import {afterTurn, listenForBrowserWake, openBrowserSocket, type Socket} from './browser.js';
@@ -71,7 +71,7 @@ export class Client extends Session implements EventTransport {
       throw new ClientError('InvalidBindings');
     if (Object.hasOwn(options, 'deadlineMs')) throw new RangeError('Unknown client option deadlineMs');
     // A driver that does not hold this version's three record kinds is refused (sdk.md "Storage records").
-    if (options.storage.version !== RECOVERY_VERSION) throw new ClientError('StorageUnavailable');
+    if (options.storage.version !== RECOVERY_VERSION) throw new StorageVersion(options.storage.version, RECOVERY_VERSION);
     const settings = resolveSettings(options.settings);
     const config: Open = options.open ?? {required: [{tag: options.crashDurable ? 'CrashDurable' : 'SessionMemory'}],
       hard: {bytes: 8388608n, work: 1048576n}, reserve: {bytes: 1024n, work: 256n}};

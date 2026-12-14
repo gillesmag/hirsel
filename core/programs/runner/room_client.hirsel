@@ -624,8 +624,8 @@ fn took[S: codec, M: codec](
             let codec: std.codec.Codec[runner.Grant] = std.codec.of()
             for group in groups {
                 let payload = match group {
-                    Complete(sub, payload, _) if sub == ROOM_SUB => payload,
-                    Delta(sub, Some(payload), _, _) if sub == ROOM_SUB => payload,
+                    Complete(sub, payload, _, _) if sub == ROOM_SUB => payload,
+                    Delta(sub, Some(payload), _, _, _) if sub == ROOM_SUB => payload,
                     _ => continue,
                 }
                 match std.codec.decode(codec, payload) {

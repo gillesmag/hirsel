@@ -404,7 +404,7 @@ const roomSocket = (): Socket => {
           const [id, slot] = frame.values;
           assert.equal(slot, 2);
           emit({tag: 'SendCredit', value: 1n});
-          emit({tag: 'Batch', values: [1n, {tag:'Holder'}, 0n, [{tag: 'Complete', values: [id, codec.Value2.encode({tag: 'Join'}), []]}], [], [], [], {tag: 'None'}, {tag: 'None'}]});
+          emit({tag: 'Batch', values: [1n, {tag:'Holder'}, 0n, [{tag: 'Complete', values: [id, codec.Value2.encode({tag: 'Join'}), [], []]}], [], [], [], {tag: 'None'}, {tag: 'None'}]});
         }
       }
     },
@@ -574,7 +574,7 @@ try {
   // Spoke, this client's image carries the public count only: 1 + two admissions + its own
   // removal = 4, below the 5 it saw as Join. set() is stored, and written once Join returns.
   const regrant = (tag: 'Spoke' | 'Join', version: bigint) =>
-    deliver({tag: 'Batch', values: [version, {tag:'Holder'}, 0n, [{tag: 'Complete', values: [id, codec.Value2.encode({tag}), []]}], [], [], [], {tag: 'None'}, {tag: 'None'}]});
+    deliver({tag: 'Batch', values: [version, {tag:'Holder'}, 0n, [{tag: 'Complete', values: [id, codec.Value2.encode({tag}), [], []]}], [], [], [], {tag: 'None'}, {tag: 'None'}]});
   await deliver(live({sub: id, incarnation: b, revision: 4n, joined: [[3, other]]}));
   await deliver(live({sub: id, incarnation: b, revision: 5n, left: [3]}));
   await regrant('Spoke', 2n);

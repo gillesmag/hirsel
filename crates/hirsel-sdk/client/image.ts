@@ -1,7 +1,8 @@
 import {equal} from './bindings.js';
 export {equal} from './bindings.js';
-import type {Frame, Group, GroupEvent, Row as SlotRow, Want} from './protocol/frame.js';
+import type {Coverage, Frame, Group, GroupEvent, Row as SlotRow, SlotCover as WireCover, Want} from './protocol/frame.js';
 import type {EventFeed} from './event.js';
+import {normalizeSpans, type Cover, type SlotCover, type Span} from './cover.js';
 
 export type Access<T> = {tag: 'Pending' | 'Ended'} | {tag: 'Ready'; value: T};
 export interface SubscriptionControl { readonly id: number; unsubscribe(): void }
@@ -52,6 +53,9 @@ export interface Sub extends ImageState {
   proof?: Proof;
   // A Round named the instance due: its proof holds until its next Complete.
   due?: boolean;
+  // What each slot's rows certify, from the groups applied since the instance's Complete. A slot
+  // without an entry is opaque, as is every slot of a restored image.
+  cover?: ReadonlyMap<number, Cover>;
 }
 export type Proof = ReadonlyMap<bigint, bigint | null>;
 
@@ -77,6 +81,52 @@ export type BatchFrame = Extract<Frame, {tag: 'Batch'}>;
 // first group is a Delta, which needs an image to change.
 export interface GroupStep {
   sub: number; first: boolean; replaced: boolean; value: Uint8Array | undefined; rows: SlotRow[]; events: GroupEvent[];
+  // The boundaries the step lists: all of them after a Complete, else only those it replaces.
+  covers: Map<number, Cover>;
+}
+
+function compareKeys(a: Uint8Array, b: Uint8Array): number {
+  const n = Math.min(a.length, b.length);
+  for (let i = 0; i < n; i++) if (a[i] !== b[i]) return a[i]! - b[i]!;
+  return a.length - b.length;
+}
+const bound = (key: {tag: 'None'} | {tag: 'Some'; value: Uint8Array}) => key.tag === 'Some' ? key.value : null;
+
+// One slot's boundary as received, or undefined when it is malformed: spans must be nonempty,
+// ascending and disjoint, and a tail a safe integer.
+function wireCover(cover: Coverage): Cover | undefined {
+  if (cover.tag === 'Opaque') return {tag: 'Opaque'};
+  const [wire, tail] = cover.values;
+  const spans: Span[] = wire.map(({lo, hi}) => [bound(lo), bound(hi)]);
+  for (let i = 0; i < spans.length; i++) {
+    const [lo, hi] = spans[i]!;
+    if (lo !== null && hi !== null && compareKeys(lo, hi) >= 0) return;
+    const next = spans[i + 1];
+    if (next && (hi === null || next[0] === null || compareKeys(hi, next[0]) > 0)) return;
+  }
+  if (tail.tag === 'Some' && tail.value > BigInt(Number.MAX_SAFE_INTEGER)) return;
+  return {tag: 'Covered', spans: normalizeSpans(spans), tail: tail.tag === 'Some' && tail.value > 0n ? Number(tail.value) : null};
+}
+
+// A group's boundaries by slot, or undefined when one is malformed or a slot repeats.
+export function groupCovers(group: Group): Map<number, Cover> | undefined {
+  const wire: readonly WireCover[] = group.tag === 'Complete' ? group.values[3] : group.values[4];
+  const covers = new Map<number, Cover>();
+  for (const {slot, cover} of wire) {
+    const parsed = wireCover(cover);
+    if (!parsed || covers.has(slot)) return;
+    covers.set(slot, parsed);
+  }
+  return covers;
+}
+
+// The boundary of every slot the image holds, opaque unless a group covered it, in slot order.
+export function imageCovers(sub: Sub): SlotCover[] {
+  const slots = new Map<number, Cover>(sub.cover);
+  for (const slot of sub.image?.slots.values() ?? []) {
+    for (const entry of slot.entries.values()) if (entry.row && !slots.has(entry.row.slot)) slots.set(entry.row.slot, {tag: 'Opaque'});
+  }
+  return [...slots].sort((a, b) => a[0] - b[0]).map(([slot, cover]) => ({slot, cover}));
 }
 
 // Groups apply in wire order. A Complete discards the value and rows that earlier groups
@@ -86,16 +136,17 @@ export function foldGroups(groups: readonly Group[]): Map<number, GroupStep> {
   for (const group of groups) {
     const sub = group.values[0];
     const prior = steps.get(sub);
+    const covers = groupCovers(group)!;
     if (group.tag === 'Complete') {
       steps.set(sub, {sub, first: !prior || prior.first, replaced: true, value: group.values[1],
-        rows: group.values[2], events: prior?.events ?? []});
+        rows: group.values[2], events: prior?.events ?? [], covers});
       continue;
     }
     const [, value, rows, events] = group.values;
     const bytes = value.tag === 'Some' ? value.value : undefined;
-    if (!prior) steps.set(sub, {sub, first: false, replaced: false, value: bytes, rows, events});
+    if (!prior) steps.set(sub, {sub, first: false, replaced: false, value: bytes, rows, events, covers});
     else steps.set(sub, {...prior, value: bytes ?? prior.value, rows: [...prior.rows, ...rows],
-      events: [...prior.events, ...events]});
+      events: [...prior.events, ...events], covers: new Map([...prior.covers, ...covers])});
   }
   return steps;
 }

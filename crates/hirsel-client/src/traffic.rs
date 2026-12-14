@@ -192,8 +192,8 @@ impl ClientState {
                     sub.denied = denied;
                 }
                 let work = groups.iter().fold(fates.len(), |count, group| match group {
-                    Group::Complete(_, _, rows) => count + 1 + rows.len(),
-                    Group::Delta(_, _, rows, events) => count + 1 + rows.len() + events.len(),
+                    Group::Complete(_, _, rows, _) => count + 1 + rows.len(),
+                    Group::Delta(_, _, rows, events, _) => count + 1 + rows.len() + events.len(),
                 });
                 let batch = PublishedBatch {
                     version: Some(version),
@@ -600,6 +600,8 @@ impl ClientState {
     }
 
     /// Checks a group and renames it from its wire id to the host's handle. False drops it.
+    /// A group's boundaries name each slot once, and a covered slot's spans are nonempty,
+    /// ascending and disjoint (RUNNER-SPEC §3 Coverage).
     pub(super) fn apply_group(
         &mut self,
         group: &mut Group,
@@ -621,8 +623,14 @@ impl ClientState {
                 grants.push((index, value == [0; 4]));
             }
         };
+        let covers = match group {
+            Group::Complete(.., covers) | Group::Delta(.., covers) => covers,
+        };
+        if !covers_valid(covers) {
+            return Err(CodecError::InvalidTag);
+        }
         match group {
-            Group::Complete(_, value, rows) => {
+            Group::Complete(_, value, rows, _) => {
                 (entry.result)(value)?;
                 for row in rows.iter() {
                     if row.value.is_none() {
@@ -633,7 +641,7 @@ impl ClientState {
                 sub.established = true;
                 grant(value);
             }
-            Group::Delta(_, value, rows, events) => {
+            Group::Delta(_, value, rows, events, _) => {
                 if !sub.established {
                     return Err(CodecError::InvalidTag);
                 }
@@ -825,4 +833,38 @@ impl ClientState {
         };
         self.enqueue(Publication::Gap(gap), 0, work, effects)
     }
+}
+
+fn covers_valid(covers: &[SlotCover]) -> bool {
+    let mut slots: Vec<u16> = covers.iter().map(|cover| cover.slot).collect();
+    slots.sort_unstable();
+    if slots.windows(2).any(|pair| pair[0] == pair[1]) {
+        return false;
+    }
+    covers.iter().all(|cover| match &cover.cover {
+        Coverage::Opaque => true,
+        Coverage::Covered(spans, _) => {
+            let mut floor: Option<&[u8]> = None;
+            let mut open = false;
+            for span in spans {
+                if open {
+                    return false;
+                }
+                let lo = span.lo.as_deref();
+                if let (Some(lo), Some(floor)) = (lo, floor) {
+                    if lo < floor {
+                        return false;
+                    }
+                } else if floor.is_some() {
+                    return false;
+                }
+                match (lo, span.hi.as_deref()) {
+                    (Some(lo), Some(hi)) if lo >= hi => return false,
+                    (_, Some(hi)) => floor = Some(hi),
+                    (_, None) => open = true,
+                }
+            }
+            true
+        }
+    })
 }
