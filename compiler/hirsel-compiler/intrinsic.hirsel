@@ -29,6 +29,18 @@ pub fn call(
             c.kind[at] = check.LIST_PUSH
             return Ok(types.UNIT)
         }
+        if check.spelled(m, n, "insert") {
+            check.no_alloc(m, c, n)?
+            check.arity(m, n, args, 3)?
+            let lt = check.mut_arg(m, mut c, args, 0)?
+            let Some(el) = types.element(c.tys, lt) else {
+                return Error(check.refuse(m, n, "`list.insert` needs a list"))
+            }
+            let _ = check.plain_arg(m, mut c, args, 1, types.U64)?
+            let _ = check.plain_arg(m, mut c, args, 2, el)?
+            c.kind[at] = check.LIST_INSERT
+            return Ok(types.UNIT)
+        }
         if check.spelled(m, n, "len") || check.spelled(m, n, "is_empty") {
             check.arity(m, n, args, 1)?
             let lt = check.plain_arg(m, mut c, args, 0, types.NO_TYPE)?
@@ -333,6 +345,48 @@ pub fn call(
         c.kind[at] = check.ACCUMULATE_DIGIT
         return Ok(check.intern(mut c, types.OptionOf(types.U64)))
     }
+    if check.spelled(m, q, "int")
+        && (
+            check.spelled(m, n, "wrapping_add")
+                || check.spelled(m, n, "wrapping_sub")
+                || check.spelled(m, n, "wrapping_mul")
+        ) {
+        check.arity(m, n, args, 2)?
+        let hint = if types.is_integer(want) {
+            want
+        } else {
+            types.NO_TYPE
+        }
+        if hint == types.NO_TYPE
+            && check.untyped(m, check.arg(m, args, 0).value)
+            && check.untyped(m, check.arg(m, args, 1).value) {
+            return Error(check.refuse(
+                m,
+                n,
+                "a literal argument needs a fixed parameter type; suffix its numbers",
+            ))
+        }
+        let ty = check.operands(
+            m,
+            mut c,
+            check.arg(m, args, 0).value,
+            check.arg(m, args, 1).value,
+            hint,
+            n,
+        )?
+        if !types.is_integer(ty) {
+            return Error(check.refuse(m, n, "wrapping arithmetic needs integer operands"))
+        }
+        c.kind[at] = check.WRAPPING
+        c.target[at] = if check.spelled(m, n, "wrapping_add") {
+            int.widen(source.syntax.ADD)
+        } else if check.spelled(m, n, "wrapping_sub") {
+            int.widen(source.syntax.SUB)
+        } else {
+            int.widen(source.syntax.MUL)
+        }
+        return Ok(ty)
+    }
     if check.spelled(m, q, "int") && check.spelled(m, n, "wrapping_neg") {
         check.arity(m, n, args, 1)?
         let hint = if types.is_integer(want) {
@@ -492,6 +546,14 @@ pub fn call(
         let _ = check.plain_arg(m, mut c, args, 1, types.U64)?
         c.kind[at] = check.ARGS_GET
         return Ok(check.intern(mut c, types.OptionOf(types.STRING)))
+    }
+    if check.spelled(m, q, "sha256") && check.spelled(m, n, "hash") {
+        check.no_alloc(m, c, n)?
+        check.arity(m, n, args, 1)?
+        let raw = check.intern(mut c, types.ListOf(types.U8))
+        let _ = check.plain_arg(m, mut c, args, 0, raw)?
+        c.kind[at] = check.SHA256_HASH
+        return Ok(check.intern(mut c, types.InlineOf(element: types.U8, count: 32)))
     }
     if check.spelled(m, q, "stdin") && check.spelled(m, n, "read") {
         check.arity(m, n, args, 3)?

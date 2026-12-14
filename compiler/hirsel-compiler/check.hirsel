@@ -132,6 +132,17 @@ pub const ARGS_LEN: u8 = 51
 /// `args.get`: program argument `k`, or `None` past the last.
 pub const ARGS_GET: u8 = 52
 
+/// `int.wrapping_add`, `int.wrapping_sub` and `int.wrapping_mul`: the operation modulo the
+/// operand type's width; the target is the operator.
+pub const WRAPPING: u8 = 53
+
+/// `sha256.hash(bytes)`: the SHA-256 digest of the bytes as an `Inline[u8, 32]`.
+pub const SHA256_HASH: u8 = 54
+
+/// `list.insert(mut l, k, x)`: `x` at index `k`, the elements from `k` on moved up one;
+/// `Bounds` unless `k <= len`.
+pub const LIST_INSERT: u8 = 55
+
 pub type Signature {
     params: List[u32],
     modes: List[u8],
@@ -1130,10 +1141,17 @@ pub fn expr(
                 }
                 _ => {
                     let lt = expr(m, mut c, it, types.NO_TYPE)?
-                    let Some(el) = types.element(c.tys, lt) else {
-                        return Error(refuse(m, t, "`for` needs a range or a list"))
+                    match types.element(c.tys, lt) {
+                        Some(el) => el,
+                        None => match types.inline_parts(c.tys, lt) {
+                            Some((el, _)) => el,
+                            None => return Error(refuse(
+                                m,
+                                t,
+                                "`for` needs a range, a list or an inline array",
+                            )),
+                        },
                     }
-                    el
                 }
             }
             let mark = list.len(c.scope.names)
@@ -1223,7 +1241,21 @@ pub fn expr(
             for i in 0u64 .. int.widen(r.len) {
                 let a = arg(m, r, i)
                 if a.label != source.syntax.NO_TOKEN {
-                    return Error(refuse(m, a.label, "a format specification is outside the subset"))
+                    if !spelled(m, a.label, ":x") {
+                        return Error(refuse(
+                            m,
+                            a.label,
+                            "a format specification other than `:x` is outside the subset",
+                        ))
+                    }
+                    let ft = expr(m, mut c, a.value, types.NO_TYPE)?
+                    if types.element(c.tys, ft) != Some(types.U8) {
+                        return Error(refuse(
+                            m,
+                            a.label, "`:x` formats bytes, found \(text(m, c, ft))",
+                        ))
+                    }
+                    continue
                 }
                 let ft = expr(m, mut c, a.value, types.NO_TYPE)?
                 if !types.is_integer(ft) && ft != types.STRING {

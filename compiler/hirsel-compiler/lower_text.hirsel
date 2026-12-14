@@ -227,7 +227,14 @@ fn format_expr(
         if l.cur == None {
             return Ok(None)
         }
-        if ft == types.STRING {
+        if a.label != source.syntax.NO_TOKEN {
+            let count = read_word(mut l, v[0], 1)
+            let two = constant(mut l, 2)
+            let digits = binary_op(mut l, ir.Mul, types.U64, count, two)
+            let dst = reserve(mut l, ptr, 1, digits)
+            let data = read_word(mut l, v[0], 0)
+            let _ = runtime(mut l, "hex_bytes", [dst, data, count], 0, false)
+        } else if ft == types.STRING {
             append(m, c, mut l, ptr, v[0], types.U8)
         } else {
             push_decimal(mut l, ptr, v[0], types.is_signed(ft))

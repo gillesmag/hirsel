@@ -202,6 +202,8 @@ fn call(
                 Some(u) => (u, n, Some(q)),
                 None => if q.0 == q.1 {
                     return intrinsic.call(m, mut c, e, q.0, n, args, want)
+                } else if spelled(m, q.0, "std") && spelled(m, q.1, "sha256") {
+                    return intrinsic.call(m, mut c, e, q.1, n, args, want)
                 } else {
                     return Error(refuse(m, q.0, "unknown module"))
                 },

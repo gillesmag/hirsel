@@ -31,9 +31,26 @@ pub fn match_expr(
     if arms.len == 0 {
         return Error(check.refuse(m, t, "a `match` needs an arm"))
     }
+    // Without an expected type, the first arm that does not need one is checked first,
+    // so `Ok(..)`, `Error(..)` and `None` arms before it take its type.
+    let mut lead = 0u64
+    if want == types.NO_TYPE {
+        for i in 0u64 .. int.widen(arms.len) {
+            if !needs_context(m, m.arms[int.widen(arms.start) + i].body) {
+                lead = i
+                break
+            }
+        }
+    }
     let mut ty = types.NO_TYPE
-    let mut rows: List[source.syntax.PatId] = list.new()
-    for i in 0u64 .. int.widen(arms.len) {
+    for k in 0u64 .. int.widen(arms.len) {
+        let i = if k == 0 {
+            lead
+        } else if k <= lead {
+            k - 1
+        } else {
+            k
+        }
         let a = m.arms[int.widen(arms.start) + i]
         let mark = list.len(c.scope.names)
         pattern(m, mut c, a.pattern, st)?
@@ -42,7 +59,7 @@ pub fn match_expr(
                 let gt = check.expr(m, mut c, g, types.BOOL)?
                 check.expect(m, c, g, gt, types.BOOL)?
             }
-            None => list.push(mut rows, a.pattern),
+            None => {}
         }
         let next = if ty != types.NO_TYPE {
             ty
@@ -63,6 +80,13 @@ pub fn match_expr(
             }
         }
     }
+    let mut rows: List[source.syntax.PatId] = list.new()
+    for i in 0u64 .. int.widen(arms.len) {
+        let a = m.arms[int.widen(arms.start) + i]
+        if a.guard == None {
+            list.push(mut rows, a.pattern)
+        }
+    }
     if !covers(m, c, rows, st) {
         return Error(check.refuse(m, t, "match does not cover every value"))
     }
@@ -73,6 +97,19 @@ pub fn match_expr(
             ty
         },
     )
+}
+
+// Whether an arm body takes its type only from its context: an `Ok` or `Error`
+// constructor call or `None`.
+fn needs_context(m: source.syntax.Module, e: source.syntax.ExprId) -> bool {
+    match source.syntax.expr(m, e) {
+        Call(callee: f, ..) => match source.syntax.expr(m, f) {
+            Name(token: n) => check.spelled(m, n, "Ok") || check.spelled(m, n, "Error"),
+            _ => false,
+        },
+        Name(token: n) => check.spelled(m, n, "None"),
+        _ => false,
+    }
 }
 
 fn pattern_token(m: source.syntax.Module, p: source.syntax.PatId) -> u32 {

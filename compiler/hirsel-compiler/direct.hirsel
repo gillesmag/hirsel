@@ -32,6 +32,8 @@ pub fn runtime_names() -> List[String] {
         "utf8_valid",
         "move_bytes",
         "arg_text",
+        "sha256",
+        "hex_bytes",
     ]
 }
 
