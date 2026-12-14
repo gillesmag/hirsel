@@ -337,6 +337,45 @@ function complete(sub: ServedSub, answer: Answer): Group {
   return {tag: 'Complete', values: [sub.id, Uint8Array.of(SELECTED), rows, [cover]]};
 }
 
+// The storage calls of a durable Loopback's installations still on disk. A disk write finishes outside the turns
+// `settle` counts, so `quiet` waits for these to finish rather than for a guessed delay. A lease's `lost` never
+// settles while it is held and is not counted.
+class InFlight {
+  private readonly pending = new Set<Promise<unknown>>();
+  private started = 0;
+  track<T>(result: T): T {
+    if (!(result instanceof Promise)) return result;
+    this.started++;
+    const done = result.then(lease, () => {});
+    this.pending.add(done);
+    void done.finally(() => this.pending.delete(done));
+    return result.then(lease) as T;
+  }
+  wrap<S extends object>(target: S): S {
+    return new Proxy(target, {get: (t, key) => {
+      const value = Reflect.get(t, key, t);
+      if (key === 'kept' && value) return this.wrap(value);
+      return typeof value === 'function' ? (...args: unknown[]) => this.track(value.apply(t, args)) : value;
+    }});
+  }
+  // Quiet once nothing is on disk and a timer turn, which lets other host callbacks land, starts nothing new.
+  async quiet(): Promise<void> {
+    for (;;) {
+      while (this.pending.size) await Promise.all(this.pending);
+      const started = this.started;
+      await new Promise(resolve => setTimeout(resolve, 10));
+      if (!this.pending.size && this.started === started) return;
+    }
+  }
+}
+const lease = (value: unknown) => {
+  const held = value as {release?: () => Promise<void>; lost?: Promise<void>} | null;
+  return held && typeof held === 'object' && typeof held.release === 'function' && held.lost instanceof Promise
+    ? {release: () => inFlight.track(held.release!()), lost: held.lost} : value;
+};
+// One counter for every durable Loopback in the process: settling one installation waits for all disk work.
+const inFlight = new InFlight();
+
 /** One code artifact named by its SHA-256, as a host verifies the release it boots. */
 export async function artifact(name: string, bytes: Uint8Array): Promise<Artifact> {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes.slice()));
@@ -363,8 +402,7 @@ export class Loopback implements BoardTransport, Net {
     this.root = durable?.root;
     if (durable) {
       this.release = durable.release;
-      // Disk writes finish outside the turns `settle` counts: quiet means nothing moved across real time.
-      this.quiet = () => new Promise(resolve => setTimeout(resolve, 10));
+      this.quiet = () => inFlight.quiet();
     }
     seeding(seed).forEach(([command, args], i) => {
       const {outcome} = this.place.execute(OWNER, 'seed', COMMANDS[command], args, `seed${i}`);
@@ -379,7 +417,8 @@ export class Loopback implements BoardTransport, Net {
 
   storage(id: string): Storage {
     let storage = this.stores.get(id);
-    if (!storage) this.stores.set(id, storage = this.root ? new NodeStorage(mkdtempSync(join(this.root, `${id}-`)), {codeBytesMax: 1 << 20})
+    if (!storage) this.stores.set(id, storage = this.root
+      ? inFlight.wrap(new NodeStorage(mkdtempSync(join(this.root, `${id}-`)), {codeBytesMax: 1 << 20}))
       : new MemoryStorage());
     return storage;
   }
