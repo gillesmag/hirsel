@@ -86,6 +86,15 @@ pub const FILL_SLICE: u8 = 36
 
 pub const COPY_FROM_SLICE: u8 = 37
 
+/// A function literal; its target is its index in `lifted`.
+pub const CLOSURE: u8 = 38
+
+/// A function named as a callable value; its target is the function.
+pub const FUNCTION_VALUE: u8 = 39
+
+/// A call of a callable value; its callee expression gives the value.
+pub const CALL_VALUE: u8 = 40
+
 pub type Signature {
     params: List[u32],
     modes: List[u8],
@@ -97,7 +106,9 @@ pub type Signature {
 /// statement: the local a `let` binds. Per pattern: the type it matches and what it
 /// matches (`pat_kind`, `pat_target`, `pat_bits`); per pattern field, the payload field
 /// it matches. Locals are numbered across the module: those of function `i` start at
-/// `local_base[i]`, its parameters first.
+/// `local_base[i]`, its parameters first. Function literal `k` is function `n + k` of `n`
+/// source functions, its signature the captured words' address and then its parameters;
+/// `called` holds each function named as a value with its callable type.
 pub type Checked {
     tys: List[types.TypeRow],
     types: List[u32],
@@ -116,6 +127,8 @@ pub type Checked {
     pat_target: List[u32],
     pat_bits: List[u64],
     pat_field: List[u32],
+    lifted: List[Lifted],
+    called: List[(u32, u32)],
     entry: Option[u32]
 }
 
@@ -156,7 +169,18 @@ pub type Ctx {
     unit: u32,
     noalloc: bool,
     loops: u64,
-    breaks: List[bool]
+    // Per enclosing loop: the type its breaks give so far (Never before the first) and
+    // the type a valued break is checked against.
+    breaks: List[u32],
+    break_want: List[u32],
+    lifted: List[Lifted],
+    called: List[(u32, u32)],
+    // Per enclosing function literal: the first local it binds and the outer locals it
+    // reads.
+    floors: List[u32],
+    captures: List[List[u32]],
+    // The argument expression being checked, or NONE.
+    arg: u32
 }
 
 pub fn low(r: source.syntax.Range) -> u64 {
@@ -371,6 +395,21 @@ fn resolve_type(
 ) -> Result[u32, Refusal] {
     match source.syntax.type_expr_of(m, id) {
         UnitType(..) => Ok(types.UNIT),
+        FnType(scope: s, params: r, result: res, token: t) => {
+            if s == source.syntax.PLAIN {
+                return Error(refuse(m, t, "a plain `fn` type is outside the subset"))
+            }
+            let mut items: List[u32] = list.new()
+            for i in low(r) .. high(r) {
+                list.push(mut items, resolve_type(m, mut c, unit, m.type_args[i])?)
+            }
+            let result = match res {
+                Some(x) => resolve_type(m, mut c, unit, x)?,
+                None => types.UNIT,
+            }
+            let params = tuple_of(mut c, items)
+            Ok(intern(mut c, types.CallableOf(params: params, result: result)))
+        }
         TupleType(items: r, ..) => {
             let mut items: List[u32] = list.new()
             for i in low(r) .. high(r) {
@@ -494,7 +533,7 @@ pub fn token_of(m: source.syntax.Module, e: source.syntax.ExprId) -> u32 {
         While(token: t, ..) => t,
         For(token: t, ..) => t,
         Interval(token: t, ..) => t,
-        Break(token: t) => t,
+        Break(token: t, ..) => t,
         Continue(token: t) => t,
         Try(token: t, ..) => t,
         TryMap(token: t, ..) => t,
@@ -505,6 +544,7 @@ pub fn token_of(m: source.syntax.Module, e: source.syntax.ExprId) -> u32 {
         Ascribe(token: t, ..) => t,
         Moved(token: t, ..) => t,
         Explicit(token: t, ..) => t,
+        Closure(token: t, ..) => t,
     }
 }
 
@@ -814,6 +854,9 @@ pub fn expr(
         }
         Unit(..) => types.UNIT,
         Name(token: t) => name(m, mut c, e, t, want)?,
+        Closure(params: ps, result: r, body: b, token: t) => {
+            closure(m, mut c, e, ps, r, b, t, want)?
+        }
         Unary(op: op, operand: x, token: t) => {
             if op == source.syntax.NEG {
                 match source.syntax.expr(m, x) {
@@ -941,28 +984,28 @@ pub fn expr(
         }
         Loop(body: b, ..) => {
             c.loops += 1
-            list.push(mut c.breaks, false)
+            list.push(mut c.breaks, types.NEVER)
+            list.push(mut c.break_want, want)
             let bt = expr(m, mut c, b, types.UNIT)?
             expect(m, c, b, bt, types.UNIT)?
             c.loops -= 1
+            let _ = list.pop(mut c.break_want)
             let Some(broke) = list.pop(mut c.breaks) else {
                 return Error(refuse(m, token_of(m, e), "loop nesting"))
             }
-            if broke {
-                types.UNIT
-            } else {
-                types.NEVER
-            }
+            broke
         }
         While(condition: x, body: b, ..) => {
             let ct = expr(m, mut c, x, types.BOOL)?
             expect(m, c, x, ct, types.BOOL)?
             c.loops += 1
-            list.push(mut c.breaks, false)
+            list.push(mut c.breaks, types.UNIT)
+            list.push(mut c.break_want, types.UNIT)
             let bt = expr(m, mut c, b, types.UNIT)?
             expect(m, c, b, bt, types.UNIT)?
             c.loops -= 1
             let _ = list.pop(mut c.breaks)
+            let _ = list.pop(mut c.break_want)
             types.UNIT
         }
         For(pattern: pt, iter: it, body: b, token: t) => {
@@ -985,22 +1028,38 @@ pub fn expr(
             let mark = list.len(c.scope.names)
             patterns.binding(m, mut c, pt, ty, t)?
             c.loops += 1
-            list.push(mut c.breaks, false)
+            list.push(mut c.breaks, types.UNIT)
+            list.push(mut c.break_want, types.UNIT)
             let bt = expr(m, mut c, b, types.UNIT)?
             expect(m, c, b, bt, types.UNIT)?
             c.loops -= 1
             let _ = list.pop(mut c.breaks)
+            let _ = list.pop(mut c.break_want)
             list.truncate(mut c.scope.names, mark)
             list.truncate(mut c.scope.locals, mark)
             types.UNIT
         }
         Interval(token: t, ..) => return Error(refuse(m, t, "a range is only a `for` bound")),
-        Break(token: t) => {
+        Break(value: v, token: t) => {
             if c.loops == 0 {
                 return Error(refuse(m, t, "`break` outside a loop"))
             }
             let top = list.len(c.breaks) - 1
-            c.breaks[top] = true
+            let vt = match v {
+                Some(x) => {
+                    let hint = c.break_want[top]
+                    let vt = expr(m, mut c, x, hint)?
+                    expect(m, c, x, vt, hint)?
+                    vt
+                }
+                None => types.UNIT,
+            }
+            if c.breaks[top] == types.NEVER {
+                c.breaks[top] = vt
+                c.break_want[top] = vt
+            } else {
+                expect(m, c, e, vt, c.breaks[top])?
+            }
             types.NEVER
         }
         Continue(token: t) => {
@@ -1197,6 +1256,7 @@ fn name(
         Some(local) => {
             c.kind[at] = LOCAL
             c.target[at] = local
+            captured(mut c, local)
             return Ok(c.local_ty[int.widen(local)])
         }
         None => {}
@@ -1205,8 +1265,9 @@ fn name(
         Some(k) => return constant_ref(m, mut c, e, k),
         None => {}
     }
-    if function_in(m, c.unit, t) != None {
-        return Error(refuse(m, t, "a function is not a value in the subset"))
+    match function_in(m, c.unit, t) {
+        Some(f) => return function_value(m, mut c, e, f, t, want),
+        None => {}
     }
     match patterns.variant(m, mut c, e, None, t, source.syntax.Range(start: 0, len: 0), want)? {
         Some(ty) => Ok(ty),
@@ -1506,10 +1567,11 @@ fn block(
                 let got = expr(m, mut c, x, types.NO_TYPE)?
                 if got == types.NEVER {
                     diverges = true
-                } else if got != types.UNIT {
+                } else if types.result_parts(c.tys, got) != None {
                     return Error(refuse(
                         m,
-                        token_of(m, x), "a statement's value must be (), found \(text(m, c, got))",
+                        token_of(m, x),
+                        "an unused Result is discarded explicitly with `let _`",
                     ))
                 }
             }
@@ -1634,6 +1696,12 @@ pub fn check(m: source.syntax.Module) -> Result[Checked, Refusal] {
         noalloc: false,
         loops: 0,
         breaks: list.new(),
+        break_want: list.new(),
+        lifted: list.new(),
+        called: list.new(),
+        floors: list.new(),
+        captures: list.new(),
+        arg: NONE,
     )
     list.fill(mut c.types, n, types.NO_TYPE)
     list.fill(mut c.kind, n, 0)
@@ -1762,6 +1830,8 @@ pub fn check(m: source.syntax.Module) -> Result[Checked, Refusal] {
         pat_target: take pat_target,
         pat_bits: take pat_bits,
         pat_field: take pat_field,
+        lifted: take lifted,
+        called: take called,
         ..,
     ) = take c
     Ok(Checked(
@@ -1782,6 +1852,8 @@ pub fn check(m: source.syntax.Module) -> Result[Checked, Refusal] {
         pat_target: take pat_target,
         pat_bits: take pat_bits,
         pat_field: take pat_field,
+        lifted: take lifted,
+        called: take called,
         entry: entry,
     ))
 }

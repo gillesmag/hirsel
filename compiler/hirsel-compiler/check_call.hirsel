@@ -231,7 +231,7 @@ fn call(
     }
     if qualified == None {
         if local_of(m, c, n) != None {
-            return Error(refuse(m, n, "only functions are called in the subset"))
+            return call_value(m, mut c, e, f, n, args)
         }
         if spelled(m, n, "clone") && function_in(m, unit, n) == None {
             no_alloc(m, c, n)?
@@ -251,6 +251,12 @@ fn call(
             expect(m, c, a.value, got, types.U8)?
             c.kind[at] = EXIT_VALUE
             return Ok(types.EXIT)
+        }
+    }
+    if qualified == None && expected_variant(m, c, want, n) {
+        return match patterns.variant(m, mut c, e, qualified, n, args, want)? {
+            Some(ty) => Ok(ty),
+            None => Error(refuse(m, n, "unknown variant")),
         }
     }
     match record_in(m, unit, n) {
@@ -299,10 +305,23 @@ fn call(
             let got = mut_arg(m, mut c, args, i)?
             expect(m, c, arg(m, args, i).value, got, sig_params[i])?
         } else {
-            let _ = plain_arg(m, mut c, args, i, sig_params[i])?
+            let _ = passed(m, mut c, args, i, sig_params[i])?
         }
     }
+    disjoint(m, c, args)?
     c.kind[at] = FUNCTION
     c.target[at] = index
     Ok(result)
+}
+
+// Whether `want` is a sum type with a variant named `n`, which the name then means over
+// a record of the same name.
+fn expected_variant(m: source.syntax.Module, c: Ctx, want: u32, n: u32) -> bool {
+    if int.widen(want) < types.FIRST_COMPOSITE {
+        return false
+    }
+    match c.tys[int.widen(want)] {
+        types.SumOf(x) => tag_in(m, x, n) != None,
+        _ => false,
+    }
 }

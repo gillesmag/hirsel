@@ -270,10 +270,10 @@ fn routines(mut out: List[member.Member]) -> Result[(), String] {
     Ok(())
 }
 
-/// The raw graph body of every function, in source order.
+/// The raw graph body of every function, in source order, then of every function literal.
 pub fn bodies(m: source.syntax.Module, c: check.Checked) -> Result[List[ir.Body], String] {
     let mut out: List[ir.Body] = list.new()
-    for i in 0u64 .. list.len(m.functions) {
+    for i in 0u64 .. list.len(c.signatures) {
         list.push(mut out, lower.function(m, c, i)?)
     }
     Ok(out)
@@ -316,8 +316,14 @@ fn compile(b: ir.Body, id: u32) -> Result[member.Member, String] {
     Ok(m)
 }
 
-fn position_of(m: source.syntax.Module, f: u64) -> u64 {
-    int.widen(source.syntax.token(m, m.functions[f].name).span.start)
+fn position_of(m: source.syntax.Module, c: check.Checked, f: u64) -> u64 {
+    let nf = list.len(m.functions)
+    let t = if f < nf {
+        m.functions[f].name
+    } else {
+        c.lifted[f - nf].token
+    }
+    int.widen(source.syntax.token(m, t).span.start)
 }
 
 fn compile_all(
@@ -329,7 +335,7 @@ fn compile_all(
     for i in 0u64 .. list.len(bs) {
         match compile(bs[i], int.narrow(i)) {
             Ok(take x) => list.push(mut members, take x),
-            Error(why) => return Error("@\(position_of(m, i)): \(why)"),
+            Error(why) => return Error("@\(position_of(m, c, i)): \(why)"),
         }
     }
     Ok(())
@@ -344,7 +350,7 @@ pub fn functions(m: source.syntax.Module, c: check.Checked) -> Result[u64, Strin
     routines(mut members)?
     for i in 0u64 .. n {
         if direct_check.references(members[i], members) != Ok(()) {
-            return Error("@\(position_of(m, i)): f\(i): reference check refused")
+            return Error("@\(position_of(m, c, i)): f\(i): reference check refused")
         }
     }
     Ok(n)

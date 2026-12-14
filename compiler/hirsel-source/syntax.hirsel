@@ -81,17 +81,23 @@ pub const VIEW: u8 = 3
 
 pub const COPY: u8 = 4
 
+/// The scope of a `scoped fn` type.
+pub const SCOPED: u8 = 5
+
 /// The label of an unlabelled argument.
 pub const NO_TOKEN: u32 = 4294967295
 
 /// A type expression. Arguments and a tuple's items are ranges of `Module.type_args`. A
 /// qualified type's path runs from token `module` to token `name`, the dots between them
 /// included. An integer argument, such as an `Inline` length, is a `Named` integer token.
+/// A callable type's parameter types are a range of `Module.type_args`; its `scope` is
+/// PLAIN for `fn`, SCOPED for `scoped fn` and VIEW for `scoped[view] fn`.
 pub type TypeExpr: key =
     Named(name: u32, args: Range)
     | Qualified(module: u32, name: u32, args: Range)
     | UnitType(token: u32)
     | TupleType(items: Range, token: u32)
+    | FnType(scope: u8, params: Range, result: Option[TypeId], token: u32)
 
 /// Tokens are indexes into `Module.tokens`, which holds no comment rows.
 pub type Expr: key =
@@ -112,7 +118,7 @@ pub type Expr: key =
     | While(condition: ExprId, body: ExprId, token: u32)
     | For(pattern: PatId, iter: ExprId, body: ExprId, token: u32)
     | Interval(low: ExprId, high: ExprId, token: u32)
-    | Break(token: u32)
+    | Break(value: Option[ExprId], token: u32)
     | Continue(token: u32)
     | Try(value: ExprId, token: u32)
     | TryMap(value: ExprId, param: u32, mapper: ExprId, token: u32)
@@ -126,6 +132,8 @@ pub type Expr: key =
     | Moved(mode: u8, operand: ExprId, token: u32)
     // A direct path with explicit call types, a range of `Module.type_args`.
     | Explicit(callee: ExprId, types: Range, token: u32)
+    // A function literal: its parameters, a range of `Module.params`.
+    | Closure(params: Range, result: Option[TypeId], body: ExprId, token: u32)
 
 /// A pattern. A bare name is `Bind`; the checker reads it as a variant when the matched
 /// type has a payload-free variant of that name. A constructor's `module` is NO_TOKEN
@@ -399,7 +407,10 @@ fn type_expr(mut p: Parser) -> Result[TypeId, Fault] {
     if kind_is(p, lex.LPAREN) {
         return tuple_type(mut p)
     }
-    if keyword_is(p, "fn") || keyword_is(p, "scoped") || word_is(p, lex.IDENT, "own") {
+    if keyword_is(p, "fn") || keyword_is(p, "scoped") {
+        return fn_type(mut p)
+    }
+    if word_is(p, lex.IDENT, "own") {
         return Error(refuse(p, UNSUPPORTED))
     }
     if !kind_is(p, lex.IDENT) {
@@ -443,6 +454,55 @@ fn type_expr(mut p: Parser) -> Result[TypeId, Fault] {
         return Error(refuse(p, UNSUPPORTED))
     }
     Ok(type_with(mut p, module, first, last, items))
+}
+
+// `fn(A, ..) -> R`, `scoped fn(..)` or `scoped[view] fn(..)`; no result is `()`.
+fn fn_type(mut p: Parser) -> Result[TypeId, Fault] {
+    let at = here(p)
+    let mut scope = PLAIN
+    if keyword_is(p, "scoped") {
+        p.at += 1
+        scope = SCOPED
+        if kind_is(p, lex.LBRACKET) {
+            p.at += 1
+            if !keyword_is(p, "view") {
+                return Error(refuse(p, UNSUPPORTED))
+            }
+            p.at += 1
+            expect_kind(mut p, lex.RBRACKET)?
+            scope = VIEW
+        }
+    }
+    if !keyword_is(p, "fn") {
+        return Error(refuse(p, EXPECTED_TYPE))
+    }
+    p.at += 1
+    expect_kind(mut p, lex.LPAREN)?
+    enter(mut p)?
+    let mut items: List[TypeId] = list.new()
+    while !kind_is(p, lex.RPAREN) {
+        if kind_is(p, lex.KEYWORD) {
+            return Error(refuse(p, UNSUPPORTED))
+        }
+        list.push(mut items, type_expr(mut p)?)
+        if kind_is(p, lex.COMMA) {
+            p.at += 1
+        } else if !kind_is(p, lex.RPAREN) {
+            return Error(refuse(p, EXPECTED_TOKEN))
+        }
+    }
+    leave(mut p)
+    p.at += 1
+    let mut result: Option[TypeId] = None
+    if operator_is(p, "->") {
+        p.at += 1
+        result = Some(type_expr(mut p)?)
+    }
+    let start: u32 = int.narrow(list.len(p.type_args))
+    let len: u32 = int.narrow(list.len(items))
+    list.append(mut p.type_args, items)
+    let params = Range(start: start, len: len)
+    Ok(push_type(mut p, FnType(scope: scope, params: params, result: result, token: at)))
 }
 
 // `()`, a parenthesized type, or a tuple type `(A, B, ..)`; `(A,)` has one item.
@@ -878,6 +938,20 @@ fn primary(mut p: Parser) -> Result[ExprId, Fault] {
         leave(mut p)
         return Ok(push(mut p, For(pattern: n, iter: iter, body: body, token: at)))
     }
+    if keyword_is(p, "fn") && next_is(p, lex.LPAREN) {
+        p.at += 1
+        let params = param_list(mut p)?
+        let mut result: Option[TypeId] = None
+        if operator_is(p, "->") {
+            p.at += 1
+            result = Some(type_expr(mut p)?)
+        }
+        if !kind_is(p, lex.LBRACE) {
+            return Error(refuse(p, UNSUPPORTED))
+        }
+        let body = block(mut p)?
+        return Ok(push(mut p, Closure(params: params, result: result, body: body, token: at)))
+    }
     if t.kind == lex.FLOAT || t.kind == lex.CHAR || t.kind == lex.KEYWORD || t.kind == lex.LABEL {
         return Error(refuse(p, UNSUPPORTED))
     }
@@ -975,7 +1049,7 @@ fn while_let(mut p: Parser, at: u32) -> Result[ExprId, Fault] {
     let value = expression(mut p)?
     let body = block(mut p)?
     leave(mut p)
-    let stop = push(mut p, Break(token: at))
+    let stop = push(mut p, Break(value: None, token: at))
     let start = arm(mut p, pattern, None, body)
     let other = wild(mut p, at)
     let _ = arm(mut p, other, None, stop)
@@ -1269,10 +1343,13 @@ fn expression(mut p: Parser) -> Result[ExprId, Fault] {
     }
     if keyword_is(p, "break") {
         p.at += 1
-        if !ends_line(p) {
-            return Error(refuse(p, UNSUPPORTED))
+        let mut value: Option[ExprId] = None
+        if !ends_line(p) && !kind_is(p, lex.COMMA) {
+            enter(mut p)?
+            value = Some(expression(mut p)?)
+            leave(mut p)
         }
-        return Ok(push(mut p, Break(token: at)))
+        return Ok(push(mut p, Break(value: value, token: at)))
     }
     if keyword_is(p, "continue") {
         p.at += 1
@@ -1472,12 +1549,8 @@ fn block_rest(mut p: Parser, at: u32) -> Result[ExprId, Fault] {
     Ok(push(mut p, Block(stmts: stmts, tail: tail, token: at)))
 }
 
-fn function(mut p: Parser, public: bool, test: bool, unit: u32) -> Result[Function, Fault] {
-    p.at += 1
-    let n = name(mut p)?
-    if !kind_is(p, lex.LPAREN) {
-        return Error(refuse(p, UNSUPPORTED))
-    }
+// A parenthesized parameter list from its `(`, each `mut`, `take`, `view` or plain.
+fn param_list(mut p: Parser) -> Result[Range, Fault] {
     p.at += 1
     let start: u32 = int.narrow(list.len(p.params))
     while !kind_is(p, lex.RPAREN) {
@@ -1506,7 +1579,16 @@ fn function(mut p: Parser, public: bool, test: bool, unit: u32) -> Result[Functi
         }
     }
     p.at += 1
-    let params = Range(start: start, len: int.narrow(list.len(p.params)) - start)
+    Ok(Range(start: start, len: int.narrow(list.len(p.params)) - start))
+}
+
+fn function(mut p: Parser, public: bool, test: bool, unit: u32) -> Result[Function, Fault] {
+    p.at += 1
+    let n = name(mut p)?
+    if !kind_is(p, lex.LPAREN) {
+        return Error(refuse(p, UNSUPPORTED))
+    }
+    let params = param_list(mut p)?
     let mut result: Option[TypeId] = None
     if operator_is(p, "->") {
         p.at += 1

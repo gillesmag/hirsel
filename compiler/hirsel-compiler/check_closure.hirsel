@@ -1,0 +1,229 @@
+// Callable values: function literals, functions named as values, and calls through a
+// callable. A literal reads the outer locals it names, never writes them, and when it
+// captures any it is only a call argument that no `mut` argument of the same call aliases,
+// so a copy of the captured words at the call is what the body reads.
+
+/// A function literal: its body, its token, the local of its first parameter, the outer
+/// locals it captures in first-use order, and its callable type.
+pub type Lifted {
+    body: source.syntax.ExprId,
+    token: u32,
+    first: u32,
+    captures: List[u32],
+    ty: u32
+}
+
+// Record a read of `local` in every enclosing literal that binds it outside itself.
+fn captured(mut c: Ctx, local: u32) {
+    for j in 0u64 .. list.len(c.floors) {
+        if local < c.floors[j] {
+            let mut known = false
+            for q in 0u64 .. list.len(c.captures[j]) {
+                if c.captures[j][q] == local {
+                    known = true
+                }
+            }
+            if !known {
+                list.push(mut c.captures[j], local)
+            }
+        }
+    }
+}
+
+fn closure(
+    m: source.syntax.Module,
+    mut c: Ctx,
+    e: source.syntax.ExprId,
+    ps: source.syntax.Range,
+    r: Option[source.syntax.TypeId],
+    b: source.syntax.ExprId,
+    t: u32,
+    want: u32,
+) -> Result[u32, Refusal] {
+    let Some((params, result)) = types.callable_parts(c.tys, want) else {
+        return Error(refuse(m, t, "a function literal needs a callable type from its context"))
+    }
+    if int.widen(ps.len) != list.len(params) {
+        return Error(refuse(m, t, "expected \(list.len(params)) parameters, found \(ps.len)"))
+    }
+    for k in 0u64 .. list.len(params) {
+        let p = m.params[int.widen(ps.start) + k]
+        if p.mode != source.syntax.PLAIN {
+            return Error(refuse(m, p.name, "a function literal parameter takes no mode"))
+        }
+        let pt = resolve_type(m, mut c, c.unit, p.ty)?
+        if pt != params[k] {
+            return Error(refuse(
+                m,
+                p.name, "expected \(text(m, c, params[k])), found \(text(m, c, pt))",
+            ))
+        }
+    }
+    let rt = match r {
+        Some(x) => resolve_type(m, mut c, c.unit, x)?,
+        None => types.UNIT,
+    }
+    if rt != result {
+        return Error(refuse(m, t, "expected \(text(m, c, result)), found \(text(m, c, rt))"))
+    }
+    let mark = list.len(c.scope.names)
+    let floor = list.len(c.local_ty)
+    let held = clone(c.local_mut)
+    for i in 0u64 .. floor {
+        c.local_mut[i] = false
+    }
+    let outer_result = c.result
+    let outer_loops = c.loops
+    c.result = result
+    c.loops = 0
+    list.push(mut c.floors, int.narrow(floor))
+    list.push(mut c.captures, list.new())
+    for k in 0u64 .. list.len(params) {
+        let p = m.params[int.widen(ps.start) + k]
+        let _ = bind(mut c, p.name, params[k], false)
+    }
+    let got = expr(m, mut c, b, result)?
+    if got != result && got != types.NEVER {
+        return Error(refuse(m, t, "body is \(text(m, c, got)), not \(text(m, c, result))"))
+    }
+    let _ = list.pop(mut c.floors)
+    let Some(caps) = list.pop(mut c.captures) else {
+        return Error(refuse(m, t, "function literal nesting"))
+    }
+    for i in 0u64 .. floor {
+        c.local_mut[i] = held[i]
+    }
+    c.result = outer_result
+    c.loops = outer_loops
+    list.truncate(mut c.scope.names, mark)
+    list.truncate(mut c.scope.locals, mark)
+    if list.len(caps) > 0 {
+        if c.arg != e.index {
+            return Error(refuse(m, t, "a function literal that captures is only a call argument"))
+        }
+        no_alloc(m, c, t)?
+    }
+    let at: u64 = int.widen(e.index)
+    c.kind[at] = CLOSURE
+    c.target[at] = int.narrow(list.len(c.lifted))
+    let mut sig: List[u32] = [types.U64]
+    let mut modes: List[u8] = [source.syntax.PLAIN]
+    for k in 0u64 .. list.len(params) {
+        list.push(mut sig, params[k])
+        list.push(mut modes, source.syntax.PLAIN)
+    }
+    list.push(mut c.signatures, Signature(params: sig, modes: modes, result: result))
+    list.push(
+        mut c.lifted,
+        Lifted(body: b, token: t, first: int.narrow(floor), captures: caps, ty: want),
+    )
+    Ok(want)
+}
+
+fn function_value(
+    m: source.syntax.Module,
+    mut c: Ctx,
+    e: source.syntax.ExprId,
+    f: u32,
+    t: u32,
+    want: u32,
+) -> Result[u32, Refusal] {
+    let Some((params, result)) = types.callable_parts(c.tys, want) else {
+        return Error(refuse(m, t, "a function is a value only where a callable type is expected"))
+    }
+    let index: u64 = int.widen(f)
+    let sig_params = clone(c.signatures[index].params)
+    let sig_modes = clone(c.signatures[index].modes)
+    let mut fits = list.len(sig_params) == list.len(params) && c.signatures[index].result == result
+    for k in 0u64 .. list.len(sig_params) {
+        fits = fits
+            && k < list.len(params)
+            && sig_params[k] == params[k]
+            && (sig_modes[k] == source.syntax.PLAIN || sig_modes[k] == source.syntax.VIEW)
+    }
+    if !fits {
+        return Error(refuse(m, t, "the function does not fit \(text(m, c, want))"))
+    }
+    if c.noalloc && !m.functions[index].noalloc {
+        return Error(refuse(m, t, "a `noalloc` function names one that may allocate"))
+    }
+    let at: u64 = int.widen(e.index)
+    c.kind[at] = FUNCTION_VALUE
+    c.target[at] = f
+    let mut known = false
+    for i in 0u64 .. list.len(c.called) {
+        if c.called[i] == (f, want) {
+            known = true
+        }
+    }
+    if !known {
+        list.push(mut c.called, (f, want))
+    }
+    Ok(want)
+}
+
+// Check argument `i` of a call as a plain value of type `want`, where a capturing
+// function literal may stand.
+fn passed(
+    m: source.syntax.Module,
+    mut c: Ctx,
+    args: source.syntax.Range,
+    i: u64,
+    want: u32,
+) -> Result[u32, Refusal] {
+    let outer = c.arg
+    c.arg = arg(m, args, i).value.index
+    let got = plain_arg(m, mut c, args, i, want)?
+    c.arg = outer
+    Ok(got)
+}
+
+// Refuse a call where a `mut` argument names a local that a literal argument captures.
+fn disjoint(m: source.syntax.Module, c: Ctx, args: source.syntax.Range) -> Result[(), Refusal] {
+    for i in 0u64 .. int.widen(args.len) {
+        let x = arg(m, args, i).value
+        if c.kind[int.widen(x.index)] != CLOSURE {
+            continue
+        }
+        let caps = view c.lifted[int.widen(c.target[int.widen(x.index)])].captures
+        for j in 0u64 .. int.widen(args.len) {
+            let a = arg(m, args, j)
+            if a.mode != source.syntax.MUT {
+                continue
+            }
+            let Some(n) = assigned(m, a.value) else {
+                continue
+            }
+            let Some(local) = local_of(m, c, n) else {
+                continue
+            }
+            for q in 0u64 .. list.len(caps) {
+                if caps[q] == local {
+                    return Error(refuse(m, n, "a `mut` argument that a function literal captures"))
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn call_value(
+    m: source.syntax.Module,
+    mut c: Ctx,
+    e: source.syntax.ExprId,
+    f: source.syntax.ExprId,
+    n: u32,
+    args: source.syntax.Range,
+) -> Result[u32, Refusal] {
+    let ft = expr(m, mut c, f, types.NO_TYPE)?
+    let Some((params, result)) = types.callable_parts(c.tys, ft) else {
+        return Error(refuse(m, n, "only functions and callable values are called"))
+    }
+    arity(m, n, args, list.len(params))?
+    for i in 0u64 .. list.len(params) {
+        let _ = passed(m, mut c, args, i, params[i])?
+    }
+    disjoint(m, c, args)?
+    c.kind[int.widen(e.index)] = CALL_VALUE
+    Ok(result)
+}

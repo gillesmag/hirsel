@@ -1,0 +1,199 @@
+// Argument passing and callable values. A callable is the index of the function it calls
+// and the address of a block holding the words of the locals a literal captures, or zero;
+// a literal is the function after the source functions at its index in `lifted`, taking
+// that address first. A call through a callable switches on the index over every literal
+// and named function of its type and calls the chosen one directly.
+
+fn marshal(
+    mut l: Lower,
+    values: List[List[ir.ValueId]],
+    places: List[Place],
+    muts: List[bool],
+    result: u32,
+    mut out: List[ir.Arg],
+) -> Result[(), String] {
+    if result != check.NONE {
+        let addr = slot_address(mut l, result)
+        list.push(mut out, ir.ByAddress(addr))
+    }
+    let mut words: List[ir.ValueId] = list.new()
+    for i in 0u64 .. list.len(values) {
+        if !muts[i] {
+            let n = list.len(values[i])
+            if n <= 1 {
+                list.append(mut words, values[i])
+                continue
+            }
+            let first = slots_for(mut l, n)
+            for k in 0u64 .. n {
+                let a = slot_address(mut l, first - int.narrow(k))
+                emit(mut l, ir.Store(address: a, value: values[i][k]))
+            }
+            let addr = slot_address(mut l, first)
+            list.push(mut out, ir.ByAddress(addr))
+            continue
+        }
+        let p = places[i]
+        if p.at == None && p.offset == 0 && l.ptr[p.local] != check.NONE {
+            list.push(mut out, ir.ByValue(ir.ValueId(id: l.ptr[p.local])))
+        } else {
+            if p.at == None && l.slot[p.local] == check.NONE && l.ptr[p.local] == check.NONE {
+                return Error("a `mut` argument without a home")
+            }
+            let addr = spot(mut l, p, 0)
+            list.push(mut out, ir.ByAddress(addr))
+        }
+    }
+    let Some(held) = in_registers(list.len(out), list.len(words)) else {
+        return Error("a call with more address arguments than registers")
+    }
+    for k in 0u64 .. held {
+        list.push(mut out, ir.ByValue(words[k]))
+    }
+    if held < list.len(words) {
+        let first = slots_for(mut l, list.len(words) - held)
+        for k in held .. list.len(words) {
+            let a = slot_address(mut l, first - int.narrow(k - held))
+            emit(mut l, ir.Store(address: a, value: words[k]))
+        }
+        let addr = slot_address(mut l, first)
+        list.push(mut out, ir.ByAddress(addr))
+    }
+    Ok(())
+}
+
+// The callable value of function literal `k`, copying the words of its captures.
+fn closure_value(
+    m: source.syntax.Module,
+    c: check.Checked,
+    mut l: Lower,
+    k: u64,
+) -> List[ir.ValueId] {
+    let id = constant(mut l, list.len(m.functions) + k)
+    let caps = clone(c.lifted[k].captures)
+    let mut held: List[ir.ValueId] = list.new()
+    for i in 0u64 .. list.len(caps) {
+        let w = local_value(m, c, mut l, int.widen(caps[i]))
+        list.append(mut held, w)
+    }
+    if list.len(held) == 0 {
+        let none = constant(mut l, 0)
+        return [id, none]
+    }
+    let size = 8 * list.len(held)
+    let block = one(new_list(mut l, types.U64, size, [held]))
+    let env = read_word(mut l, block, 0)
+    [id, env]
+}
+
+// Bind the captures of function literal `k` to the words at `env`.
+fn unpack(m: source.syntax.Module, c: check.Checked, mut l: Lower, k: u64, env: ir.ValueId) {
+    let caps = clone(c.lifted[k].captures)
+    let mut at = 0u32
+    for i in 0u64 .. list.len(caps) {
+        let local: u64 = int.widen(caps[i])
+        let mut x: List[ir.ValueId] = list.new()
+        for _ in 0u64 .. words(m, c, c.local_ty[local]) {
+            let v = read_word(mut l, env, at)
+            list.push(mut x, v)
+            at += 1
+        }
+        l.words[local] = x
+    }
+}
+
+fn call_value(
+    m: source.syntax.Module,
+    c: check.Checked,
+    mut l: Lower,
+    e: source.syntax.ExprId,
+    f: source.syntax.ExprId,
+    args: source.syntax.Range,
+) -> Result[Values, String] {
+    let ty = type_at(c, e)
+    let ft = type_at(c, f)
+    let callee = sub(m, c, mut l, f)?
+    let mut values: List[List[ir.ValueId]] = list.new()
+    for i in check.low(args) .. check.high(args) {
+        let v = sub(m, c, mut l, m.args[i].value)?
+        list.push(mut values, take v)
+    }
+    if l.cur == None {
+        return Ok(None)
+    }
+    let n = if ty == types.NEVER {
+        0u64
+    } else {
+        words(m, c, ty)
+    }
+    let base = if n > 2 {
+        slots_for(mut l, n)
+    } else {
+        check.NONE
+    }
+    let held = if n > 2 {
+        0u64
+    } else {
+        n
+    }
+    let nf = list.len(m.functions)
+    let mut targets: List[u64] = list.new()
+    let mut literal: List[bool] = list.new()
+    for k in 0u64 .. list.len(c.lifted) {
+        if c.lifted[k].ty == ft {
+            list.push(mut targets, nf + k)
+            list.push(mut literal, true)
+        }
+    }
+    for k in 0u64 .. list.len(c.called) {
+        if c.called[k].1 == ft {
+            list.push(mut targets, int.widen(c.called[k].0))
+            list.push(mut literal, false)
+        }
+    }
+    let join = block(mut l, held)
+    let mut entries: List[u32] = list.new()
+    for _ in 0u64 .. list.len(targets) {
+        list.push(mut entries, block(mut l, 0))
+    }
+    let start: u32 = int.narrow(list.len(l.arms))
+    for q in 0u64 .. list.len(targets) {
+        let edge = edge(mut l, entries[q], list.new())
+        list.push(mut l.arms, ir.Arm(key: targets[q], edge: edge))
+    }
+    let none = block(mut l, 0)
+    let otherwise = edge(mut l, none, list.new())
+    let arms = ir.Range(start: start, len: int.narrow(list.len(targets)))
+    close(mut l, ir.Switch(value: callee[0], arms: arms, otherwise: otherwise))
+    for q in 0u64 .. list.len(targets) {
+        l.cur = Some(entries[q])
+        let mut vs: List[List[ir.ValueId]] = list.new()
+        if literal[q] {
+            list.push(mut vs, [callee[1]])
+        }
+        for i in 0u64 .. list.len(values) {
+            list.push(mut vs, clone(values[i]))
+        }
+        let mut places: List[Place] = list.new()
+        let mut muts: List[bool] = list.new()
+        for _ in 0u64 .. list.len(vs) {
+            list.push(mut places, Place(local: 0, at: None, offset: 0, byte: false))
+            list.push(mut muts, false)
+        }
+        let mut passed: List[ir.Arg] = list.new()
+        marshal(mut l, vs, places, muts, base, mut passed)?
+        let out = call(mut l, ir.Direct(int.narrow(targets[q])), take passed, held, true)
+        jump(mut l, join, out)
+    }
+    l.cur = Some(join)
+    if n <= 2 {
+        return Ok(Some(params_of(l, join)))
+    }
+    let mut out: List[ir.ValueId] = list.new()
+    for j in 0u64 .. n {
+        let a = slot_address(mut l, base - int.narrow(j))
+        let v = load(mut l, a)
+        list.push(mut out, v)
+    }
+    Ok(Some(out))
+}

@@ -49,7 +49,8 @@ pub const STDIN_ERROR: u32 = 19
 pub const FIRST_COMPOSITE: u64 = 20
 
 /// A type table row. Rows below FIRST_COMPOSITE are the fixed types above. A tuple is a
-/// chain of rows: its first item, then the row of the tuple of the rest, or NO_TYPE.
+/// chain of rows: its first item, then the row of the tuple of the rest, or NO_TYPE. A
+/// callable's parameters are the row of their tuple, or NO_TYPE for none.
 pub type TypeRow: key =
     Fixed
     | RecordOf(u32)
@@ -58,6 +59,7 @@ pub type TypeRow: key =
     | OptionOf(u32)
     | ResultOf(ok: u32, err: u32)
     | TupleOf(head: u32, rest: u32)
+    | CallableOf(params: u32, result: u32)
 
 pub fn is_integer(t: u32) -> bool {
     t == I64 || t >= U64 && t <= I32
@@ -148,6 +150,17 @@ pub fn type_text(m: source.syntax.Module, tys: List[TypeRow], t: u32) -> String 
                     "\(out))"
                 }
             }
+            CallableOf(params: p, result: r) => {
+                let xs = items(tys, p)
+                let mut out = "scoped fn("
+                for i in 0u64 .. list.len(xs) {
+                    if i > 0 {
+                        out = "\(out), "
+                    }
+                    out = "\(out)\(type_text(m, tys, xs[i]))"
+                }
+                "\(out)) -> \(type_text(m, tys, r))"
+            }
             Fixed => "no type",
         }
     }
@@ -156,7 +169,8 @@ pub fn type_text(m: source.syntax.Module, tys: List[TypeRow], t: u32) -> String 
 /// The machine words a value of type `t` occupies: one per scalar, list or record field
 /// leaf, none for `()`, `Never`, the standard streams and their errors, and for a sum, `Option` or
 /// `Result` a tag word, then the words of its largest payload. A payload takes the words
-/// after the tag; the words after a smaller payload are zero.
+/// after the tag; the words after a smaller payload are zero. A callable is two words: the
+/// index of the function it calls and the address of its captured words, or zero.
 pub fn words(m: source.syntax.Module, tys: List[TypeRow], field_ty: List[u32], t: u32) -> u64 {
     if t == UNIT
         || t == NEVER
@@ -207,6 +221,7 @@ pub fn words(m: source.syntax.Module, tys: List[TypeRow], field_ty: List[u32], t
                 }
         }
         TupleOf(head: h, rest: r) => words(m, tys, field_ty, h) + words(m, tys, field_ty, r),
+        CallableOf(..) => 2,
         Fixed => 0,
     }
 }
@@ -315,6 +330,7 @@ pub fn plain(m: source.syntax.Module, tys: List[TypeRow], field_ty: List[u32], t
             true
         }
         ListOf(_) => false,
+        CallableOf(..) => false,
         TupleOf(head: h, rest: r) => {
             plain(m, tys, field_ty, h) && (r == NO_TYPE || plain(m, tys, field_ty, r))
         }
@@ -401,6 +417,17 @@ pub fn result_parts(tys: List[TypeRow], t: u32) -> Option[(u32, u32)] {
     }
     match tys[int.widen(t)] {
         ResultOf(ok: o, err: e) => Some((o, e)),
+        _ => None,
+    }
+}
+
+/// The parameter types and result type of a callable type.
+pub fn callable_parts(tys: List[TypeRow], t: u32) -> Option[(List[u32], u32)] {
+    if int.widen(t) < FIRST_COMPOSITE {
+        return None
+    }
+    match tys[int.widen(t)] {
+        CallableOf(params: p, result: r) => Some((items(tys, p), r)),
         _ => None,
     }
 }

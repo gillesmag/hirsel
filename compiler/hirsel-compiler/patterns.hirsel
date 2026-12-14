@@ -291,10 +291,40 @@ fn pattern(
         Alt(items: is) => {
             let mark = list.len(c.scope.names)
             for k in check.low(is) .. check.high(is) {
-                pattern(m, mut c, m.pat_fields[k].pattern, ty)?
-            }
-            if list.len(c.scope.names) != mark {
-                return Error(check.refuse(m, pattern_token(m, p), "alternatives cannot bind names"))
+                let before = list.len(c.scope.names)
+                let alt = m.pat_fields[k].pattern
+                pattern(m, mut c, alt, ty)?
+                if k == check.low(is) {
+                    continue
+                }
+                if list.len(c.scope.names) - before != before - mark {
+                    return Error(check.refuse(
+                        m,
+                        pattern_token(m, alt),
+                        "alternatives bind other names",
+                    ))
+                }
+                for i in before .. list.len(c.scope.names) {
+                    let mut same = check.NONE
+                    for j in mark .. before {
+                        if check.same_name(m, c.scope.names[j], c.scope.names[i]) {
+                            same = c.scope.locals[j]
+                        }
+                    }
+                    let from: u64 = int.widen(c.scope.locals[i])
+                    if same == check.NONE
+                        || c.local_ty[from] != c.local_ty[int.widen(same)]
+                        || c.local_mut[from] != c.local_mut[int.widen(same)] {
+                        return Error(check.refuse(
+                            m,
+                            c.scope.names[i],
+                            "alternatives bind other names",
+                        ))
+                    }
+                    rebind(m, mut c, alt, c.scope.locals[i], same)
+                }
+                list.truncate(mut c.scope.names, before)
+                list.truncate(mut c.scope.locals, before)
             }
             c.pat_kind[at] = P_ALT
         }
@@ -679,4 +709,49 @@ fn payload_names(m: source.syntax.Module, c: check.Ctx, t: u32, tag: u32) -> Lis
         }
     }
     out
+}
+
+// Make the bindings of local `from` in pattern `p` bind local `to`.
+fn rebind(m: source.syntax.Module, mut c: check.Ctx, p: source.syntax.PatId, from: u32, to: u32) {
+    let at: u64 = int.widen(p.index)
+    match source.syntax.pattern_of(m, p) {
+        Bind(..) => if c.pat_kind[at] == P_BIND && c.pat_target[at] == from {
+            c.pat_target[at] = to
+        },
+        Ctor(fields: fs, ..) => for k in check.low(fs) .. check.high(fs) {
+            rebind(m, mut c, m.pat_fields[k].pattern, from, to)
+        },
+        Alt(items: is) => for k in check.low(is) .. check.high(is) {
+            rebind(m, mut c, m.pat_fields[k].pattern, from, to)
+        },
+        TuplePattern(items: is, ..) => for k in check.low(is) .. check.high(is) {
+            rebind(m, mut c, m.pat_fields[k].pattern, from, to)
+        },
+        _ => {}
+    }
+}
+
+/// The locals pattern `p` binds, in order.
+pub fn bound(
+    m: source.syntax.Module,
+    c: check.Checked,
+    p: source.syntax.PatId,
+    mut out: List[u32],
+) {
+    let at: u64 = int.widen(p.index)
+    match source.syntax.pattern_of(m, p) {
+        Bind(..) => if c.pat_kind[at] == P_BIND {
+            list.push(mut out, c.pat_target[at])
+        },
+        Ctor(fields: fs, ..) => for k in check.low(fs) .. check.high(fs) {
+            bound(m, c, m.pat_fields[k].pattern, mut out)
+        },
+        Alt(items: is) => if is.len > 0 {
+            bound(m, c, m.pat_fields[int.widen(is.start)].pattern, mut out)
+        },
+        TuplePattern(items: is, ..) => for k in check.low(is) .. check.high(is) {
+            bound(m, c, m.pat_fields[k].pattern, mut out)
+        },
+        _ => {}
+    }
 }
