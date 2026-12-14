@@ -243,6 +243,18 @@ fn call(
             c.kind[at] = REPLACE
             return Ok(got)
         }
+        if spelled(m, n, "assert") && function_in(m, unit, n) == None {
+            arity(m, n, args, 1)?
+            let _ = plain_arg(m, mut c, args, 0, types.BOOL)?
+            c.kind[at] = ASSERT
+            return Ok(types.UNIT)
+        }
+        if spelled(m, n, "fail") && function_in(m, unit, n) == None {
+            arity(m, n, args, 1)?
+            let _ = plain_arg(m, mut c, args, 0, types.STRING)?
+            c.kind[at] = FAIL
+            return Ok(types.NEVER)
+        }
         if spelled(m, n, "clone") && function_in(m, unit, n) == None {
             no_alloc(m, c, n)?
             arity(m, n, args, 1)?

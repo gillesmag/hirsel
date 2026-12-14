@@ -574,33 +574,16 @@ fn expr(
             let x = one(xs)
             let y = one(ys)
             let n = words(m, c, operand_ty)
-            let flat = match list_element(c, operand_ty) {
-                Some(el) => types.plain(m, c.tys, c.field_ty, el),
-                None => false,
-            }
-            if (op == source.syntax.EQ || op == source.syntax.NE) && flat {
-                let size = match list_element(c, operand_ty) {
-                    Some(el) => element_size(m, c, el),
-                    None => 1,
+            if (op == source.syntax.EQ || op == source.syntax.NE)
+                && (n != 1 || !types.plain(m, c.tys, c.field_ty, operand_ty)) {
+                let Some(same) = same_value(m, c, mut l, operand_ty, xs, ys) else {
+                    return refuse(m, e, "equality of a type that is not key")
                 }
-                let same = same_list(mut l, x, y, size)
                 if op == source.syntax.NE {
                     let zero = constant(mut l, 0)
                     [compare(mut l, ir.Eq, types.U64, same, zero)]
                 } else {
                     [same]
-                }
-            } else if (op == source.syntax.EQ || op == source.syntax.NE) && n != 1 {
-                let mut all = constant(mut l, 1)
-                for k in 0u64 .. n {
-                    let same = compare(mut l, ir.Eq, types.U64, xs[k], ys[k])
-                    all = binary_op(mut l, ir.BitAnd, types.I64, all, same)
-                }
-                if op == source.syntax.NE {
-                    let zero = constant(mut l, 0)
-                    [compare(mut l, ir.Eq, types.U64, all, zero)]
-                } else {
-                    [all]
                 }
             } else if op >= source.syntax.EQ {
                 [compare(mut l, compare_inst(op), operand_ty, x, y)]
@@ -1026,6 +1009,34 @@ fn call_expr(
             emit(mut l, ir.Store(address: a, value: value[j]))
         }
         return Ok(Some(old))
+    }
+    if kind == check.ASSERT || kind == check.FAIL {
+        let value = sub(m, c, mut l, m.args[int.widen(args.start)].value)?
+        if l.cur == None {
+            return Ok(None)
+        }
+        let mut good: Option[u32] = None
+        if kind == check.ASSERT {
+            let fine = block(mut l, 0)
+            let bad = block(mut l, 0)
+            branch(mut l, value[0], fine, bad)
+            l.cur = Some(bad)
+            good = Some(fine)
+        }
+        let text = match good {
+            Some(_) => literal_list(mut l, string.as_bytes("assert")),
+            None => value[0],
+        }
+        let held = slot_address(mut l, l.slots)
+        l.slots += 1
+        emit(mut l, ir.Store(address: held, value: text))
+        let cleanup = l.fail
+        close(mut l, ir.Raise(cause: ir.Fail(held), cleanup: cleanup))
+        let Some(fine) = good else {
+            return Ok(None)
+        }
+        l.cur = Some(fine)
+        return Ok(Some(list.new()))
     }
     if kind == check.STDIN_READ {
         let buf = one(sub(m, c, mut l, m.args[int.widen(args.start) + 1].value)?)

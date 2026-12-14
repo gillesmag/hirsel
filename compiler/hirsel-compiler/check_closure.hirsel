@@ -40,8 +40,25 @@ fn closure(
     t: u32,
     want: u32,
 ) -> Result[u32, Refusal] {
-    let Some((params, result)) = types.callable_parts(c.tys, want) else {
-        return Error(refuse(m, t, "a function literal needs a callable type from its context"))
+    let ty = if types.callable_parts(c.tys, want) == None {
+        let mut items: List[u32] = list.new()
+        for k in 0u64 .. int.widen(ps.len) {
+            list.push(
+                mut items,
+                resolve_type(m, mut c, c.unit, m.params[int.widen(ps.start) + k].ty)?,
+            )
+        }
+        let result = match r {
+            Some(x) => resolve_type(m, mut c, c.unit, x)?,
+            None => types.UNIT,
+        }
+        let params = tuple_of(mut c, items)
+        intern(mut c, types.CallableOf(params: params, result: result))
+    } else {
+        want
+    }
+    let Some((params, result)) = types.callable_parts(c.tys, ty) else {
+        return Error(refuse(m, t, "a function literal needs a callable type"))
     }
     if int.widen(ps.len) != list.len(params) {
         return Error(refuse(m, t, "expected \(list.len(params)) parameters, found \(ps.len)"))
@@ -115,9 +132,9 @@ fn closure(
     list.push(mut c.signatures, Signature(params: sig, modes: modes, result: result))
     list.push(
         mut c.lifted,
-        Lifted(body: b, token: t, first: int.narrow(floor), captures: caps, ty: want),
+        Lifted(body: b, token: t, first: int.narrow(floor), captures: caps, ty: ty),
     )
-    Ok(want)
+    Ok(ty)
 }
 
 fn function_value(

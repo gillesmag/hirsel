@@ -243,6 +243,123 @@ fn same_list(mut l: Lower, a: ir.ValueId, b: ir.ValueId, size: u64) -> ir.ValueI
     one(runtime(mut l, "same_bytes", [a, b, s], 1, false))
 }
 
+// Whether `a` and `b` of type `t` are equal: plain values word by word, lists of plain
+// elements byte by byte and other lists element by element, records field by field, and
+// sums by tag and then that tag's fields.
+fn same_value(
+    m: source.syntax.Module,
+    c: check.Checked,
+    mut l: Lower,
+    t: u32,
+    a: List[ir.ValueId],
+    b: List[ir.ValueId],
+) -> Option[ir.ValueId] {
+    if types.plain(m, c.tys, c.field_ty, t) {
+        let mut all = constant(mut l, 1)
+        for k in 0u64 .. list.len(a) {
+            let same = compare(mut l, ir.Eq, types.U64, a[k], b[k])
+            all = binary_op(mut l, ir.BitAnd, types.I64, all, same)
+        }
+        return Some(all)
+    }
+    if types.is_product(c.tys, t) {
+        return same_fields(m, c, mut l, types.payload(m, c.tys, c.field_ty, t, 0), a, b, 0)
+    }
+    let tags = types.tags(m, c.tys, t)
+    if tags == 0 {
+        let el = list_element(c, t)?
+        if types.plain(m, c.tys, c.field_ty, el) {
+            return Some(same_list(mut l, a[0], b[0], element_size(m, c, el)))
+        }
+    }
+    let zero = constant(mut l, 0)
+    let join = block(mut l, 1)
+    let differ = block(mut l, 0)
+    if tags > 0 {
+        let tagged = block(mut l, 0)
+        let same_tag = compare(mut l, ir.Eq, types.U64, a[0], b[0])
+        branch(mut l, same_tag, tagged, differ)
+        l.cur = Some(tagged)
+        for k in 0u32 .. tags {
+            let key = constant(mut l, int.widen(k))
+            let is = compare(mut l, ir.Eq, types.U64, a[0], key)
+            let yes = block(mut l, 0)
+            let no = block(mut l, 0)
+            branch(mut l, is, yes, no)
+            l.cur = Some(yes)
+            let fs = types.payload(m, c.tys, c.field_ty, t, k)
+            let r = same_fields(m, c, mut l, fs, a, b, 1)?
+            jump(mut l, join, [r])
+            l.cur = Some(no)
+        }
+        jump(mut l, differ, list.new())
+    } else {
+        let el = list_element(c, t)?
+        let size = element_size(m, c, el)
+        let count = read_word(mut l, a[0], 1)
+        let other = read_word(mut l, b[0], 1)
+        let s = l.slots
+        l.slots += 1
+        let start = slot_address(mut l, s)
+        emit(mut l, ir.Store(address: start, value: zero))
+        let head = block(mut l, 0)
+        let lens = compare(mut l, ir.Eq, types.U64, count, other)
+        branch(mut l, lens, head, differ)
+        l.cur = Some(head)
+        let ha = slot_address(mut l, s)
+        let i = load(mut l, ha)
+        let more = compare(mut l, ir.Lt, types.U64, i, count)
+        let body = block(mut l, 0)
+        let done = block(mut l, 0)
+        branch(mut l, more, body, done)
+        l.cur = Some(done)
+        let all = constant(mut l, 1)
+        jump(mut l, join, [all])
+        l.cur = Some(body)
+        let sz = constant(mut l, size)
+        let pa = one(runtime(mut l, "list_at", [a[0], i, sz], 1, true))
+        let pb = one(runtime(mut l, "list_at", [b[0], i, sz], 1, true))
+        let x = element(m, c, mut l, el, pa)
+        let y = element(m, c, mut l, el, pb)
+        let r = same_value(m, c, mut l, el, x, y)?
+        let step = block(mut l, 0)
+        branch(mut l, r, step, differ)
+        l.cur = Some(step)
+        let unit = constant(mut l, 1)
+        let ia = slot_address(mut l, s)
+        let again = load(mut l, ia)
+        let next = binary_op(mut l, ir.Add, types.U64, again, unit)
+        let na = slot_address(mut l, s)
+        emit(mut l, ir.Store(address: na, value: next))
+        jump(mut l, head, list.new())
+    }
+    l.cur = Some(differ)
+    jump(mut l, join, [zero])
+    l.cur = Some(join)
+    Some(params_of(l, join)[0])
+}
+
+// Whether fields `fs` of `a` and `b`, whose words start at word `from`, are all equal.
+fn same_fields(
+    m: source.syntax.Module,
+    c: check.Checked,
+    mut l: Lower,
+    fs: List[u32],
+    a: List[ir.ValueId],
+    b: List[ir.ValueId],
+    from: u64,
+) -> Option[ir.ValueId] {
+    let mut all = constant(mut l, 1)
+    let mut at = from
+    for f in 0u64 .. list.len(fs) {
+        let n = words(m, c, fs[f])
+        let r = same_value(m, c, mut l, fs[f], slice(a, at, n), slice(b, at, n))?
+        all = binary_op(mut l, ir.BitAnd, types.I64, all, r)
+        at += n
+    }
+    Some(all)
+}
+
 // Fail with `Bounds` unless `ok`.
 fn bounds_unless(mut l: Lower, ok: ir.ValueId, ptr: ir.ValueId) {
     let bad = block(mut l, 0)

@@ -351,6 +351,45 @@ pub fn plain(m: source.syntax.Module, tys: List[TypeRow], field_ty: List[u32], t
     }
 }
 
+/// Whether `==` is defined on `t`: integers, `bool`, `char`, strings, and key records,
+/// key sums, options, results, tuples and lists of such, nested at most 64 deep.
+pub fn comparable(
+    m: source.syntax.Module,
+    tys: List[TypeRow],
+    field_ty: List[u32],
+    t: u32,
+    depth: u64,
+) -> bool {
+    if plain(m, tys, field_ty, t) || t == STRING {
+        return true
+    }
+    if depth > 64 || int.widen(t) < FIRST_COMPOSITE {
+        return false
+    }
+    match tys[int.widen(t)] {
+        ListOf(e) => comparable(m, tys, field_ty, e, depth + 1),
+        RecordOf(r) if !m.records[int.widen(r)].key => false,
+        SumOf(x) if !m.sums[int.widen(x)].key => false,
+        DequeOf(_) | CallableOf(..) => false,
+        _ => {
+            let n: u32 = if is_product(tys, t) {
+                1
+            } else {
+                tags(m, tys, t)
+            }
+            for k in 0u32 .. n {
+                let ps = payload(m, tys, field_ty, t, k)
+                for i in 0u64 .. list.len(ps) {
+                    if !comparable(m, tys, field_ty, ps[i], depth + 1) {
+                        return false
+                    }
+                }
+            }
+            true
+        }
+    }
+}
+
 pub fn sized(
     m: source.syntax.Module,
     tys: List[TypeRow],

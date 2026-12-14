@@ -117,6 +117,12 @@ pub const DEQUE_GET: u8 = 46
 /// `deque.pop_front`: the first element, removed, or `None` when empty.
 pub const POP_FRONT: u8 = 47
 
+/// `assert(condition)`: a `Fail` failure with the text `assert` when the condition is false.
+pub const ASSERT: u8 = 48
+
+/// `fail(message)`: a `Fail` failure carrying the message.
+pub const FAIL: u8 = 49
+
 pub type Signature {
     params: List[u32],
     modes: List[u8],
@@ -1442,16 +1448,6 @@ pub fn operands(
 }
 
 // Whether `t` is text or a list of plain elements, equal when their bytes are.
-pub fn flat_list(m: source.syntax.Module, c: Ctx, t: u32) -> bool {
-    if t == types.STRING {
-        return true
-    }
-    match types.element(c.tys, t) {
-        Some(el) => types.plain(m, c.tys, c.field_ty, el),
-        None => false,
-    }
-}
-
 fn binary(
     m: source.syntax.Module,
     mut c: Ctx,
@@ -1495,11 +1491,8 @@ fn binary(
             return Error(refuse(m, t, "ordering needs integer operands"))
         }
     } else if equal {
-        if !types.plain(m, c.tys, c.field_ty, ty) && !flat_list(m, c, ty) {
-            return Error(refuse(
-                m,
-                t, "equality outside the subset: \(text(m, c, ty)) is not key or holds a list",
-            ))
+        if !types.comparable(m, c.tys, c.field_ty, ty, 0) {
+            return Error(refuse(m, t, "equality outside the subset: \(text(m, c, ty)) is not key"))
         }
     } else if !types.is_integer(ty) {
         return Error(refuse(m, t, "operator needs integer operands"))
