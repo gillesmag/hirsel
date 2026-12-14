@@ -42,6 +42,28 @@ pub fn call(
             c.kind[at] = check.LIST_IS_EMPTY
             return Ok(types.BOOL)
         }
+        if check.spelled(m, n, "slice") {
+            check.arity(m, n, args, 3)?
+            let lt = check.plain_arg(m, mut c, args, 0, types.NO_TYPE)?
+            if types.element(c.tys, lt) == None {
+                return Error(check.refuse(m, n, "`list.slice` needs a list"))
+            }
+            let _ = check.plain_arg(m, mut c, args, 1, types.U64)?
+            let _ = check.plain_arg(m, mut c, args, 2, types.U64)?
+            c.kind[at] = check.LIST_SLICE
+            return Ok(lt)
+        }
+        if check.spelled(m, n, "append") {
+            check.no_alloc(m, c, n)?
+            check.arity(m, n, args, 2)?
+            let lt = check.mut_arg(m, mut c, args, 0)?
+            if types.element(c.tys, lt) == None {
+                return Error(check.refuse(m, n, "`list.append` needs a list"))
+            }
+            let _ = check.plain_arg(m, mut c, args, 1, lt)?
+            c.kind[at] = check.LIST_APPEND
+            return Ok(types.UNIT)
+        }
         if check.spelled(m, n, "with_capacity") {
             check.no_alloc(m, c, n)?
             check.arity(m, n, args, 1)?

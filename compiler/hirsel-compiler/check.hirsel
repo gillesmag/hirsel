@@ -60,6 +60,10 @@ pub const LIST_TRUNCATE: u8 = 23
 
 pub const LIST_IS_EMPTY: u8 = 24
 
+pub const LIST_SLICE: u8 = 25
+
+pub const LIST_APPEND: u8 = 26
+
 pub type Signature {
     params: List[u32],
     modes: List[u8],
@@ -200,9 +204,32 @@ pub fn text(m: source.syntax.Module, c: Ctx, t: u32) -> String {
     types.type_text(m, c.tys, t)
 }
 
-pub fn unit_named(m: source.syntax.Module, t: u32) -> Option[u32] {
+/// The unit a module path names from unit `from`. A path is its first and last segment
+/// tokens: the same token for `module`, a module of `from`'s own package, and two for
+/// `alias.module`, a module of the root package's dependency `alias`. A unit named
+/// `alias.module` belongs to dependency `alias`, one without a dot to the root package.
+pub fn unit_named(m: source.syntax.Module, from: u32, path: (u32, u32)) -> Option[u32] {
+    let (first, last) = path
+    let own = string.as_bytes(m.units[int.widen(from)].name)
+    let mut dot = list.len(own)
+    for i in 0u64 .. list.len(own) {
+        if own[i] == b'.' {
+            dot = i
+        }
+    }
+    let mut want = string.new()
+    if first != last {
+        if dot != list.len(own) {
+            return None
+        }
+        string.push(mut want, token_text(m, first))
+        string.push(mut want, ".")
+    } else if dot != list.len(own) {
+        string.push(mut want, string.slice(m.units[int.widen(from)].name, 0, dot + 1))
+    }
+    string.push(mut want, token_text(m, last))
     for u in 0u64 .. list.len(m.units) {
-        if string.byte_len(m.units[u].name) > 0 && spelled(m, t, m.units[u].name) {
+        if m.units[u].name == want {
             return Some(int.narrow(u))
         }
     }
@@ -330,10 +357,14 @@ fn resolve_type(
             Ok(tuple_of(mut c, items))
         }
         Qualified(module: q, name: n, args: a) => {
-            if n != q + 2 {
-                return Error(refuse(m, q, "a package path is outside the subset"))
+            let path = if n == q + 2 {
+                (q, q)
+            } else if n == q + 4 {
+                (q, q + 2)
+            } else {
+                return Error(refuse(m, q, "a nested package path is outside the subset"))
             }
-            let Some(u) = unit_named(m, q) else {
+            let Some(u) = unit_named(m, unit, path) else {
                 return Error(refuse(m, q, "unknown module"))
             }
             if a.len != 0 {
@@ -1271,14 +1302,24 @@ fn binary(
 }
 
 // A namespace a qualified name starts with: a unit's name or an intrinsic module.
-fn namespace(m: source.syntax.Module, c: Ctx, b: source.syntax.ExprId) -> Option[u32] {
-    let Name(token: t) = source.syntax.expr(m, b) else {
-        return None
+fn namespace(m: source.syntax.Module, c: Ctx, b: source.syntax.ExprId) -> Option[(u32, u32)] {
+    match source.syntax.expr(m, b) {
+        Name(token: t) => if local_of(m, c, t) == None {
+            Some((t, t))
+        } else {
+            None
+        },
+        Field(base: a, name: t) => {
+            let Name(token: f) = source.syntax.expr(m, a) else {
+                return None
+            }
+            if local_of(m, c, f) != None || unit_named(m, c.unit, (f, f)) != None {
+                return None
+            }
+            Some((f, t))
+        }
+        _ => None,
     }
-    if local_of(m, c, t) != None {
-        return None
-    }
-    Some(t)
 }
 
 fn field(
@@ -1291,8 +1332,8 @@ fn field(
 ) -> Result[u32, Refusal] {
     match namespace(m, c, b) {
         Some(q) => {
-            let Some(u) = unit_named(m, q) else {
-                return Error(refuse(m, q, "unknown name"))
+            let Some(u) = unit_named(m, c.unit, q) else {
+                return Error(refuse(m, q.0, "unknown name"))
             }
             let Some(k) = constant_in(m, u, n) else {
                 return match patterns.variant(
@@ -1451,15 +1492,19 @@ fn call(
     want: u32,
 ) -> Result[u32, Refusal] {
     let at: u64 = int.widen(e.index)
-    let (unit, n, qualified): (u32, u32, Option[u32]) = match source.syntax.expr(m, f) {
+    let (unit, n, qualified): (u32, u32, Option[(u32, u32)]) = match source.syntax.expr(m, f) {
         Name(token: n) => (c.unit, n, None),
         Field(base: b, name: n) => {
             let Some(q) = namespace(m, c, b) else {
                 return Error(refuse(m, n, "methods are outside the subset"))
             }
-            match unit_named(m, q) {
+            match unit_named(m, c.unit, q) {
                 Some(u) => (u, n, Some(q)),
-                None => return intrinsic.call(m, mut c, e, q, n, args, want),
+                None => if q.0 == q.1 {
+                    return intrinsic.call(m, mut c, e, q.0, n, args, want)
+                } else {
+                    return Error(refuse(m, q.0, "unknown module"))
+                },
             }
         }
         _ => return Error(refuse(m, t, "only named functions are called in the subset")),

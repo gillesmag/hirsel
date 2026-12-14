@@ -93,7 +93,7 @@ fn ctor_tag(m: source.syntax.Module, c: check.Ctx, q: u32, n: u32, t: u32) -> Op
     match c.tys[int.widen(t)] {
         types.SumOf(x) => {
             if q != source.syntax.NO_TOKEN
-                && check.unit_named(m, q) != Some(m.sums[int.widen(x)].unit) {
+                && check.unit_named(m, c.unit, (q, q)) != Some(m.sums[int.widen(x)].unit) {
                 return None
             }
             check.tag_in(m, x, n)
@@ -219,7 +219,7 @@ fn pattern(
                             ) => check.same_name(m, m.records[int.widen(r)].name, n)
                                 && (
                                     q == source.syntax.NO_TOKEN
-                                        || check.unit_named(m, q)
+                                        || check.unit_named(m, c.unit, (q, q))
                                             == Some(m.records[int.widen(r)].unit)
                                 ),
                             _ => false,
@@ -448,7 +448,7 @@ pub fn variant(
     m: source.syntax.Module,
     mut c: check.Ctx,
     e: source.syntax.ExprId,
-    module: Option[u32],
+    module: Option[(u32, u32)],
     n: u32,
     args: source.syntax.Range,
     want: u32,
@@ -498,7 +498,7 @@ pub fn variant(
         }
     }
     let unit = match module {
-        Some(q) => match check.unit_named(m, q) {
+        Some(q) => match check.unit_named(m, c.unit, q) {
             Some(u) => u,
             None => return Ok(None),
         },

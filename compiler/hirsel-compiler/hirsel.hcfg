@@ -20,6 +20,7 @@ pkg_v1.Package(
         ("patterns.hirsel", "patterns"),
         ("intrinsic.hirsel", "intrinsic"),
         ("lower.hirsel", "lower"),
+        ("lower_core.hirsel", "lower"),
         ("native.hirsel", "native"),
         ("main.hirsel", "main"),
     ],
