@@ -550,6 +550,9 @@ fn expr(
             if op == source.syntax.NEG {
                 let zero = constant(mut l, 0)
                 [binary_op(mut l, ir.Sub, ty, zero, v)]
+            } else if op == source.syntax.INVERT {
+                let mask = constant(mut l, check.invert_mask(ty))
+                [binary_op(mut l, ir.BitXor, ty, v, mask)]
             } else {
                 let zero = constant(mut l, 0)
                 [compare(mut l, ir.Eq, types.BOOL, v, zero)]
@@ -780,6 +783,19 @@ fn expr(
             if l.cur == None {
                 return Ok(None)
             }
+            match types.option_of(c.tys, vt) {
+                Some(inner) => {
+                    let failed = block(mut l, 0)
+                    let fine = block(mut l, 0)
+                    branch(mut l, r[0], fine, failed)
+                    l.cur = Some(failed)
+                    let none = variant_value(m, c, mut l, l.result, 0, list.new())
+                    ret(mut l, none)
+                    l.cur = Some(fine)
+                    return Ok(Some(slice(r, 1, words(m, c, inner))))
+                }
+                None => {}
+            }
             let Some((ok, err)) = result_parts(c, vt) else {
                 return refuse(m, e, "`?` of a non-Result")
             }
@@ -808,7 +824,21 @@ fn expr(
             if local != check.NONE {
                 l.words[int.widen(local)] = slice(r, 1, words(m, c, err))
             }
-            let mapped = sub(m, c, mut l, f)?
+            let mapped = if c.kind[int.widen(f.index)] == check.MAPPED_VARIANT {
+                let Some((_, to)) = result_parts(c, l.result) else {
+                    return refuse(m, e, "`?=>` outside a Result function")
+                }
+                variant_value(
+                    m,
+                    c,
+                    mut l,
+                    to,
+                    c.target[int.widen(f.index)],
+                    slice(r, 1, words(m, c, err)),
+                )
+            } else {
+                sub(m, c, mut l, f)?
+            }
             if l.cur != None {
                 raise_error(m, c, mut l, mapped)
             }

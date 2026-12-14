@@ -1,0 +1,308 @@
+// Qualified names, fields, positions and the arguments and calls of functions and
+// intrinsics.
+
+// A namespace a qualified name starts with: a unit's name or an intrinsic module.
+fn namespace(m: source.syntax.Module, c: Ctx, b: source.syntax.ExprId) -> Option[(u32, u32)] {
+    match source.syntax.expr(m, b) {
+        Name(token: t) => if local_of(m, c, t) == None {
+            Some((t, t))
+        } else {
+            None
+        },
+        Field(base: a, name: t) => {
+            let Name(token: f) = source.syntax.expr(m, a) else {
+                return None
+            }
+            if local_of(m, c, f) != None || unit_named(m, c.unit, (f, f)) != None {
+                return None
+            }
+            Some((f, t))
+        }
+        _ => None,
+    }
+}
+
+fn field(
+    m: source.syntax.Module,
+    mut c: Ctx,
+    e: source.syntax.ExprId,
+    b: source.syntax.ExprId,
+    n: u32,
+    want: u32,
+) -> Result[u32, Refusal] {
+    match namespace(m, c, b) {
+        Some(q) => {
+            let Some(u) = unit_named(m, c.unit, q) else {
+                return Error(refuse(m, q.0, "unknown name"))
+            }
+            let Some(k) = constant_in(m, u, n) else {
+                return match patterns.variant(
+                    m,
+                    mut c,
+                    e,
+                    Some(q),
+                    n,
+                    source.syntax.Range(start: 0, len: 0),
+                    want,
+                )? {
+                    Some(ty) => Ok(ty),
+                    None => Error(refuse(m, n, "unknown constant")),
+                }
+            }
+            if !m.constants[int.widen(k)].public && u != c.unit {
+                return Error(refuse(m, n, "constant is not public"))
+            }
+            return constant_ref(m, mut c, e, k)
+        }
+        None => {}
+    }
+    let bt = expr(m, mut c, b, types.NO_TYPE)?
+    let at: u64 = int.widen(e.index)
+    if bt == types.EXIT {
+        if !spelled(m, n, "status") {
+            return Error(refuse(m, n, "unknown field"))
+        }
+        c.kind[at] = FIELD
+        c.target[at] = 0
+        return Ok(types.U8)
+    }
+    if int.widen(bt) >= types.FIRST_COMPOSITE {
+        match c.tys[int.widen(bt)] {
+            types.TupleOf(..) => {
+                let xs = types.items(c.tys, bt)
+                let Some(i) = position(m, n) else {
+                    return Error(refuse(m, n, "expected a tuple item position"))
+                }
+                if i >= list.len(xs) {
+                    return Error(refuse(m, n, "the tuple has \(list.len(xs)) items"))
+                }
+                c.kind[at] = FIELD
+                c.target[at] = int.narrow(i)
+                return Ok(xs[i])
+            }
+            types.RecordOf(r) => {
+                let fs = m.records[int.widen(r)].fields
+                for i in 0u64 .. int.widen(fs.len) {
+                    let k = int.widen(fs.start) + i
+                    if same_name(m, m.fields[k].name, n) {
+                        c.kind[at] = FIELD
+                        c.target[at] = int.narrow(i)
+                        return Ok(c.field_ty[k])
+                    }
+                }
+                return Error(refuse(m, n, "unknown field"))
+            }
+            _ => {}
+        }
+    }
+    Error(refuse(m, n, "field access needs a record, found \(text(m, c, bt))"))
+}
+
+// The tuple item position a field token spells: plain decimal digits.
+fn position(m: source.syntax.Module, t: u32) -> Option[u64] {
+    let k = source.syntax.token(m, t)
+    if k.kind != source.lex.INTEGER {
+        return None
+    }
+    let start: u64 = int.widen(k.span.start)
+    let mut n = 0u64
+    for i in start .. start + int.widen(k.span.len) {
+        let b = m.source[i]
+        if b < b'0' || b > b'9' || n > 1000 {
+            return None
+        }
+        n = n * 10 + int.widen(b - b'0')
+    }
+    Some(n)
+}
+
+pub fn arg(m: source.syntax.Module, args: source.syntax.Range, i: u64) -> source.syntax.Arg {
+    m.args[int.widen(args.start) + i]
+}
+
+pub fn arity(
+    m: source.syntax.Module,
+    t: u32,
+    args: source.syntax.Range,
+    n: u64,
+) -> Result[(), Refusal] {
+    if int.widen(args.len) != n {
+        return Error(refuse(m, t, "expected \(n) arguments, found \(args.len)"))
+    }
+    for i in 0u64 .. n {
+        if arg(m, args, i).label != source.syntax.NO_TOKEN {
+            return Error(refuse(m, arg(m, args, i).label, "unexpected label"))
+        }
+    }
+    Ok(())
+}
+
+pub fn plain_arg(
+    m: source.syntax.Module,
+    mut c: Ctx,
+    args: source.syntax.Range,
+    i: u64,
+    want: u32,
+) -> Result[u32, Refusal] {
+    let a = arg(m, args, i)
+    if a.mode == source.syntax.MUT {
+        return Error(refuse(m, token_of(m, a.value), "unexpected `mut`"))
+    }
+    let got = expr(m, mut c, a.value, want)?
+    expect(m, c, a.value, got, want)?
+    Ok(got)
+}
+
+pub fn mut_arg(
+    m: source.syntax.Module,
+    mut c: Ctx,
+    args: source.syntax.Range,
+    i: u64,
+) -> Result[u32, Refusal] {
+    let a = arg(m, args, i)
+    let at = token_of(m, a.value)
+    if a.mode != source.syntax.MUT {
+        return Error(refuse(m, at, "expected a `mut` argument"))
+    }
+    let Some(t) = assigned(m, a.value) else {
+        return Error(refuse(m, at, "a `mut` argument must be a local, its field or element"))
+    }
+    let Some(local) = local_of(m, c, t) else {
+        return Error(refuse(m, t, "unknown name"))
+    }
+    if !c.local_mut[int.widen(local)] {
+        return Error(refuse(m, t, "a `mut` argument must be a mutable local"))
+    }
+    let got = expr(m, mut c, a.value, types.NO_TYPE)?
+    if let Index(..) = source.syntax.expr(m, a.value) {
+        if got == types.U8 {
+            return Error(refuse(m, at, "a `mut` byte element is outside the subset"))
+        }
+    }
+    Ok(got)
+}
+
+fn call(
+    m: source.syntax.Module,
+    mut c: Ctx,
+    e: source.syntax.ExprId,
+    f: source.syntax.ExprId,
+    args: source.syntax.Range,
+    t: u32,
+    want: u32,
+) -> Result[u32, Refusal] {
+    let at: u64 = int.widen(e.index)
+    let (unit, n, qualified): (u32, u32, Option[(u32, u32)]) = match source.syntax.expr(m, f) {
+        Name(token: n) => (c.unit, n, None),
+        Field(base: b, name: n) => {
+            let Some(q) = namespace(m, c, b) else {
+                return Error(refuse(m, n, "methods are outside the subset"))
+            }
+            match unit_named(m, c.unit, q) {
+                Some(u) => (u, n, Some(q)),
+                None => if q.0 == q.1 {
+                    return intrinsic.call(m, mut c, e, q.0, n, args, want)
+                } else {
+                    return Error(refuse(m, q.0, "unknown module"))
+                },
+            }
+        }
+        Explicit(callee: g, types: r, token: et) => {
+            let explicit = match source.syntax.expr(m, g) {
+                Field(base: b, name: n) => match namespace(m, c, b) {
+                    Some(q) if q.0 == q.1 && spelled(m, q.0, "int") && r.len == 2 => Some((q.0, n)),
+                    _ => None,
+                },
+                _ => None,
+            }
+            let Some((q, n)) = explicit else {
+                return Error(refuse(m, et, "explicit call types are outside the subset"))
+            }
+            let from = resolve_type(m, mut c, c.unit, m.type_args[low(r)])?
+            let to = resolve_type(m, mut c, c.unit, m.type_args[low(r) + 1])?
+            let got = intrinsic.call(m, mut c, e, q, n, args, to)?
+            if args.len == 1 {
+                let a = arg(m, args, 0).value
+                expect(m, c, a, c.types[int.widen(a.index)], from)?
+            }
+            return Ok(got)
+        }
+        _ => return Error(refuse(m, t, "only named functions are called in the subset")),
+    }
+    if qualified == None {
+        if local_of(m, c, n) != None {
+            return Error(refuse(m, n, "only functions are called in the subset"))
+        }
+        if spelled(m, n, "clone") && function_in(m, unit, n) == None {
+            no_alloc(m, c, n)?
+            arity(m, n, args, 1)?
+            let got = plain_arg(m, mut c, args, 0, want)?
+            c.kind[at] = CLONE
+            return Ok(got)
+        }
+        if spelled(m, n, "Exit") && record_in(m, unit, n) == None {
+            if args.len != 1
+                || arg(m, args, 0).label == source.syntax.NO_TOKEN
+                || !spelled(m, arg(m, args, 0).label, "status") {
+                return Error(refuse(m, n, "expected `Exit(status: ..)`"))
+            }
+            let a = arg(m, args, 0)
+            let got = expr(m, mut c, a.value, types.U8)?
+            expect(m, c, a.value, got, types.U8)?
+            c.kind[at] = EXIT_VALUE
+            return Ok(types.EXIT)
+        }
+    }
+    match record_in(m, unit, n) {
+        Some(r) => {
+            let def = m.records[int.widen(r)]
+            if !def.public && unit != c.unit {
+                return Error(refuse(m, n, "type is not public"))
+            }
+            if def.fields.len != args.len {
+                return Error(refuse(m, n, "expected \(def.fields.len) fields, found \(args.len)"))
+            }
+            for i in 0u64 .. int.widen(args.len) {
+                let a = arg(m, args, i)
+                let k = int.widen(def.fields.start) + i
+                if a.label == source.syntax.NO_TOKEN || !same_name(m, a.label, m.fields[k].name) {
+                    return Error(refuse(m, token_of(m, a.value), "expected field label in order"))
+                }
+                let got = expr(m, mut c, a.value, c.field_ty[k])?
+                expect(m, c, a.value, got, c.field_ty[k])?
+            }
+            c.kind[at] = RECORD
+            c.target[at] = r
+            return Ok(intern(mut c, types.RecordOf(r)))
+        }
+        None => {}
+    }
+    let Some(index) = function_in(m, unit, n) else {
+        return match patterns.variant(m, mut c, e, qualified, n, args, want)? {
+            Some(ty) => Ok(ty),
+            None => Error(refuse(m, n, "unknown function")),
+        }
+    }
+    let def = m.functions[int.widen(index)]
+    if !def.public && unit != c.unit {
+        return Error(refuse(m, n, "function is not public"))
+    }
+    if c.noalloc && !def.noalloc {
+        return Error(refuse(m, n, "a `noalloc` function calls one that may allocate"))
+    }
+    let sig_params = clone(c.signatures[int.widen(index)].params)
+    let sig_modes = clone(c.signatures[int.widen(index)].modes)
+    let result = c.signatures[int.widen(index)].result
+    arity(m, n, args, list.len(sig_params))?
+    for i in 0u64 .. list.len(sig_params) {
+        if sig_modes[i] == source.syntax.MUT {
+            let got = mut_arg(m, mut c, args, i)?
+            expect(m, c, arg(m, args, i).value, got, sig_params[i])?
+        } else {
+            let _ = plain_arg(m, mut c, args, i, sig_params[i])?
+        }
+    }
+    c.kind[at] = FUNCTION
+    c.target[at] = index
+    Ok(result)
+}

@@ -356,8 +356,11 @@ pub fn image(m: source.syntax.Module, c: check.Checked) -> Result[List[u8], Stri
     }
     let sig = view c.signatures[int.widen(entry)]
     let plain = list.len(sig.params) == 0 && sig.result == types.I64
-    let program = list.len(sig.params) == 1
-        && sig.params[0] == types.STDOUT
+    let mut streams = true
+    for i in 0u64 .. list.len(sig.params) {
+        streams = streams && types.is_stream(sig.params[i])
+    }
+    let program = streams
         && c.tys[int.widen(sig.result)] == types.ResultOf(ok: types.UNIT, err: types.EXIT)
     let mut members: List[member.Member] = list.new()
     if plain {
@@ -366,7 +369,7 @@ pub fn image(m: source.syntax.Module, c: check.Checked) -> Result[List[u8], Stri
         list.push(mut members, start_result(entry))
     } else {
         return Error(
-            "`main` must be `fn main() -> i64` or `fn main(out: Stdout) -> Result[(), Exit]`",
+            "`main` must be `fn main() -> i64` or take standard streams and return `Result[(), Exit]`",
         )
     }
     compile_all(m, c, mut members)?

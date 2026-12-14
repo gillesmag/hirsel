@@ -660,7 +660,7 @@ fn unary(mut p: Parser) -> Result[ExprId, Fault] {
     Ok(push(mut p, Unary(op: op, operand: operand, token: at)))
 }
 
-// Field access, indexing, calls and `?` / `?=> |name| mapper` after a primary. A
+// Field access, indexing, calls and `?` / `?=> mapper` / `?=> |name| mapper` after a primary. A
 // bracket or parenthesis that starts a line starts a new statement instead.
 fn postfix(mut p: Parser) -> Result[ExprId, Fault] {
     let mut e = primary(mut p)?
@@ -693,7 +693,11 @@ fn postfix(mut p: Parser) -> Result[ExprId, Fault] {
             let at = here(p)
             p.at += 1
             if !operator_is(p, "|") {
-                return Error(refuse(p, UNSUPPORTED))
+                enter(mut p)?
+                let mapper = unary(mut p)?
+                leave(mut p)
+                e = push(mut p, TryMap(value: e, param: NO_TOKEN, mapper: mapper, token: at))
+                continue
             }
             p.at += 1
             let param = name(mut p)?
@@ -1314,11 +1318,23 @@ fn pattern_binding(mut p: Parser, at: u32) -> Result[ExprId, Fault] {
     let token = here(p)
     p.at += 1
     let pattern = pattern(mut p)?
+    let mut ty: Option[(TypeId, u32)] = None
+    if kind_is(p, lex.COLON) {
+        let colon = here(p)
+        p.at += 1
+        ty = Some((type_expr(mut p)?, colon))
+    }
     if !operator_is(p, "=") {
         return Error(refuse(p, EXPECTED_TOKEN))
     }
     p.at += 1
-    let value = expression(mut p)?
+    let mut value = expression(mut p)?
+    match ty {
+        Some((t, colon)) => {
+            value = push(mut p, Ascribe(value: value, ty: t, token: colon))
+        }
+        None => {}
+    }
     let mut otherwise: Option[ExprId] = None
     if keyword_is(p, "else") {
         p.at += 1

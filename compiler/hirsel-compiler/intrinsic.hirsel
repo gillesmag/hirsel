@@ -64,6 +64,48 @@ pub fn call(
             c.kind[at] = check.LIST_APPEND
             return Ok(types.UNIT)
         }
+        if check.spelled(m, n, "clear") {
+            check.arity(m, n, args, 1)?
+            let lt = check.mut_arg(m, mut c, args, 0)?
+            if types.element(c.tys, lt) == None {
+                return Error(check.refuse(m, n, "`list.clear` needs a list"))
+            }
+            c.kind[at] = check.LIST_CLEAR
+            return Ok(types.UNIT)
+        }
+        if check.spelled(m, n, "fill_slice") || check.spelled(m, n, "copy_from_slice") {
+            let fill = check.spelled(m, n, "fill_slice")
+            check.arity(
+                m,
+                n,
+                args,
+                if fill {
+                    4
+                } else {
+                    3
+                },
+            )?
+            let lt = check.mut_arg(m, mut c, args, 0)?
+            let Some(el) = types.element(c.tys, lt) else {
+                return Error(check.refuse(m, n, "`list.\(check.token_text(m, n))` needs a list"))
+            }
+            if !types.plain(m, c.tys, c.field_ty, el) {
+                return Error(check.refuse(
+                    m,
+                    n, "`list.\(check.token_text(m, n))` needs plain elements",
+                ))
+            }
+            let _ = check.plain_arg(m, mut c, args, 1, types.U64)?
+            if fill {
+                let _ = check.plain_arg(m, mut c, args, 2, types.U64)?
+                let _ = check.plain_arg(m, mut c, args, 3, el)?
+                c.kind[at] = check.FILL_SLICE
+            } else {
+                let _ = check.plain_arg(m, mut c, args, 2, lt)?
+                c.kind[at] = check.COPY_FROM_SLICE
+            }
+            return Ok(types.UNIT)
+        }
         if check.spelled(m, n, "with_capacity") {
             check.no_alloc(m, c, n)?
             check.arity(m, n, args, 1)?
@@ -233,11 +275,8 @@ pub fn call(
             return Ok(types.U8)
         }
     }
-    if check.spelled(m, q, "string") && check.spelled(m, n, "as_bytes") {
-        check.arity(m, n, args, 1)?
-        let _ = check.plain_arg(m, mut c, args, 0, types.STRING)?
-        c.kind[at] = check.SAME_WORDS
-        return Ok(check.intern(mut c, types.ListOf(types.U8)))
+    if check.spelled(m, q, "string") {
+        return string_call(m, mut c, e, n, args)
     }
     if check.spelled(m, q, "int") && check.spelled(m, n, "narrow") {
         check.arity(m, n, args, 1)?
@@ -268,13 +307,154 @@ pub fn call(
         c.target[at] = from
         return Ok(want)
     }
-    if check.spelled(m, q, "stdout") && check.spelled(m, n, "write_bytes") {
+    if check.spelled(m, q, "int")
+        && (check.spelled(m, n, "try_narrow") || check.spelled(m, n, "truncate")) {
+        let optional = check.spelled(m, n, "try_narrow")
+        check.arity(m, n, args, 1)?
+        let to = if optional {
+            match types.option_of(c.tys, want) {
+                Some(x) => x,
+                None => types.NO_TYPE,
+            }
+        } else {
+            want
+        }
+        if !types.is_integer(to) {
+            return Error(check.refuse(
+                m,
+                n, "`int.\(check.token_text(m, n))` needs an integer context",
+            ))
+        }
+        let from = check.plain_arg(m, mut c, args, 0, types.NO_TYPE)?
+        if !types.is_integer(from) {
+            return Error(check.refuse(m, n, "`int.\(check.token_text(m, n))` needs an integer"))
+        }
+        c.target[at] = from
+        if optional {
+            c.kind[at] = check.TRY_NARROW
+            return Ok(want)
+        }
+        c.kind[at] = check.TRUNCATE
+        return Ok(to)
+    }
+    if check.spelled(m, q, "int") && check.spelled(m, n, "unsigned_abs") {
+        check.arity(m, n, args, 1)?
+        let from = check.plain_arg(m, mut c, args, 0, types.NO_TYPE)?
+        if !types.is_integer(from) {
+            return Error(check.refuse(m, n, "`int.unsigned_abs` needs an integer"))
+        }
+        c.kind[at] = check.UNSIGNED_ABS
+        c.target[at] = from
+        return Ok(types.U64)
+    }
+    if (check.spelled(m, q, "stdout") || check.spelled(m, q, "stderr"))
+        && (check.spelled(m, n, "write") || check.spelled(m, n, "write_bytes")) {
+        let out = check.spelled(m, q, "stdout")
         check.arity(m, n, args, 2)?
-        let _ = check.plain_arg(m, mut c, args, 0, types.STDOUT)?
-        let data = check.intern(mut c, types.ListOf(types.U8))
+        let _ = check.plain_arg(
+            m,
+            mut c,
+            args,
+            0,
+            if out {
+                types.STDOUT
+            } else {
+                types.STDERR
+            },
+        )?
+        let data = if check.spelled(m, n, "write") {
+            types.STRING
+        } else {
+            check.intern(mut c, types.ListOf(types.U8))
+        }
         let _ = check.plain_arg(m, mut c, args, 1, data)?
         c.kind[at] = check.WRITE_BYTES
+        c.target[at] = if out {
+            1
+        } else {
+            2
+        }
         return Ok(check.intern(mut c, types.ResultOf(ok: types.UNIT, err: types.WRITE_ERROR)))
+    }
+    if check.spelled(m, q, "stdin") && check.spelled(m, n, "read") {
+        check.arity(m, n, args, 3)?
+        let _ = check.plain_arg(m, mut c, args, 0, types.STDIN)?
+        let lt = check.mut_arg(m, mut c, args, 1)?
+        let raw = check.intern(mut c, types.ListOf(types.U8))
+        check.expect(m, c, check.arg(m, args, 1).value, lt, raw)?
+        let until = check.arg(m, args, 2).value
+        let never = match source.syntax.expr(m, until) {
+            Name(token: t) => check.spelled(m, t, "Never"),
+            _ => false,
+        }
+        if !never {
+            return Error(check.refuse(
+                m,
+                check.token_of(m, until),
+                "`stdin.read` outside the subset: until `Never`",
+            ))
+        }
+        c.kind[at] = check.STDIN_READ
+        return Ok(check.intern(mut c, types.ResultOf(ok: types.U64, err: types.STDIN_ERROR)))
+    }
+    Error(check.refuse(m, n, "unknown function"))
+}
+
+fn string_call(
+    m: source.syntax.Module,
+    mut c: check.Ctx,
+    e: source.syntax.ExprId,
+    n: u32,
+    args: source.syntax.Range,
+) -> Result[u32, check.Refusal] {
+    let at: u64 = int.widen(e.index)
+    let raw = check.intern(mut c, types.ListOf(types.U8))
+    if check.spelled(m, n, "as_bytes") {
+        check.arity(m, n, args, 1)?
+        let _ = check.plain_arg(m, mut c, args, 0, types.STRING)?
+        c.kind[at] = check.SAME_WORDS
+        return Ok(raw)
+    }
+    if check.spelled(m, n, "new") {
+        check.arity(m, n, args, 0)?
+        c.kind[at] = check.LIST_NEW
+        return Ok(types.STRING)
+    }
+    if check.spelled(m, n, "byte_len") {
+        check.arity(m, n, args, 1)?
+        let _ = check.plain_arg(m, mut c, args, 0, types.STRING)?
+        c.kind[at] = check.LIST_LEN
+        return Ok(types.U64)
+    }
+    if check.spelled(m, n, "push") {
+        check.no_alloc(m, c, n)?
+        check.arity(m, n, args, 2)?
+        let st = check.mut_arg(m, mut c, args, 0)?
+        check.expect(m, c, check.arg(m, args, 0).value, st, types.STRING)?
+        let _ = check.plain_arg(m, mut c, args, 1, types.STRING)?
+        c.kind[at] = check.LIST_APPEND
+        return Ok(types.UNIT)
+    }
+    if check.spelled(m, n, "slice") {
+        check.arity(m, n, args, 3)?
+        let _ = check.plain_arg(m, mut c, args, 0, types.STRING)?
+        let _ = check.plain_arg(m, mut c, args, 1, types.U64)?
+        let _ = check.plain_arg(m, mut c, args, 2, types.U64)?
+        c.kind[at] = check.STRING_SLICE
+        return Ok(types.STRING)
+    }
+    if check.spelled(m, n, "from") {
+        check.no_alloc(m, c, n)?
+        check.arity(m, n, args, 1)?
+        let _ = check.plain_arg(m, mut c, args, 0, types.STRING)?
+        c.kind[at] = check.CLONE
+        return Ok(types.STRING)
+    }
+    if check.spelled(m, n, "from_utf8") {
+        check.arity(m, n, args, 1)?
+        let _ = check.plain_arg(m, mut c, args, 0, raw)?
+        c.kind[at] = check.FROM_UTF8
+        return Ok(check.intern(mut c, types.ResultOf(ok: types.STRING, err: raw)))
     }
     Error(check.refuse(m, n, "unknown function"))
 }

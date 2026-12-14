@@ -25,7 +25,7 @@ pub fn match_expr(
     want: u32,
 ) -> Result[u32, check.Refusal] {
     let st = check.expr(m, mut c, x, types.NO_TYPE)?
-    if st == types.NEVER || st == types.STDOUT {
+    if st == types.NEVER || types.is_stream(st) {
         return Error(check.refuse(m, t, "`match` needs a value"))
     }
     if arms.len == 0 {
@@ -159,7 +159,7 @@ fn pattern(
                 }
                 None => {}
             }
-            if ty == types.UNIT || ty == types.STDOUT {
+            if ty == types.UNIT || types.is_stream(ty) {
                 return Error(check.refuse(m, n, "a binding needs a value"))
             }
             c.pat_kind[at] = P_BIND
@@ -299,6 +299,10 @@ fn pattern(
             c.pat_kind[at] = P_ALT
         }
         TuplePattern(items: is, token: t) => {
+            if is.len == 0 && ty == types.UNIT {
+                c.pat_kind[at] = P_WILD
+                return Ok(())
+            }
             let xs = types.items(c.tys, ty)
             if list.len(xs) == 0 {
                 return Error(check.refuse(m, t, "pattern does not match \(check.text(m, c, ty))"))
@@ -328,86 +332,44 @@ fn total(m: source.syntax.Module, c: check.Ctx, p: source.syntax.PatId) -> bool 
 }
 
 fn covers(m: source.syntax.Module, c: check.Ctx, rows: List[source.syntax.PatId], ty: u32) -> bool {
-    let mut flat: List[source.syntax.PatId] = list.new()
+    let mut cells: List[u32] = list.new()
     for i in 0u64 .. list.len(rows) {
-        flatten(m, c, rows[i], mut flat)
+        list.push(mut cells, rows[i].index)
     }
-    for i in 0u64 .. list.len(flat) {
-        let k = c.pat_kind[int.widen(flat[i].index)]
-        if k == P_WILD || k == P_BIND {
-            return true
-        }
-    }
-    if ty == types.BOOL {
-        let mut seen = 0u64
-        for i in 0u64 .. list.len(flat) {
-            if c.pat_kind[int.widen(flat[i].index)] == P_VALUE {
-                seen = seen | 1u64 << c.pat_bits[int.widen(flat[i].index)]
-            }
-        }
-        return seen == 3
-    }
-    let record = types.is_product(c.tys, ty)
-    let count = if record {
-        1u32
-    } else {
-        types.tags(m, c.tys, ty)
-    }
-    if count == 0 {
-        return false
-    }
-    for tag in 0u32 .. count {
-        let width = list.len(types.payload(m, c.tys, c.field_ty, ty, tag))
-        let mut cells: List[u32] = list.new()
-        let mut found = 0u64
-        for i in 0u64 .. list.len(flat) {
-            let at: u64 = int.widen(flat[i].index)
-            let k = c.pat_kind[at]
-            if record && k == P_RECORD || !record && k == P_TAG && c.pat_target[at] == tag {
-                let first = list.len(cells)
-                list.fill(mut cells, width, check.NONE)
-                let fs = match source.syntax.pattern_of(m, flat[i]) {
-                    Ctor(fields: fs, ..) => fs,
-                    TuplePattern(items: fs, ..) => fs,
-                    _ => {
-                        found += 1
-                        continue
-                    }
-                }
-                for f in check.low(fs) .. check.high(fs) {
-                    let x = m.pat_fields[f].pattern
-                    if !total(m, c, x) {
-                        cells[first + int.widen(c.pat_field[f])] = x.index
-                    }
-                }
-                found += 1
-            }
-        }
-        if !rows_cover(m, c, cells, found, width, types.payload(m, c.tys, c.field_ty, ty, tag)) {
-            return false
-        }
-    }
-    true
+    let mut tys: List[u32] = list.new()
+    list.push(mut tys, ty)
+    exhausts(m, c, cells, list.len(rows), tys)
 }
 
-fn rows_cover(
+fn wild(c: check.Ctx, p: u32) -> bool {
+    if p == check.NONE {
+        return true
+    }
+    let k = c.pat_kind[int.widen(p)]
+    k == P_WILD || k == P_BIND
+}
+
+// Whether the pattern matrix `cells` (`rows` rows of one cell per column of `tys`,
+// `check.NONE` for a wildcard) matches every value of those column types.
+fn exhausts(
     m: source.syntax.Module,
     c: check.Ctx,
     cells: List[u32],
     rows: u64,
-    width: u64,
     tys: List[u32],
 ) -> bool {
-    let mut refutable = check.NONE
+    let width = list.len(tys)
+    if rows == 0 {
+        return false
+    }
+    let mut col = width
     for r in 0u64 .. rows {
         let mut all = true
         for f in 0u64 .. width {
-            if cells[r * width + f] != check.NONE {
+            if !wild(c, cells[r * width + f]) {
                 all = false
-                if refutable == check.NONE {
-                    refutable = int.narrow(f)
-                } else if int.widen(refutable) != f {
-                    return false
+                if f < col {
+                    col = f
                 }
             }
         }
@@ -415,15 +377,131 @@ fn rows_cover(
             return true
         }
     }
-    if refutable == check.NONE {
-        return false
-    }
-    let f: u64 = int.widen(refutable)
-    let mut column: List[source.syntax.PatId] = list.new()
+    let mut open: List[u32] = list.new()
+    let mut count = 0u64
     for r in 0u64 .. rows {
-        list.push(mut column, source.syntax.PatId(index: cells[r * width + f]))
+        let p = cells[r * width + col]
+        let mut alts: List[source.syntax.PatId] = list.new()
+        if wild(c, p) {
+            list.push(mut alts, source.syntax.PatId(index: check.NONE))
+        } else {
+            flatten(m, c, source.syntax.PatId(index: p), mut alts)
+        }
+        for i in 0u64 .. list.len(alts) {
+            for f in 0u64 .. width {
+                list.push(
+                    mut open,
+                    if f == col {
+                        alts[i].index
+                    } else {
+                        cells[r * width + f]
+                    },
+                )
+            }
+            count += 1
+        }
     }
-    covers(m, c, column, tys[f])
+    let ty = tys[col]
+    let mut rest: List[u32] = list.new()
+    for f in 0u64 .. width {
+        if f != col {
+            list.push(mut rest, tys[f])
+        }
+    }
+    if ty == types.BOOL {
+        for v in 0u64 .. 2 {
+            let mut out: List[u32] = list.new()
+            let mut kept = 0u64
+            for r in 0u64 .. count {
+                let p = open[r * width + col]
+                if wild(c, p)
+                    || c.pat_kind[int.widen(p)] == P_VALUE && c.pat_bits[int.widen(p)] == v {
+                    for f in 0u64 .. width {
+                        if f != col {
+                            list.push(mut out, open[r * width + f])
+                        }
+                    }
+                    kept += 1
+                }
+            }
+            if !exhausts(m, c, out, kept, rest) {
+                return false
+            }
+        }
+        return true
+    }
+    let record = types.is_product(c.tys, ty)
+    let tags = if record {
+        1u32
+    } else {
+        types.tags(m, c.tys, ty)
+    }
+    if tags == 0 {
+        let mut out: List[u32] = list.new()
+        let mut kept = 0u64
+        for r in 0u64 .. count {
+            if wild(c, open[r * width + col]) {
+                for f in 0u64 .. width {
+                    if f != col {
+                        list.push(mut out, open[r * width + f])
+                    }
+                }
+                kept += 1
+            }
+        }
+        return exhausts(m, c, out, kept, rest)
+    }
+    for tag in 0u32 .. tags {
+        let payload = types.payload(m, c.tys, c.field_ty, ty, tag)
+        let mut sub = clone(payload)
+        for f in 0u64 .. list.len(rest) {
+            list.push(mut sub, rest[f])
+        }
+        let mut out: List[u32] = list.new()
+        let mut kept = 0u64
+        for r in 0u64 .. count {
+            let p = open[r * width + col]
+            let start = list.len(out)
+            if wild(c, p) {
+                list.fill(mut out, list.len(payload), check.NONE)
+            } else {
+                let at: u64 = int.widen(p)
+                let k = c.pat_kind[at]
+                if !(record && k == P_RECORD || !record && k == P_TAG && c.pat_target[at] == tag) {
+                    continue
+                }
+                list.fill(mut out, list.len(payload), check.NONE)
+                fields(m, c, source.syntax.PatId(index: p), start, mut out)
+            }
+            for f in 0u64 .. width {
+                if f != col {
+                    list.push(mut out, open[r * width + f])
+                }
+            }
+            kept += 1
+        }
+        if !exhausts(m, c, out, kept, sub) {
+            return false
+        }
+    }
+    true
+}
+
+fn fields(
+    m: source.syntax.Module,
+    c: check.Ctx,
+    p: source.syntax.PatId,
+    start: u64,
+    mut out: List[u32],
+) {
+    let fs = match source.syntax.pattern_of(m, p) {
+        Ctor(fields: fs, ..) => fs,
+        TuplePattern(items: fs, ..) => fs,
+        _ => return,
+    }
+    for f in check.low(fs) .. check.high(fs) {
+        out[start + int.widen(c.pat_field[f])] = m.pat_fields[f].pattern.index
+    }
 }
 
 fn flatten(

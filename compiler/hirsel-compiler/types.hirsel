@@ -40,7 +40,13 @@ pub const STRING: u32 = 15
 // A Unicode scalar value, one word.
 pub const CHAR: u32 = 16
 
-pub const FIRST_COMPOSITE: u64 = 17
+pub const STDIN: u32 = 17
+
+pub const STDERR: u32 = 18
+
+pub const STDIN_ERROR: u32 = 19
+
+pub const FIRST_COMPOSITE: u64 = 20
 
 /// A type table row. Rows below FIRST_COMPOSITE are the fixed types above. A tuple is a
 /// chain of rows: its first item, then the row of the tuple of the rest, or NO_TYPE.
@@ -55,6 +61,11 @@ pub type TypeRow: key =
 
 pub fn is_integer(t: u32) -> bool {
     t == I64 || t >= U64 && t <= I32
+}
+
+// A standard stream capability: `Stdin`, `Stdout` or `Stderr`.
+pub fn is_stream(t: u32) -> bool {
+    t == STDOUT || t == STDIN || t == STDERR
 }
 
 pub fn is_signed(t: u32) -> bool {
@@ -103,6 +114,12 @@ pub fn type_text(m: source.syntax.Module, tys: List[TypeRow], t: u32) -> String 
         "WriteError"
     } else if t == EXIT {
         "Exit"
+    } else if t == STDIN {
+        "Stdin"
+    } else if t == STDERR {
+        "Stderr"
+    } else if t == STDIN_ERROR {
+        "StdinError"
     } else if t == STRING {
         "String"
     } else if t == CHAR {
@@ -137,11 +154,16 @@ pub fn type_text(m: source.syntax.Module, tys: List[TypeRow], t: u32) -> String 
 }
 
 /// The machine words a value of type `t` occupies: one per scalar, list or record field
-/// leaf, none for `()`, `Never`, `Stdout` and `WriteError`, and for a sum, `Option` or
+/// leaf, none for `()`, `Never`, the standard streams and their errors, and for a sum, `Option` or
 /// `Result` a tag word, then the words of its largest payload. A payload takes the words
 /// after the tag; the words after a smaller payload are zero.
 pub fn words(m: source.syntax.Module, tys: List[TypeRow], field_ty: List[u32], t: u32) -> u64 {
-    if t == UNIT || t == NEVER || t == STDOUT || t == WRITE_ERROR || t == NO_TYPE {
+    if t == UNIT
+        || t == NEVER
+        || is_stream(t)
+        || t == WRITE_ERROR
+        || t == STDIN_ERROR
+        || t == NO_TYPE {
         return 0
     }
     if int.widen(t) < FIRST_COMPOSITE {

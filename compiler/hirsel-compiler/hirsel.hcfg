@@ -17,6 +17,7 @@ pkg_v1.Package(
         ("bundle.hirsel", "bundle"),
         ("types.hirsel", "types"),
         ("check.hirsel", "check"),
+        ("check_call.hirsel", "check"),
         ("patterns.hirsel", "patterns"),
         ("intrinsic.hirsel", "intrinsic"),
         ("lower.hirsel", "lower"),
