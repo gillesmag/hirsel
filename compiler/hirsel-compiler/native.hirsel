@@ -4,8 +4,12 @@
 
 pub const BASE: u64 = 4194304
 
-// The ELF header and the one program header, padded to the image's alignment.
-pub const HEADER: u64 = 128
+// The ELF header and the two program headers.
+pub const HEADER: u64 = 176
+
+// The zero-filled read-write page just below the image holding the runtime's allocation
+// cursor and end; the runtime routines address it as an immediate.
+pub const STATE: u64 = 4190208
 
 pub const START: u32 = 1
 
@@ -132,17 +136,21 @@ fn start_result(entry: u32) -> Result[member.Member, String] {
 // The runtime operations of `direct.runtime_names`, in order. Each takes its arguments
 // in rdi, rsi and rdx and returns its value in rax and its status in rdx, and may change
 // every register but rbp, rsp and r14. A list is a pointer to its data pointer, length
-// and capacity words; memory comes from one anonymous mapping per allocation.
+// and capacity words. Memory is bumped from the cursor and end words of the state page,
+// mapping a new chunk when a request does not fit, and is never reused.
 fn routines(mut out: List[member.Member]) -> Result[(), String] {
     // list_new() -> header pointer
     list.push(
         mut out,
         routine(
-            direct.FIRST_RUNTIME,
+            direct.FIRST_RUNTIME + 0,
             hex([
-                "31FF48BE001000000000000048BA030000000000000049BA220000000000000049B8FFFFFFFFFFFF",
-                "FFFF4531C9B8090000000F0548B900F0FFFFFFFFFFFF4839C80F870300000031D2C348BA07000000",
-                "00000000C3",
+                "48BE18000000000000004883C60F0F82B60000004883E6F048B900F03F0000000000488B014889CF",
+                "4883C708488B174989C04901F00F828F0000004939D00F86800000004883C70848893748B8000000",
+                "04000000004839C60F83030000004889C631FF48BA030000000000000049BA224000000000000049",
+                "B8FFFFFFFFFFFFFFFF4531C9B8090000000F0548B900F0FFFFFFFFFFFF4839C80F872C00000048B9",
+                "00F03F00000000004889014801F04889CF4883C7084889074883C708488B37E954FFFFFF4C890131",
+                "D2C348BA0700000000000000C3",
             ]),
             None,
         )?,
@@ -153,14 +161,17 @@ fn routines(mut out: List[member.Member]) -> Result[(), String] {
         routine(
             direct.FIRST_RUNTIME + 1,
             hex([
-                "4989FF4889D34989F44D89F94983C108498B094D89FA4983C210498B124989C84901D80F82EC0000",
-                "004939D00F86C10000004989D54D01ED0F82D70000004D39C50F83030000004D89C548B808000000",
-                "000000004939C50F83030000004989C54C89E849F7E40F80A90000004889C64889C849F7E44989C4",
-                "31FF48BA030000000000000049BA220000000000000049B8FFFFFFFFFFFFFFFF4531C9B809000000",
-                "0F0548B900F0FFFFFFFFFFFF4839C80F87600000004989C14889C7498B374C89E14885C90F841700",
-                "0000480FB61688174883C7014883C6014883E901E9E0FFFFFF4D890F4D89FA4983C2104D892AE909",
-                "0000004889C849F7E44989C4498B074C01E04D89F94983C108498B094801D949890931D2C348BA07",
-                "00000000000000C3",
+                "4989FF4889D34989F44D89F94983C108498B094D89FA4983C210498B124989C84901D80F826C0100",
+                "004939D00F86410100004989D54D01ED0F82570100004D39C50F83030000004D89C548B808000000",
+                "000000004939C50F83030000004989C54C89E849F7E40F80290100004889C64889C849F7E44989C4",
+                "4883C60F0F82130100004883E6F048B900F03F0000000000488B014889CF4883C708488B174989C0",
+                "4901F00F82EC0000004939D00F86800000004883C70848893748B800000004000000004839C60F83",
+                "030000004889C631FF48BA030000000000000049BA224000000000000049B8FFFFFFFFFFFFFFFF45",
+                "31C9B8090000000F0548B900F0FFFFFFFFFFFF4839C80F878900000048B900F03F00000000004889",
+                "014801F04889CF4883C7084889074883C708488B37E954FFFFFF4C89014989C14889C7498B374C89",
+                "E14885C90F8417000000480FB61688174883C7014883C6014883E901E9E0FFFFFF4D890F4D89FA49",
+                "83C2104D892AE9090000004889C849F7E44989C4498B074C01E04D89F94983C108498B094801D949",
+                "890931D2C348BA0700000000000000C3",
             ]),
             None,
         )?,
@@ -380,8 +391,8 @@ pub fn image(m: source.syntax.Module, c: check.Checked) -> Result[List[u8], Stri
     Ok(take image)
 }
 
-/// An ELF64 executable that loads `image` read-execute at `BASE + HEADER` and enters
-/// at its first byte.
+/// An ELF64 executable that maps a zero page read-write at `STATE`, loads `image`
+/// read-execute at `BASE + HEADER` and enters at its first byte.
 pub fn elf(image: List[u8]) -> Bytes {
     let size = HEADER + list.len(image)
     let mut b: Bytes = list.with_capacity(size)
@@ -396,10 +407,18 @@ pub fn elf(image: List[u8]) -> Bytes {
     list.put_word_le(mut b, 0u32)
     list.put_word_le(mut b, 64u16)
     list.put_word_le(mut b, 56u16)
-    list.put_word_le(mut b, 1u16)
+    list.put_word_le(mut b, 2u16)
     list.put_word_le(mut b, 64u16)
     list.put_word_le(mut b, 0u16)
     list.put_word_le(mut b, 0u16)
+    list.put_word_le(mut b, 1u32)
+    list.put_word_le(mut b, 6u32)
+    list.put_word_le(mut b, 0u64)
+    list.put_word_le(mut b, STATE)
+    list.put_word_le(mut b, STATE)
+    list.put_word_le(mut b, 0u64)
+    list.put_word_le(mut b, 4096u64)
+    list.put_word_le(mut b, 4096u64)
     list.put_word_le(mut b, 1u32)
     list.put_word_le(mut b, 5u32)
     list.put_word_le(mut b, 0u64)
