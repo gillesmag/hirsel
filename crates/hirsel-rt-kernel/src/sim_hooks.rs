@@ -205,6 +205,9 @@ mod active {
         pub next_event_seq: fn() -> SimEventSeq,
         pub now_world_ns: fn() -> u64,
         pub on_unit_spawned: fn(UnitKey) -> SimUnitId,
+        /// A task began outside work (`tasks::Outside`) on this waiter: its
+        /// completion comes from beyond the simulated world.
+        pub on_outside_begin: fn(&crate::readiness::Readies),
         pub unit_id_for_key: fn(UnitKey) -> Option<SimUnitId>,
         pub current_unit_id: fn() -> Option<SimUnitId>,
         pub intra_unit_task_seed: fn() -> Option<u64>,
@@ -406,6 +409,13 @@ mod active {
     }
 
     #[inline(always)]
+    pub fn on_outside_begin(readies: &crate::readiness::Readies) {
+        if let Some(hooks) = SIM_HOOKS.get() {
+            (hooks.on_outside_begin)(readies);
+        }
+    }
+
+    #[inline(always)]
     pub fn unit_id_for_key(key: UnitKey) -> Option<SimUnitId> {
         SIM_HOOKS
             .get()
@@ -568,9 +578,9 @@ pub use active::{
     clock_boot_ns, clock_cancel_wait, clock_create, clock_mono_ns, clock_set_wall,
     clock_take_idle_answer, clock_wait_idle, clock_wait_sleep, clock_wall_ms, clock_withdraw,
     current_unit_id, enqueue_arrival, install_sim_hooks, intra_unit_task_seed, is_active,
-    now_world_ns, object_id, on_crossing, on_register_last_release, on_register_new,
-    on_register_publish, on_register_read, on_step_slice, on_unit_spawned, register_object,
-    sim_telemetry_stamp, unit_id_for_key, unregister_object,
+    now_world_ns, object_id, on_crossing, on_outside_begin, on_register_last_release,
+    on_register_new, on_register_publish, on_register_read, on_step_slice, on_unit_spawned,
+    register_object, sim_telemetry_stamp, unit_id_for_key, unregister_object,
 };
 
 #[cfg(not(feature = "sim-world"))]
@@ -604,6 +614,10 @@ pub fn on_register_last_release(_reg_id: SimObjectId, _phase: CrossingPhase) {}
 #[cfg(not(feature = "sim-world"))]
 #[inline(always)]
 pub fn on_step_slice() {}
+
+#[cfg(not(feature = "sim-world"))]
+#[inline(always)]
+pub fn on_outside_begin(_readies: &crate::readiness::Readies) {}
 
 #[cfg(not(feature = "sim-world"))]
 #[inline(always)]

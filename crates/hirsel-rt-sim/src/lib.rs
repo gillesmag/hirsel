@@ -71,7 +71,9 @@ pub use profile::{
     DOMAIN_UNIT_SCHED, DOMAIN_UNIT_TASKS, SimProfile, SimStrategy, SkewMode, derive_seed,
     derive_stream,
 };
-pub use trace::{RecordedChoice, SimDeadlock, SimDeadlockUnit, SimDecision, SimTraceRecorder};
+pub use trace::{
+    RecordedChoice, SimDeadlock, SimDeadlockUnit, SimDecision, SimOutsideWait, SimTraceRecorder,
+};
 pub use udp::{
     SimUdpBinding, SimUdpCapture, SimUdpCaptureRecord, SimUdpConfig, SimUdpDatagram,
     SimUdpEndpoint, SimUdpFlight, SimUdpFlightItem, SimUdpImpairment, SimUdpLink, SimUdpLinkStats,

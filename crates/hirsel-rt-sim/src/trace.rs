@@ -1,5 +1,6 @@
 //! Compact schedule decision recording (`SimTraceRecorder`) and structured
-//! whole-world deadlock diagnostics (`SimDeadlock`).
+//! whole-world quiescence diagnostics: a proven deadlock (`SimDeadlock`) or a
+//! quiescence an outside wake can still end (`SimOutsideWait`).
 use crate::{
     chooser::SimScript,
     coordinator::{CrossingRecord, SimMove, UnitSimState},
@@ -214,6 +215,20 @@ pub struct SimDeadlock {
     pub live_units: Vec<SimDeadlockUnit>,
 }
 
+/// The simulator ran out of moves while live Units still held outside work
+/// (host work begun with `tasks::Outside`). A host completion can still wake
+/// them, so the run is incomplete evidence, never a proven deadlock.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SimOutsideWait {
+    pub root_seed: u64,
+    pub profile: SimProfile,
+    pub now_world_ns: u64,
+    pub step_count: u64,
+    /// Live Units holding outside work, ascending.
+    pub awaiting_outside: Vec<SimUnitId>,
+    pub live_units: Vec<SimDeadlockUnit>,
+}
+
 impl fmt::Display for SimDeadlock {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(
@@ -226,32 +241,62 @@ impl fmt::Display for SimDeadlock {
             self.now_world_ns,
             self.step_count
         )?;
-        for u in &self.live_units {
-            write!(
-                f,
-                "  - Unit({}) state={:?} crossings={}",
-                u.id.0, u.state, u.crossings
-            )?;
-            if !u.blocked_objects.is_empty() {
-                write!(f, " blocked_objects=[")?;
-                for (i, obj) in u.blocked_objects.iter().enumerate() {
-                    if i > 0 {
-                        write!(f, ", ")?;
-                    }
-                    write!(f, "Obj({})", obj.0)?;
-                }
-                write!(f, "]")?;
-            }
-            if let Some(last) = u.last_crossing {
-                write!(f, " last_crossing={:?}", last.kind)?;
-            }
-            writeln!(f)?;
-        }
-        Ok(())
+        write_live_units(f, &self.live_units)
     }
 }
 
+impl fmt::Display for SimOutsideWait {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "SimOutsideWait: no simulated moves left, deadlock unproven: outside work can still wake Unit("
+        )?;
+        for (i, id) in self.awaiting_outside.iter().enumerate() {
+            if i > 0 {
+                write!(f, ", ")?;
+            }
+            write!(f, "{}", id.0)?;
+        }
+        writeln!(
+            f,
+            ") [seed=0x{:016x} strategy={:?} skew={:?} T_world={}ns steps={}]",
+            self.root_seed,
+            self.profile.strategy,
+            self.profile.skew_mode,
+            self.now_world_ns,
+            self.step_count
+        )?;
+        write_live_units(f, &self.live_units)
+    }
+}
+
+fn write_live_units(f: &mut fmt::Formatter<'_>, live_units: &[SimDeadlockUnit]) -> fmt::Result {
+    for u in live_units {
+        write!(
+            f,
+            "  - Unit({}) state={:?} crossings={}",
+            u.id.0, u.state, u.crossings
+        )?;
+        if !u.blocked_objects.is_empty() {
+            write!(f, " blocked_objects=[")?;
+            for (i, obj) in u.blocked_objects.iter().enumerate() {
+                if i > 0 {
+                    write!(f, ", ")?;
+                }
+                write!(f, "Obj({})", obj.0)?;
+            }
+            write!(f, "]")?;
+        }
+        if let Some(last) = u.last_crossing {
+            write!(f, " last_crossing={:?}", last.kind)?;
+        }
+        writeln!(f)?;
+    }
+    Ok(())
+}
+
 impl std::error::Error for SimDeadlock {}
+impl std::error::Error for SimOutsideWait {}
 
 #[cfg(test)]
 mod tests {

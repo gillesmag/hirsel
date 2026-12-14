@@ -32,8 +32,13 @@ pub enum SimNext {
     Delivered,
     /// All Units finished cleanly (whole-world quiescence with zero live Units).
     Done,
-    /// Whole-world quiescence reached with live parked Units remaining.
+    /// Whole-world quiescence reached with live parked Units remaining and no
+    /// outside wake possible.
     Deadlock(String),
+    /// Whole-world quiescence reached while a live Unit still holds outside
+    /// work (`tasks::Outside`): a host completion can still wake it, so the
+    /// simulator cannot prove deadlock.
+    OutsideWait(String),
 }
 
 /// Terminal outcome of a `launch_sim` execution.
@@ -45,6 +50,9 @@ pub enum SimLaunchOutcome {
     Stopped(Stop),
     /// Whole-world `SimDeadlock` detected; carries structured diagnostic text.
     Deadlock(String),
+    /// The simulator ran out of moves while outside work could still wake a
+    /// live Unit; deadlock is unproven. Carries structured diagnostic text.
+    OutsideWait(String),
 }
 
 /// Bridge implemented by `hirsel-rt-sim` to drive the single-worker Unit pool.
@@ -58,7 +66,7 @@ pub trait SimDriver {
     /// Pick the next scheduling step (deliver an arrival, run a Unit, finish, or deadlock).
     fn next_step(&mut self) -> SimNext;
     /// All remaining live keys tracked by the driver, in canonical ascending `SimUnitId` order,
-    /// used during teardown after `SimDeadlock` or `RunStop`.
+    /// used during teardown after `SimDeadlock`, `SimOutsideWait` or `RunStop`.
     fn live_unit_keys(&self) -> Vec<UnitKey>;
     /// Called before tearing down any remaining parked Units so in-flight arrivals
     /// (which may reference `ConnCore` slots owned by live Units) are dropped safely first.
@@ -267,7 +275,7 @@ fn run_sim_loop(
     driver: &mut dyn SimDriver,
 ) -> Result<SimLaunchOutcome, String> {
     let mut host: *mut u8 = ptr::null_mut();
-    let mut deadlock: Option<String> = None;
+    let mut quiescent: Option<SimLaunchOutcome> = None;
 
     loop {
         if execution.is_ended() || LIVE.load(Ordering::SeqCst) == 0 {
@@ -277,11 +285,19 @@ fn run_sim_loop(
             SimNext::Delivered => continue,
             SimNext::Done => break,
             SimNext::Deadlock(diagnostic) => {
-                deadlock = Some(diagnostic);
+                quiescent = Some(SimLaunchOutcome::Deadlock(diagnostic));
                 execution
                     .generation
                     .end
                     .record_stop(Stop::from_static(b"SimDeadlock"));
+                break;
+            }
+            SimNext::OutsideWait(diagnostic) => {
+                quiescent = Some(SimLaunchOutcome::OutsideWait(diagnostic));
+                execution
+                    .generation
+                    .end
+                    .record_stop(Stop::from_static(b"SimOutsideWait"));
                 break;
             }
             SimNext::Run(key, _sim_id) => {
@@ -333,8 +349,8 @@ fn run_sim_loop(
         }
     }
 
-    if let Some(diagnostic) = deadlock {
-        return Ok(SimLaunchOutcome::Deadlock(diagnostic));
+    if let Some(outcome) = quiescent {
+        return Ok(outcome);
     }
     if let Some(stop) = execution.stop() {
         return Ok(SimLaunchOutcome::Stopped(stop));

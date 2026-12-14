@@ -7,7 +7,7 @@ use crate::{
         WokenIdleWaiter, WorldEventKey,
     },
     profile::{DOMAIN_UNIT_TASKS, SimProfile, SkewMode, derive_seed},
-    trace::{SimDeadlock, SimDeadlockUnit, SimTraceRecorder},
+    trace::{SimDeadlock, SimDeadlockUnit, SimOutsideWait, SimTraceRecorder},
 };
 use hirsel_rt_kernel::{
     sim_hooks::{
@@ -284,6 +284,12 @@ impl SimCoordinator {
 
     pub fn unit_key_for(&self, id: SimUnitId) -> Option<UnitKey> {
         self.unit_to_key.get(&id).copied()
+    }
+
+    pub fn is_unit_done(&self, id: SimUnitId) -> bool {
+        self.units
+            .get(&id)
+            .is_some_and(|e| e.state == UnitSimState::Done)
     }
 
     pub fn is_unit_parked(&self, id: SimUnitId) -> bool {
@@ -621,8 +627,29 @@ impl SimCoordinator {
     }
 
     pub fn build_deadlock(&self) -> SimDeadlock {
-        let live_units = self
-            .units
+        SimDeadlock {
+            root_seed: self.root_seed,
+            profile: self.profile,
+            now_world_ns: self.now_world_ns,
+            step_count: self.step_count,
+            live_units: self.live_unit_snapshot(),
+        }
+    }
+
+    /// Quiescence that `awaiting_outside` Units' outside work can still end.
+    pub fn build_outside_wait(&self, awaiting_outside: Vec<SimUnitId>) -> SimOutsideWait {
+        SimOutsideWait {
+            root_seed: self.root_seed,
+            profile: self.profile,
+            now_world_ns: self.now_world_ns,
+            step_count: self.step_count,
+            awaiting_outside,
+            live_units: self.live_unit_snapshot(),
+        }
+    }
+
+    fn live_unit_snapshot(&self) -> Vec<SimDeadlockUnit> {
+        self.units
             .values()
             .filter(|entry| entry.state != UnitSimState::Done)
             .map(|entry| {
@@ -643,14 +670,7 @@ impl SimCoordinator {
                     blocked_objects,
                 }
             })
-            .collect();
-        SimDeadlock {
-            root_seed: self.root_seed,
-            profile: self.profile,
-            now_world_ns: self.now_world_ns,
-            step_count: self.step_count,
-            live_units,
-        }
+            .collect()
     }
 
     pub fn clear_in_flight(&mut self) {

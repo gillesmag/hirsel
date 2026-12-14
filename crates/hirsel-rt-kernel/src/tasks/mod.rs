@@ -794,6 +794,7 @@ impl Outside {
             unsafe { (*(*task).run).readies.clone() }
         };
         readies.begin_outside();
+        crate::sim_hooks::on_outside_begin(&readies);
         Self(readies)
     }
 

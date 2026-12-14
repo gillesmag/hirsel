@@ -5,7 +5,7 @@ use crate::{
     },
     coordinator::{QuiescenceStep, SimCoordinator, SimMove},
     net::{SimNetOwner, SimNetWake, SimSocketId},
-    trace::SimDeadlock,
+    trace::{SimDeadlock, SimOutsideWait},
     udp::{SimUdpSteer, SimUdpWake},
 };
 use hirsel_rt_kernel::{
@@ -47,7 +47,12 @@ pub struct SimHookCounters {
 pub enum SimRunOutcome {
     Exited(u8),
     Stopped(Stop),
+    /// Deadlock proven: no simulated move is left and no live Unit holds
+    /// outside work that could wake it.
     Deadlock(SimDeadlock),
+    /// No simulated move is left, but outside work can still wake a live Unit,
+    /// so deadlock is unproven and the run is incomplete evidence.
+    OutsideWait(SimOutsideWait),
 }
 
 pub struct SimRunResult {
@@ -60,7 +65,15 @@ struct ActiveState {
     coordinator: SimCoordinator,
     counters: SimHookCounters,
     ready_events: VecDeque<(u64, Ready)>,
-    deadlock: Option<SimDeadlock>,
+    quiescence: Option<Quiescence>,
+    /// Waiters that began outside work during this session, each once.
+    outside_work: Vec<Readies>,
+}
+
+/// The diagnostic the driver built when it ended the run at quiescence.
+enum Quiescence {
+    Deadlock(SimDeadlock),
+    OutsideWait(SimOutsideWait),
 }
 
 thread_local! {
@@ -456,6 +469,40 @@ fn hook_pool_maybe_yield() {
     }
 }
 
+fn hook_on_outside_begin(readies: &Readies) {
+    with_active(|state| {
+        state.outside_work.retain(|open| open.outside());
+        let wake: &hirsel_rt_kernel::readiness::SchedulerWake = readies;
+        if !state
+            .outside_work
+            .iter()
+            .any(|open| std::ptr::eq::<hirsel_rt_kernel::readiness::SchedulerWake>(&**open, wake))
+        {
+            state.outside_work.push(readies.clone());
+        }
+    });
+}
+
+/// Whether open outside work can still wake the simulated world, with the live
+/// Units it is attributed to. Only work whose issuing Unit has finished is
+/// excluded: deadlock needs proof that nothing outside can wake a live Unit.
+fn open_outside_work(state: &mut ActiveState) -> Option<Vec<SimUnitId>> {
+    state.outside_work.retain(|open| open.outside());
+    let mut blocking = false;
+    let mut units = std::collections::BTreeSet::new();
+    for open in &state.outside_work {
+        match state.coordinator.unit_id_for_key(open.unit_key()) {
+            Some(id) if state.coordinator.is_unit_done(id) => {}
+            Some(id) => {
+                blocking = true;
+                units.insert(id);
+            }
+            None => blocking = true,
+        }
+    }
+    blocking.then(|| units.into_iter().collect())
+}
+
 fn hook_pool_has_ready() -> bool {
     with_active(|state| !state.ready_events.is_empty())
 }
@@ -499,6 +546,7 @@ static SIM_HOOKS_TABLE: SimHooks = SimHooks {
     next_event_seq: hook_next_event_seq,
     now_world_ns: hook_now_world_ns,
     on_unit_spawned: hook_on_unit_spawned,
+    on_outside_begin: hook_on_outside_begin,
     unit_id_for_key: hook_unit_id_for_key,
     current_unit_id: hook_current_unit_id,
     intra_unit_task_seed: hook_intra_unit_task_seed,
@@ -599,7 +647,8 @@ impl SimSession {
                 coordinator,
                 counters: SimHookCounters::default(),
                 ready_events: VecDeque::new(),
-                deadlock: None,
+                quiescence: None,
+                outside_work: Vec::new(),
             })
         });
         let sim_guard = install_sim_hooks(&SIM_HOOKS_TABLE);
@@ -631,7 +680,7 @@ impl SimSession {
         (coordinator, counters)
     }
 
-    fn finish_inner(mut self) -> (SimCoordinator, SimHookCounters, Option<SimDeadlock>) {
+    fn finish_inner(mut self) -> (SimCoordinator, SimHookCounters, Option<Quiescence>) {
         self.finished = true;
         let taken = ACTIVE.with(|cell| {
             let previous = self.previous.take();
@@ -642,7 +691,7 @@ impl SimSession {
             reason = "SimSession installed ACTIVE on entry and owns it until finish/drop"
         )]
         let state = taken.expect("active SimSession");
-        (state.coordinator, state.counters, state.deadlock)
+        (state.coordinator, state.counters, state.quiescence)
     }
 }
 
@@ -774,10 +823,20 @@ impl SimDriver for SessionDriver {
                     if !state.coordinator.is_quiescent() {
                         SimNext::Delivered
                     } else if state.coordinator.has_live_units() {
-                        let dl = state.coordinator.build_deadlock();
-                        let text = dl.to_string();
-                        state.deadlock = Some(dl);
-                        SimNext::Deadlock(text)
+                        // Deadlock needs proof that nothing outside the simulated
+                        // world can wake a live Unit: host work begun with
+                        // `tasks::Outside` completes from beyond the simulator.
+                        if let Some(awaiting_outside) = open_outside_work(state) {
+                            let wait = state.coordinator.build_outside_wait(awaiting_outside);
+                            let text = wait.to_string();
+                            state.quiescence = Some(Quiescence::OutsideWait(wait));
+                            SimNext::OutsideWait(text)
+                        } else {
+                            let dl = state.coordinator.build_deadlock();
+                            let text = dl.to_string();
+                            state.quiescence = Some(Quiescence::Deadlock(dl));
+                            SimNext::Deadlock(text)
+                        }
                     } else {
                         SimNext::Done
                     }
@@ -832,8 +891,8 @@ pub fn launch_sim_with(
     let session = SimSession::enter(coordinator);
     let mut driver = SessionDriver;
     let raw = kernel_sim::launch_sim(k, root_limit, run, &mut driver)?;
-    let (coordinator, counters, deadlock) = session.finish_inner();
-    let outcome = map_outcome(raw, deadlock, &coordinator);
+    let (coordinator, counters, quiescence) = session.finish_inner();
+    let outcome = map_outcome(raw, quiescence, &coordinator);
     Ok(SimRunResult {
         outcome,
         coordinator,
@@ -849,8 +908,8 @@ pub fn launch_sim_jobs(
     let session = SimSession::enter(coordinator);
     let mut driver = SessionDriver;
     let raw = kernel_sim::launch_sim_jobs(root_limit, jobs, &mut driver)?;
-    let (coordinator, counters, deadlock) = session.finish_inner();
-    let outcome = map_outcome(raw, deadlock, &coordinator);
+    let (coordinator, counters, quiescence) = session.finish_inner();
+    let outcome = map_outcome(raw, quiescence, &coordinator);
     Ok(SimRunResult {
         outcome,
         coordinator,
@@ -860,15 +919,18 @@ pub fn launch_sim_jobs(
 
 fn map_outcome(
     raw: SimLaunchOutcome,
-    deadlock: Option<SimDeadlock>,
+    quiescence: Option<Quiescence>,
     coordinator: &SimCoordinator,
 ) -> SimRunOutcome {
     match raw {
         SimLaunchOutcome::Exited(code) => SimRunOutcome::Exited(code),
         SimLaunchOutcome::Stopped(stop) => SimRunOutcome::Stopped(stop),
-        SimLaunchOutcome::Deadlock(_) => {
-            SimRunOutcome::Deadlock(deadlock.unwrap_or_else(|| coordinator.build_deadlock()))
-        }
+        // The driver ended the run at quiescence and kept the diagnostic it built.
+        SimLaunchOutcome::Deadlock(_) | SimLaunchOutcome::OutsideWait(_) => match quiescence {
+            Some(Quiescence::OutsideWait(wait)) => SimRunOutcome::OutsideWait(wait),
+            Some(Quiescence::Deadlock(dl)) => SimRunOutcome::Deadlock(dl),
+            None => SimRunOutcome::Deadlock(coordinator.build_deadlock()),
+        },
     }
 }
 

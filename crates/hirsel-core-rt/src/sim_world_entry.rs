@@ -205,6 +205,14 @@ pub unsafe extern "C" fn hirsel_core_os_run_sim_world(
                     diagnostic(stderr_fd, text.as_bytes());
                     102
                 }
+                SimRunOutcome::OutsideWait(wait) => {
+                    outcome::write_record(&OutcomeRecord::RunStop {
+                        name: "SimOutsideWait".into(),
+                    });
+                    let text = format!("run stop: SimOutsideWait\n{wait}");
+                    diagnostic(stderr_fd, text.as_bytes());
+                    102
+                }
             }
         }
         Err(err) => fail_not_started(stderr_fd, &format!("sim world launch failed: {err}")),
@@ -272,6 +280,7 @@ fn format_capture_json(coordinator: &SimCoordinator, outcome: &SimRunOutcome) ->
             format!("stopped:{}", String::from_utf8_lossy(stop.as_bytes()))
         }
         SimRunOutcome::Deadlock(_) => "deadlock".to_owned(),
+        SimRunOutcome::OutsideWait(_) => "outside-wait".to_owned(),
     };
 
     let _ = write!(

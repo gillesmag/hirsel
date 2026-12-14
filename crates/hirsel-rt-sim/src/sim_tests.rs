@@ -517,6 +517,43 @@ fn sim_deadlock_detected_immediately_on_mutual_conn_receive() {
     assert!(diag.contains("LedgerWait"));
 }
 
+/// Host work the root began and has not completed: its completion would come
+/// from beyond the simulated world.
+static ROOT_OUTSIDE: Mutex<Option<tasks::Outside>> = Mutex::new(None);
+
+unsafe extern "C" fn outside_wait_root(c: *mut Context, out: *mut u8, input: *mut u8) -> u8 {
+    *ROOT_OUTSIDE.lock().unwrap_or_else(|e| e.into_inner()) = Some(tasks::Outside::begin());
+    // SAFETY: forwarded unchanged from the root task's own call.
+    unsafe { deadlock_root(c, out, input) }
+}
+
+/// The same closed cycle of conn receives as
+/// `sim_deadlock_detected_immediately_on_mutual_conn_receive`, except that the
+/// root still holds outside work: a host completion can still wake it, so the
+/// simulator must report unproven deadlock instead of `SimDeadlock`.
+#[test]
+fn sim_outside_work_blocks_deadlock_verdict() {
+    let _guard = SIM_POOL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    let seed = 0xDEAD_0002u64;
+    let res = launch_sim_with(SimCoordinator::new(seed), 1, 1 << 20, &|| {
+        run_root_fn(1 << 20, outside_wait_root)
+    })
+    .expect("outside wait run");
+    drop(
+        ROOT_OUTSIDE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take(),
+    );
+
+    let SimRunOutcome::OutsideWait(wait) = res.outcome else {
+        panic!("expected SimRunOutcome::OutsideWait, got {:?}", res.outcome);
+    };
+    assert_eq!(wait.awaiting_outside, vec![SimUnitId(0)]);
+    assert_eq!(wait.live_units.len(), 2);
+}
+
 static SIBLING_RAN: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "C" fn sibling_worker(_c: *mut Context, out: *mut u8, _input: *mut u8) -> u8 {

@@ -56,6 +56,7 @@ fn stub_now() -> u64 {
 fn stub_spawned(_: UnitKey) -> SimUnitId {
     SimUnitId(0)
 }
+fn stub_outside_begin(_: &hirsel_rt_kernel::readiness::Readies) {}
 fn stub_unit_for_key(_: UnitKey) -> Option<SimUnitId> {
     None
 }
@@ -269,6 +270,7 @@ static TEST_HOOKS: SimHooks = SimHooks {
     next_event_seq: stub_seq,
     now_world_ns: stub_now,
     on_unit_spawned: stub_spawned,
+    on_outside_begin: stub_outside_begin,
     unit_id_for_key: stub_unit_for_key,
     current_unit_id: stub_cur_unit,
     intra_unit_task_seed: stub_task_seed,
