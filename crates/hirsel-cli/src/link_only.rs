@@ -1,5 +1,5 @@
 use hirsel_cli_args::{CompilerOption as Opt, Request};
-use hirsel_core_driver::{CheckProduct, NativeOptions};
+use hirsel_core_driver::{CheckProduct, native::NativeOptions};
 use hirsel_core_ids::DefPath;
 use hirsel_pkg::package_dir::TestRuns;
 use hirsel_test_runner::test_run::link_only::link_all;

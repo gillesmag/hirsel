@@ -1,7 +1,7 @@
 use super::{RunCoverage, Session, TestProduct};
 use hirsel_core_driver::{
-    Backend, CheckProduct, CheckRequest, Driver, Meter, NativeOptions, NativeStop, Store, encode,
-    package,
+    CheckProduct, CheckRequest, Driver, Meter, NativeStop, Store, encode, native::Backend,
+    native::NativeOptions, package,
 };
 use hirsel_core_ids::{ContentHash, DefPath};
 use hirsel_core_resolve::PackageManifest;

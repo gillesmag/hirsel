@@ -1,6 +1,8 @@
 use crate::runtime::{env_observe_runtime, env_record_runtime};
 use crate::support::{native_options, source_request};
-use hirsel_core_driver::{Backend, CheckRequest, Driver, Link, Meter, ReplayPlan, package};
+use hirsel_core_driver::{
+    CheckRequest, Driver, Meter, native::Backend, native::Link, native::ReplayPlan, package,
+};
 use hirsel_core_ids::DefPath;
 use hirsel_core_resolve::PackageManifest;
 use hirsel_driver_fixtures::recording::{frame_position, unit_streams};

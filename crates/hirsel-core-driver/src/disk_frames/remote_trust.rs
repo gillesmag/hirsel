@@ -288,11 +288,11 @@ fn remote_std_side_warm_hit_binds_builder_as_cold_fetch() {
     let local_cas_dir = dir.path().join("reader-cas");
     let local_cas = Store::cas(&local_cas_dir).unwrap();
     let make_opts = |remote: std::sync::Arc<Remote>| {
-        let mut opts = NativeOptions::development(
+        let mut opts = crate::native::NativeOptions::development(
             hirsel_compiler_id::IDENTITY,
             crate::reachability::TARGET.to_owned(),
             PathBuf::new(),
-            Link::Driver(PathBuf::new()),
+            crate::native::Link::Driver(PathBuf::new()),
             dir.path().join("out"),
             local_cas_dir.clone(),
         );

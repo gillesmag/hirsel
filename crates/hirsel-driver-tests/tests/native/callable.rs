@@ -1,6 +1,6 @@
 use super::case_runs::ordered_case;
 use crate::support::{native_options, source_request};
-use hirsel_core_driver::{Backend, Driver, Meter, NativeStop, package};
+use hirsel_core_driver::{Driver, Meter, NativeStop, native::Backend, package};
 use hirsel_core_ids::DefPath;
 use hirsel_core_resolve::PackageManifest;
 use hirsel_driver_fixtures::run_clean;

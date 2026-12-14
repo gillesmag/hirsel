@@ -17,7 +17,7 @@ use super::tapes::{self, DebugReport, Pending, Tape};
 use super::{Engine, RunCoverage, Runner, Source, TestCache, TestLaunch, TestOutcome};
 use crate::property_corpus::{self, Corpus, SavedEntry};
 use hirsel_core_driver::Meter;
-use hirsel_core_driver::{CheckProduct, NativeOptions, NativeStop};
+use hirsel_core_driver::{CheckProduct, NativeStop, native::NativeOptions};
 use hirsel_core_ids::{DefPath, PackageId};
 use std::collections::BTreeMap;
 use std::io;

@@ -604,7 +604,7 @@ fn release_publication_binds_the_same_borrowed_option_as_development() {
     let (product, entry) = option_view_program(dir.path());
     let mut options = crate::test_fixtures::native_options(
         hirsel_compiler_id::IDENTITY,
-        Backend::Llvm,
+        crate::native::Backend::Llvm,
         dir.path(),
     );
     options.codegen = hirsel_core_ids::CodegenProfile::Speed;
@@ -727,7 +727,7 @@ fn incremental_recipe_walk_and_place_publication_match_fresh_across_edits() {
     let durable_store = crate::code_store::CodeStore::new(warm_dir.path().join("code"));
     let warm_options = crate::test_fixtures::native_options(
         hirsel_compiler_id::IDENTITY,
-        Backend::Cranelift,
+        crate::native::Backend::Cranelift,
         warm_dir.path(),
     );
 
@@ -739,7 +739,7 @@ fn incremental_recipe_walk_and_place_publication_match_fresh_across_edits() {
         assert!(product.accepted(), "{:?}", product.diagnostics);
         let options = crate::test_fixtures::native_options(
             hirsel_compiler_id::IDENTITY,
-            Backend::Cranelift,
+            crate::native::Backend::Cranelift,
             cold_dir.path(),
         );
         let reached = product.reachable_recipe(&entry, &options).unwrap();

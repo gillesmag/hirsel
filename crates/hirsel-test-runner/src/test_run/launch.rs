@@ -27,7 +27,7 @@ pub(super) struct SealedCred {
 pub(super) fn resolve_sealed_creds(
     product: &hirsel_core_driver::CheckProduct,
     test: &DefPath,
-    options: &hirsel_core_driver::NativeOptions,
+    options: &hirsel_core_driver::native::NativeOptions,
     entries: &std::collections::BTreeMap<String, PathBuf>,
 ) -> Result<Vec<SealedCred>, hirsel_core_driver::NativeStop> {
     let Some(Ok(decl)) = product.test_entry(test) else {

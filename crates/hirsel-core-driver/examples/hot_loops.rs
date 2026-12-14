@@ -1,5 +1,7 @@
 //! Diagnostic object builder for the external hot-loop C/Rust harness.
-use hirsel_core_driver::{Backend, CheckRequest, Driver, LibraryInput, Meter, NativeOptions};
+use hirsel_core_driver::{
+    CheckRequest, Driver, LibraryInput, Meter, native::Backend, native::NativeOptions,
+};
 use hirsel_core_ids::DefPath;
 use hirsel_core_resolve::CorpusManifest;
 use std::{
@@ -45,7 +47,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             hirsel_compiler_id::IDENTITY,
             "x86_64-unknown-linux-gnu".into(),
             PathBuf::from(&args[2]),
-            hirsel_core_driver::Link::Driver(PathBuf::from(&args[3])),
+            hirsel_core_driver::native::Link::Driver(PathBuf::from(&args[3])),
             out.join("unused"),
             hirsel_store::collect::user()?,
         );
@@ -60,7 +62,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .get(5)
             .filter(|mode| mode.as_str() == "observe-charge")
             .map(|_| out.join("logical-charge.json"));
-        let objects = hirsel_core_driver::ObjectProduct::link_inputs(
+        let objects = hirsel_core_driver::native::ObjectProduct::link_inputs(
             checked.emit_reachable(&entry, &options)?,
         );
         let mut paths = vec![];

@@ -64,7 +64,7 @@ pub(super) fn builds(
         .unwrap();
     let runtime_archive = native_options(
         hirsel_compiler_id::IDENTITY,
-        hirsel_core_driver::Backend::Cranelift,
+        hirsel_core_driver::native::Backend::Cranelift,
         dir,
     )
     .runtime

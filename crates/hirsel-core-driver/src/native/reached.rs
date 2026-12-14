@@ -1,4 +1,5 @@
 use super::*;
+use crate::program_exports::{ProgramExport, ProgramExportRole};
 use crate::reachability::Reachable;
 use hirsel_core_ir::Identity;
 
@@ -35,6 +36,65 @@ impl Reachable<'_> {
     }
 }
 impl CheckProduct {
+    pub(crate) fn walk_program_exports(
+        &self,
+        entry: &DefPath,
+        reached: &Reachable<'_>,
+        options: &NativeOptions,
+        mut visit: impl FnMut(&str, &ProgramExport, &Reachable<'_>) -> Result<(), NativeStop>,
+    ) -> Result<(), NativeStop> {
+        let instances = reached.require()?;
+        let selected_entry = self
+            .native_entry
+            .as_ref()
+            .is_some_and(|(path, _)| path == entry);
+        if !options.child_calls.is_empty() && !(selected_entry && self.serving_selection.is_some())
+        {
+            return Err(NativeStop::Entry(
+                "ChildCall requires a serving Place".into(),
+            ));
+        }
+        if !selected_entry {
+            return Ok(());
+        }
+        let registers_place = instances.iter().any(|identity| {
+            let definition = &identity.definition.0;
+            definition
+                .is_toolchain_registration(self.index.supplied_by_toolchain(&definition.package))
+        });
+        if registers_place && self.program_exports.is_none() {
+            return Err(NativeStop::Entry(
+                "a Place must use a hirsel.hcfg package manifest".into(),
+            ));
+        }
+        let may_replay = self.reaches_place(instances.iter());
+        let mut foreign = reached.foreign_functions().next().is_some();
+        let mut replay = false;
+        for (name, export) in self.program_exports.iter().flatten() {
+            if &export.path == entry {
+                return Err(NativeStop::Entry(
+                    "program.exports: the selected entry has role Serve".into(),
+                ));
+            }
+            if export.role == ProgramExportRole::Replay {
+                if !may_replay {
+                    continue;
+                }
+                replay = true;
+            }
+            let reach = self.reachable_recipe(&export.path, options)?;
+            reach.require()?;
+            foreign |= reach.foreign_functions().next().is_some();
+            visit(name, export, &reach)?;
+        }
+        if foreign && replay {
+            return Err(NativeStop::Entry(
+                "program.exports: a release reaching foreign code cannot declare a Replay export"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
     pub fn reachable_recipe(
         &self,
         entry: &DefPath,

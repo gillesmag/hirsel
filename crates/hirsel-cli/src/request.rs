@@ -1,9 +1,9 @@
 use crate::{definition_path, operator_cli, toolchain};
 use hirsel_cli_args::{CompilerOption as Opt, Request};
 use hirsel_core_driver::{
-    Backend, CheckRequest, CoreImage, Driver, InstanceLimit, LibraryInput, Link, Meter,
-    NativeOptions, code_store::CodeStore, diagnostics::DiagnosticPaths, installation,
-    product::ProductLibraries, remote::Remote,
+    CheckRequest, CoreImage, Driver, InstanceLimit, LibraryInput, Meter, code_store::CodeStore,
+    diagnostics::DiagnosticPaths, installation, native::Backend, native::Link,
+    native::NativeOptions, product::ProductLibraries, remote::Remote,
 };
 use hirsel_core_layout::OutputKind;
 use hirsel_pkg::package_lock::Mode;

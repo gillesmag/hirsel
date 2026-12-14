@@ -1,7 +1,7 @@
 use super::launch::ReplayView;
 use hirsel_cli_args::{CompilerOption as Opt, ReplayExport};
-use hirsel_core_driver::Backend;
 use hirsel_core_driver::installation::Flavour;
+use hirsel_core_driver::native::Backend;
 use hirsel_core_ids::{ContentHash, launch::TestSweep};
 use hirsel_core_layout::OutputKind;
 use hirsel_test_runner::test_run::Engine;
@@ -614,7 +614,7 @@ pub(super) fn remote_session(
 }
 
 pub(super) fn bind_native_request(
-    options: &mut hirsel_core_driver::NativeOptions,
+    options: &mut hirsel_core_driver::native::NativeOptions,
     remote: &Option<std::sync::Arc<hirsel_core_driver::remote::Remote>>,
     verdict_epochs: &std::collections::BTreeMap<String, u64>,
     instance_limit: usize,
@@ -723,7 +723,7 @@ pub(super) fn replay_plan(
     diagnose: bool,
     grants: &hirsel_pkg::package_dir::Grants,
     args: &[String],
-) -> Result<hirsel_core_driver::ReplayPlan, Box<dyn std::error::Error>> {
+) -> Result<hirsel_core_driver::native::ReplayPlan, Box<dyn std::error::Error>> {
     if !grants.is_empty() {
         return Err("replay takes no host grants".into());
     }
@@ -731,11 +731,11 @@ pub(super) fn replay_plan(
     if !args.is_empty() {
         return Err("replay takes its arguments from the tape".into());
     }
-    Ok(hirsel_core_driver::ReplayPlan { path, diagnose })
+    Ok(hirsel_core_driver::native::ReplayPlan { path, diagnose })
 }
 
 pub(super) fn foreign_replay(
-    plan: Option<&hirsel_core_driver::ReplayPlan>,
+    plan: Option<&hirsel_core_driver::native::ReplayPlan>,
     request: &hirsel_core_driver::CheckRequest,
     root_limit: &mut Option<u64>,
 ) -> Result<bool, Box<dyn std::error::Error>> {
@@ -753,10 +753,10 @@ pub(super) fn foreign_replay(
 }
 
 pub(super) fn accepted_native(
-    prepared: Option<Result<hirsel_core_driver::NativeOptions, Box<dyn std::error::Error>>>,
+    prepared: Option<Result<hirsel_core_driver::native::NativeOptions, Box<dyn std::error::Error>>>,
     accepted: bool,
     coverage: Option<&hirsel_core_driver::CheckProduct>,
-) -> Result<Option<hirsel_core_driver::NativeOptions>, Box<dyn std::error::Error>> {
+) -> Result<Option<hirsel_core_driver::native::NativeOptions>, Box<dyn std::error::Error>> {
     if !accepted {
         return Ok(None);
     }

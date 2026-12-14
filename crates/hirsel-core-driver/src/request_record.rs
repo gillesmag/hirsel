@@ -21,6 +21,7 @@
 //! interrupt or an I/O failure is never published; an executable the output
 //! could not be written to is, since the build itself succeeded.
 use super::*;
+use crate::native::{Link, NativeOptions};
 use hirsel_core_resolve::CausalRole;
 use hirsel_core_syntax::Span;
 

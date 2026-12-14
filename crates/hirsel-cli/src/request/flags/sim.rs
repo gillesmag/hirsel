@@ -198,7 +198,7 @@ pub(crate) fn resolve_sim_world(
 }
 
 pub(crate) fn apply_sim_world(
-    options: &mut hirsel_core_driver::NativeOptions,
+    options: &mut hirsel_core_driver::native::NativeOptions,
     sim_world: bool,
     sim_flags: &SimCliFlags,
 ) {

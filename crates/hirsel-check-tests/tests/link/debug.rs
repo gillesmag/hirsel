@@ -247,7 +247,9 @@ fn native_fiber_boundary_has_no_caller() {
         BaseAddresses, CfaRule, EhFrame, LittleEndian, Register, RegisterRule, UnwindContext,
         UnwindSection as _,
     };
-    use hirsel_core_driver::{Backend, CheckRequest, Driver, Link, Meter, NativeOptions};
+    use hirsel_core_driver::{
+        CheckRequest, Driver, Meter, native::Backend, native::Link, native::NativeOptions,
+    };
     use hirsel_driver_fixtures::test_cc;
     use object::{Object as _, ObjectSection as _, ObjectSymbol as _};
     use std::path::Path;

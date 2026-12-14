@@ -276,7 +276,7 @@ fn launch_identity_is_the_verified_image() {
     let work = dir.path();
     let options = hirsel_core_driver::test_fixtures::native_options(
         hirsel_compiler_id::IDENTITY,
-        hirsel_core_driver::Backend::Cranelift,
+        hirsel_core_driver::native::Backend::Cranelift,
         work,
     );
     let source = work.join("launch-identity.c");
@@ -315,7 +315,7 @@ int main(int argc, char **argv) {
     )
     .unwrap();
     let include = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hirsel-core-rt/include");
-    let hirsel_core_driver::Link::Driver(cc) = &options.link else {
+    let hirsel_core_driver::native::Link::Driver(cc) = &options.link else {
         unreachable!()
     };
     let result = Command::new(cc)

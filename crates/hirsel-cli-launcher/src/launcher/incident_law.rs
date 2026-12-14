@@ -9,7 +9,7 @@ use hirsel_core_driver::code_admission::AdmissionError;
 use hirsel_core_driver::code_admission::limits::control_limits as limits;
 use hirsel_core_driver::code_store::CodeStore;
 use hirsel_core_driver::test_fixtures::{native_options, source_request};
-use hirsel_core_driver::{AssemblyRecord, Backend, Driver, Meter};
+use hirsel_core_driver::{AssemblyRecord, Driver, Meter, native::Backend};
 use hirsel_core_ids::DefPath;
 use std::fs;
 use std::io::Read;

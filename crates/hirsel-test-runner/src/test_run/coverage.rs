@@ -212,7 +212,7 @@ fn place(product: &CheckProduct, scope: &Scope, records: &[&Record]) -> io::Resu
 pub(super) fn write_map(
     product: &CheckProduct,
     test: &DefPath,
-    options: &hirsel_core_driver::NativeOptions,
+    options: &hirsel_core_driver::native::NativeOptions,
     map: &Fragment,
 ) {
     let Some(scope) = &options.coverage else {
@@ -270,7 +270,10 @@ impl Session {
             .collect()
     }
 
-    pub(crate) fn new(options: &hirsel_core_driver::NativeOptions, keep_runs: bool) -> Self {
+    pub(crate) fn new(
+        options: &hirsel_core_driver::native::NativeOptions,
+        keep_runs: bool,
+    ) -> Self {
         Self {
             build: Build::of(options),
             keep_runs,

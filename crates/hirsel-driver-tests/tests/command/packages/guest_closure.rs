@@ -95,7 +95,7 @@ fn check_serving_archive(law: &PackageLaw) {
     use hirsel_core_driver::code_admission::{
         NativeSemantics, admit_local, limits::control_limits,
     };
-    use hirsel_core_driver::{Link, NativeOptions, code_store::CodeStore};
+    use hirsel_core_driver::{code_store::CodeStore, native::Link, native::NativeOptions};
     use hirsel_core_ir::release_recipe::{Role, Serve};
     use hirsel_pkg::installed::InstalledPackages;
     use std::path::Path;

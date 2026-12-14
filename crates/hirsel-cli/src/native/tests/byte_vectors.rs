@@ -1,5 +1,5 @@
 use super::PackageLaw;
-use hirsel_core_driver::{Link, test_fixtures::test_link};
+use hirsel_core_driver::{native::Link, test_fixtures::test_link};
 use std::fmt::Write as _;
 
 #[test]

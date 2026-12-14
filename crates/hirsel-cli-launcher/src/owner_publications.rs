@@ -3,7 +3,7 @@ use hirsel_core_driver::code_admission::{
     AdmissionError, AdmissionLimits, ObjectKind, send_candidate,
 };
 use hirsel_core_driver::code_store::CodeStore;
-use hirsel_core_driver::{CheckProduct, NativeOptions};
+use hirsel_core_driver::{CheckProduct, native::NativeOptions};
 use hirsel_core_ids::{ContentHash, DefPath};
 use hirsel_core_ir::release_recipe::{Export, Role};
 use hirsel_pkg::publication_closure::Key;

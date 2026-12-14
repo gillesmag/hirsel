@@ -2,7 +2,7 @@
 fn code_job_names_every_object_the_release_was_emitted_with() {
     use hirsel_core_driver::code_store::{CodeStore, ObjectKind};
     use hirsel_core_driver::test_fixtures::{native_options, source_request};
-    use hirsel_core_driver::{AssemblyRecord, Backend, Driver, Meter};
+    use hirsel_core_driver::{AssemblyRecord, Driver, Meter, native::Backend};
     use hirsel_core_ids::{ContentHash, DefPath};
     use hirsel_core_ir::release_recipe::ObjectRef;
     use std::collections::BTreeSet;

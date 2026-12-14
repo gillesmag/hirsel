@@ -1,7 +1,7 @@
 use crate::property_corpus;
 use hirsel_core_driver::code_store::CodeStore;
 use hirsel_core_driver::entry_binding::EntryDecl;
-use hirsel_core_driver::{CheckProduct, NativeOptions, NativeStop};
+use hirsel_core_driver::{CheckProduct, NativeStop, native::NativeOptions};
 use hirsel_core_ids::DefPath;
 use hirsel_core_ids::launch::TestSweep;
 use hirsel_core_net::TEST_SIM_SEED as SEED_ENV;
@@ -61,15 +61,15 @@ pub enum Runner {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Engine {
     Eval,
-    Native(hirsel_core_driver::Backend),
+    Native(hirsel_core_driver::native::Backend),
 }
 
 impl Engine {
     pub fn name(self) -> &'static str {
         match self {
             Self::Eval => "eval",
-            Self::Native(hirsel_core_driver::Backend::Cranelift) => "cranelift",
-            Self::Native(hirsel_core_driver::Backend::Llvm) => "llvm",
+            Self::Native(hirsel_core_driver::native::Backend::Cranelift) => "cranelift",
+            Self::Native(hirsel_core_driver::native::Backend::Llvm) => "llvm",
         }
     }
 
@@ -78,8 +78,8 @@ impl Engine {
         for word in text.split(',') {
             let engine = match word {
                 "eval" => Self::Eval,
-                "cranelift" => Self::Native(hirsel_core_driver::Backend::Cranelift),
-                "llvm" => Self::Native(hirsel_core_driver::Backend::Llvm),
+                "cranelift" => Self::Native(hirsel_core_driver::native::Backend::Cranelift),
+                "llvm" => Self::Native(hirsel_core_driver::native::Backend::Llvm),
                 _ => {
                     return Err(format!(
                         "unknown test engine `{word}`: choose from eval, cranelift and llvm"
@@ -674,7 +674,7 @@ impl<'product> TestProduct<'product> {
         if options.coverage.is_none()
             && (recipe
                 || stage_native
-                || matches!(options.backend, hirsel_core_driver::Backend::Llvm))
+                || matches!(options.backend, hirsel_core_driver::native::Backend::Llvm))
         {
             let build = self.stage_native(test, reached, native, options, recipe, batch)?;
             return Ok(PreparedTestLaunch::Staged(Box::new(StagedLaunch {
@@ -875,7 +875,10 @@ impl<'product> TestProduct<'product> {
                 .map(StagedBuild::Release);
         }
         let reached = link_only::objects(checked.reached, checked.native);
-        if matches!(checked.options.backend, hirsel_core_driver::Backend::Llvm) {
+        if matches!(
+            checked.options.backend,
+            hirsel_core_driver::native::Backend::Llvm
+        ) {
             self.0
                 .stage_objects(test, reached, &checked.options, staged)
                 .map(StagedBuild::Objects)
@@ -905,7 +908,7 @@ impl<'product> TestProduct<'product> {
             batch => {
                 let staged = batch.map(|batch| batch.objects.clone()).unwrap_or_default();
                 let reached = link_only::objects(reached, native);
-                if matches!(options.backend, hirsel_core_driver::Backend::Llvm) {
+                if matches!(options.backend, hirsel_core_driver::native::Backend::Llvm) {
                     self.0
                         .stage_objects(test, reached, options, &staged)
                         .map(StagedBuild::Objects)

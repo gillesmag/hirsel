@@ -120,7 +120,7 @@ fn publication_serving_receipt_is_identical_after_checked_body_reuse() {
         identity,
         HOST_TARGET.triple().into(),
         Default::default(),
-        hirsel_core_driver::Link::Driver(Default::default()),
+        hirsel_core_driver::native::Link::Driver(Default::default()),
         dir.join("mod"),
         dir.join("cas"),
     );

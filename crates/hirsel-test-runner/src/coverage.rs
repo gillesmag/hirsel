@@ -34,11 +34,11 @@ pub struct Build {
 }
 
 impl Build {
-    pub(crate) fn of(options: &hirsel_core_driver::NativeOptions) -> Self {
+    pub(crate) fn of(options: &hirsel_core_driver::native::NativeOptions) -> Self {
         Self {
             engine: match options.backend {
-                hirsel_core_driver::Backend::Cranelift => "cranelift",
-                hirsel_core_driver::Backend::Llvm => "llvm",
+                hirsel_core_driver::native::Backend::Cranelift => "cranelift",
+                hirsel_core_driver::native::Backend::Llvm => "llvm",
             }
             .to_owned(),
             optimize: options.codegen.optimized(),

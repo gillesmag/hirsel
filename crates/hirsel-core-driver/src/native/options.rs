@@ -257,6 +257,15 @@ pub struct NativeOptions {
 }
 
 impl NativeOptions {
+    pub fn with_bound_exec(&self) -> Result<std::borrow::Cow<'_, Self>, NativeStop> {
+        if self.exec_grants.iter().any(|grant| grant.policy.is_none()) {
+            let mut bound = self.clone();
+            bound.bind_exec()?;
+            Ok(std::borrow::Cow::Owned(bound))
+        } else {
+            Ok(std::borrow::Cow::Borrowed(self))
+        }
+    }
     /// The instance limit `build.native.instance_limit` chose for this build.
     pub fn instances(&self) -> crate::InstanceLimit {
         crate::InstanceLimit::native(self.instance_limit)

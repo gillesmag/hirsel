@@ -1,5 +1,5 @@
 use super::roots::{rl9_record_configured, rl9_record_net, rl9_record_with, rl9_streams};
-use hirsel_core_driver::Backend;
+use hirsel_core_driver::native::Backend;
 use hirsel_driver_fixtures::recording::{rl8_root_frames, u4_replay};
 use hirsel_test_platform::imds::fake_imds;
 

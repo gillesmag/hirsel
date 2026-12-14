@@ -7,7 +7,7 @@ use hirsel_core_driver::test_inputs::{
     TestLeaf, retained_test_closure, test_launch_inputs, test_launch_inputs_without_reach,
     test_options,
 };
-use hirsel_core_driver::{CheckProduct, NativeOptions, NativeStop, Reachable};
+use hirsel_core_driver::{CheckProduct, NativeStop, Reachable, native::NativeOptions};
 use hirsel_core_ids::{ContentHash, DefPath};
 use serde::{Deserialize, Serialize};
 
@@ -413,7 +413,7 @@ impl CheckedLaunch<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hirsel_core_driver::{Backend, Driver, Meter};
+    use hirsel_core_driver::{Driver, Meter, native::Backend};
     use hirsel_pkg::grant::{SimClock, SimProviders, SimRandom, SimTelemetry};
 
     fn check(source: &str, dir: &std::path::Path) -> std::sync::Arc<CheckProduct> {

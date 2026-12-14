@@ -1,7 +1,7 @@
 //! Compiler inputs to native test planning and evidence.
 
 use crate::instances::CompactSites;
-use crate::{CheckProduct, NativeOptions, NativeStop, Reachable};
+use crate::{CheckProduct, NativeStop, Reachable, native::NativeOptions};
 use hirsel_core_ids::{ContentHash, DefPath};
 use hirsel_core_ir::{
     Callee, Identity, Inst, Module, Param, PlaceTy, RtOp, Signature, normal::RetainedSites,

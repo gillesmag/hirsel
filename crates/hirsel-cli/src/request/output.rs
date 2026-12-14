@@ -6,7 +6,7 @@ use hirsel_core_ids::launch::TestSweep;
 use hirsel_core_layout::OutputKind;
 
 use hirsel_core_driver::request_record::Request as RecordRequest;
-use hirsel_core_driver::{Backend, BuildProduct};
+use hirsel_core_driver::{BuildProduct, native::Backend};
 use serde::Serialize;
 
 pub(super) mod fix;
@@ -16,7 +16,9 @@ pub(super) fn build_request_key(
     variant: (bool, bool, bool),
     recordable: bool,
     is_dev: bool,
-    prepared: &mut Option<Result<hirsel_core_driver::NativeOptions, Box<dyn std::error::Error>>>,
+    prepared: &mut Option<
+        Result<hirsel_core_driver::native::NativeOptions, Box<dyn std::error::Error>>,
+    >,
 ) -> Result<Option<RecordRequest>, Box<dyn std::error::Error>> {
     Ok(match prepared {
         Some(Ok(options)) if is_dev || recordable => {
@@ -33,7 +35,7 @@ pub(super) fn finish_assembled(
     bundle: &super::debug_bundle::Beside,
     product: &hirsel_core_driver::CheckProduct,
     entry: &hirsel_core_ids::DefPath,
-    options: &hirsel_core_driver::NativeOptions,
+    options: &hirsel_core_driver::native::NativeOptions,
     module_unsupported: &mut Option<String>,
     stopped: &mut Option<String>,
     undelivered: &mut Option<BuildProduct>,
@@ -475,7 +477,7 @@ pub(super) fn answer_hit(
     command: &str,
     json: bool,
     sources: &hirsel_core_driver::SourceFiles,
-    options: Option<&hirsel_core_driver::NativeOptions>,
+    options: Option<&hirsel_core_driver::native::NativeOptions>,
     runner: &hirsel_test_runner::test_run::Runner,
     run_args: Vec<String>,
     record_path: Option<&str>,

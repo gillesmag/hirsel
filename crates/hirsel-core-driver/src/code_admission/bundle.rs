@@ -203,7 +203,7 @@ fn publication_entries(
 pub fn send_candidate(
     mut out: impl Write,
     store: &CodeStore,
-    publication: &crate::Publication,
+    publication: &crate::native::Publication,
     limits: &AdmissionLimits,
 ) -> Result<(), AdmissionError> {
     let budget = budget(limits, None);

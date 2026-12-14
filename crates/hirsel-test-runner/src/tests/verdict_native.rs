@@ -396,7 +396,7 @@ fn two_level_proxy_skips_reach_on_warm_hit_and_stays_prog4_stable() {
     let cache = TestCache::open(&dir.path().join("passes")).unwrap();
 
     let run_measured = |product: &hirsel_core_driver::CheckProduct,
-                        opts: &hirsel_core_driver::NativeOptions,
+                        opts: &hirsel_core_driver::native::NativeOptions,
                         cache: &TestCache,
                         tag: &str|
      -> (Source, usize) {

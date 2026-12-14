@@ -1,6 +1,6 @@
 use super::numeric::bounded_numeric_oracle;
 use crate::support::{native_options, source_request};
-use hirsel_core_driver::{Backend, CheckRequest, Driver, Meter, package};
+use hirsel_core_driver::{CheckRequest, Driver, Meter, native::Backend, package};
 use hirsel_core_ids::DefPath;
 use hirsel_core_resolve::PackageManifest;
 use hirsel_driver_fixtures::run_clean;

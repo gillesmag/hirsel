@@ -1,7 +1,7 @@
 use super::{CheckRequest, Meter, NativeOptions, Outcome, PathBuf, Remote, test_revision};
 use hirsel_cli_args::{CompilerOption as Opt, Request as Invocation};
 use hirsel_core_driver::installation::{Flavour, Installed};
-use hirsel_core_driver::{Backend, CheckProduct};
+use hirsel_core_driver::{CheckProduct, native::Backend};
 use hirsel_core_ids::{DefPath, PackageId, launch::TestSweep};
 use hirsel_pkg::package_dir::{Grants, TestRuns};
 use hirsel_pkg::package_workspace::RefusalCase;

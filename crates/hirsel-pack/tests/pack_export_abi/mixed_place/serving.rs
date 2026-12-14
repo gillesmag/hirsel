@@ -174,7 +174,7 @@ pub(super) fn exercise_factory(
     image: &PackedImage,
     release: &hirsel_core_driver::code_admission::VerifiedRelease,
 ) {
-    use hirsel_core_driver::{Link, NativeOptions};
+    use hirsel_core_driver::{native::Link, native::NativeOptions};
     use hirsel_rt_host::entry::{ExecutionGrants, ExecutionScope};
     use std::path::PathBuf;
     let plan = release

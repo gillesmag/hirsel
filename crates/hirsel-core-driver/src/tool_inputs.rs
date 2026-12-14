@@ -349,7 +349,7 @@ pub fn toolchain(link: &Link, target: &str, runtime: &Path) -> io::Result<(Toolc
 }
 
 pub(crate) fn native_toolchain(
-    options: &crate::NativeOptions,
+    options: &crate::native::NativeOptions,
 ) -> io::Result<(Toolchain, LinkRecipe)> {
     toolchain_for_runtime(
         &options.link,

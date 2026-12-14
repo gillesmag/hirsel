@@ -45,7 +45,7 @@ pub(super) fn run<T>(
     result
 }
 
-pub(super) fn installed_link(dir: &std::path::Path) -> hirsel_core_driver::Link {
+pub(super) fn installed_link(dir: &std::path::Path) -> hirsel_core_driver::native::Link {
     let kit = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join(std::env::var_os("HIRSEL_FAULT_LINK_KIT").expect("ordinary native link kit"));

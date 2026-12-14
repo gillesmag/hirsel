@@ -1,6 +1,8 @@
 //! A program that reports which of its standard descriptors are terminals, for tests of
 //! how native builds, runs and replays see the terminals they are granted.
-use crate::{Backend, CheckProduct, Driver, Meter, NativeOptions, PackageManifest, package};
+use crate::{
+    CheckProduct, Driver, Meter, PackageManifest, native::Backend, native::NativeOptions, package,
+};
 use std::{
     fs::File,
     os::{
@@ -265,7 +267,7 @@ fn terminal_size_replays_from_the_tape_and_a_pipe_records_none() {
 
     options.grant_mask = 0;
     options.directories.clear();
-    options.replay = Some(crate::ReplayPlan {
+    options.replay = Some(crate::native::ReplayPlan {
         path: tape.to_str().unwrap().into(),
         diagnose: true,
     });

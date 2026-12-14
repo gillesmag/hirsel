@@ -21,7 +21,7 @@ pub fn select_mismatched_target(options: &mut NativeOptions, target: &str) -> st
     Ok(())
 }
 
-use crate::{Backend, Link, NativeOptions};
+use crate::{native::Backend, native::Link, native::NativeOptions};
 use hirsel_core_ids::CompilerIdentity;
 use std::path::{Path, PathBuf};
 
@@ -183,7 +183,7 @@ pub fn check_static_pie(path: &Path, machine: object::elf::Machine, stripped: bo
     }
 }
 pub fn link_closure_identity(
-    link: &crate::Link,
+    link: &crate::native::Link,
     target: &str,
     runtime: &std::path::Path,
 ) -> std::io::Result<hirsel_core_ids::ContentHash> {

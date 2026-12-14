@@ -1,5 +1,6 @@
 //! Native sites bind stable item identities to this request's source snapshot.
 use super::*;
+use crate::native::NativeOptions;
 use hirsel_core_ir::source::{ItemSource, SourceFile, SourceMap};
 
 impl CheckProduct {

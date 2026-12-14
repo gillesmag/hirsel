@@ -1,5 +1,5 @@
 use crate::support::{native_options, source_request};
-use hirsel_core_driver::{Backend, Driver, Meter, NativeStop, PackageProduct, package};
+use hirsel_core_driver::{Driver, Meter, NativeStop, PackageProduct, native::Backend, package};
 use hirsel_core_ids::DefPath;
 use hirsel_core_resolve::CorpusManifest;
 use hirsel_driver_fixtures::{assert_not_started, run_clean};

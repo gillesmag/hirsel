@@ -31,7 +31,7 @@ use hirsel_core_driver::code_admission::{
 };
 use hirsel_core_driver::code_store::CodeStore;
 use hirsel_core_driver::native::recipe_build::ServingExecutor;
-use hirsel_core_driver::{Link, NativeOptions};
+use hirsel_core_driver::{native::Link, native::NativeOptions};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::release_recipe::ObjectRef;
 use hirsel_core_net::LaunchPlan;

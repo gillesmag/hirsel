@@ -48,7 +48,7 @@ impl LaunchSpec {
 
 pub(super) fn configure_sim_command(
     command: &mut std::process::Command,
-    options: &hirsel_core_driver::NativeOptions,
+    options: &hirsel_core_driver::native::NativeOptions,
     build_identity: &hirsel_core_ids::ContentHash,
 ) -> Result<Option<(String, bool, Option<String>)>, hirsel_core_driver::NativeStop> {
     if !options.sim_providers.sim_world {

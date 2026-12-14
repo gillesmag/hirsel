@@ -1,5 +1,5 @@
 use super::roots::rl9_record_configured;
-use hirsel_core_driver::Backend;
+use hirsel_core_driver::native::Backend;
 use hirsel_driver_fixtures::recording::{u4_replay, unit_streams};
 
 const DIR_ENTRIES: &str = r#"

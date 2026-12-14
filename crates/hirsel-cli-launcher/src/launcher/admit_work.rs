@@ -109,7 +109,7 @@ pub(super) fn work(
             ad.identity,
             recipe.launch.target.clone(),
             PathBuf::new(),
-            hirsel_core_driver::Link::Driver(PathBuf::new()),
+            hirsel_core_driver::native::Link::Driver(PathBuf::new()),
             PathBuf::new(),
             PathBuf::new(),
         );

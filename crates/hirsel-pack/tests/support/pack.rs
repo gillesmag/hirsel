@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use hirsel_code::{Loader, RawCode};
 use hirsel_core_driver::{
-    Backend, CheckProduct, CheckRequest, CoreImage, Driver, LibraryInput, Link, Meter,
-    NativeOptions, OutputKind, PackageProduct,
+    CheckProduct, CheckRequest, CoreImage, Driver, LibraryInput, Meter, OutputKind, PackageProduct,
+    native::Backend, native::Link, native::NativeOptions,
 };
 use hirsel_core_ids::{ContentHash, DefPath, PackageId};
 use hirsel_core_resolve::{CorpusManifest, ModuleSource, PackageManifest};

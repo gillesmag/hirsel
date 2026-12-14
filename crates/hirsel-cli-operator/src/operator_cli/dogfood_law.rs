@@ -113,8 +113,8 @@ fn dogfood_stack_source_preserves_attested_member() {
 #[test]
 fn dogfood_offline_resolves_default_store_and_names_missing_recipe() {
     use hirsel_core_driver::{
-        Driver, Link, Meter, NativeOptions, code_store::CodeStore, host::HOST_TARGET,
-        test_fixtures::source_request,
+        Driver, Meter, code_store::CodeStore, host::HOST_TARGET, native::Link,
+        native::NativeOptions, test_fixtures::source_request,
     };
     const FIXTURE: &str = "HIRSEL_TEST_OFFLINE_COMPILER_STORE";
     let Some(path) = std::env::var_os(FIXTURE) else {

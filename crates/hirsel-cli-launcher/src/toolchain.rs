@@ -1,6 +1,7 @@
 use hirsel_core_driver::{
-    Link, NativeStop,
+    NativeStop,
     installation::{self, Flavour, Installed, MissingInstalledLinkInput, Observation},
+    native::Link,
 };
 use hirsel_core_ids::launch::TestSweep;
 use hirsel_core_layout::Target;
@@ -165,7 +166,7 @@ pub fn assembly_options(
     backend: hirsel_core_ir::release_recipe::Backend,
     recording: bool,
     output: PathBuf,
-) -> Result<(Installed, hirsel_core_driver::NativeOptions), String> {
+) -> Result<(Installed, hirsel_core_driver::native::NativeOptions), String> {
     let text = |e: io::Error| e.to_string();
     let executable = hirsel_host_tools::compiler_executable().map_err(text)?;
     native_target(target)?;
@@ -176,7 +177,7 @@ pub fn assembly_options(
     };
     let runtime = installed_runtime(&installed, target, flavour).map_err(text)?;
     let link = installed_link(&installed, target).map_err(text)?;
-    let mut native = hirsel_core_driver::NativeOptions::development(
+    let mut native = hirsel_core_driver::native::NativeOptions::development(
         identity,
         target.to_owned(),
         runtime,
@@ -274,7 +275,7 @@ pub fn link(cc: Option<PathBuf>, installed: Option<&Installed>, target: &str) ->
 }
 
 fn link_driver(path: &Path) -> io::Result<Link> {
-    hirsel_core_driver::link_driver(path)
+    hirsel_core_driver::native::link_driver(path)
         .map(Link::Driver)
         .map_err(|error| {
             if error.kind() == io::ErrorKind::NotFound {

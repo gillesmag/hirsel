@@ -393,7 +393,7 @@ impl Driver {
         package: &PackageId,
         exports: &[ComputeExport],
         state: Option<&DefPath>,
-        options: &crate::NativeOptions,
+        options: &crate::native::NativeOptions,
         meter: &mut Meter,
     ) -> Result<(crate::BuildProduct, hirsel_core_ir::source::SourceMap), crate::NativeStop> {
         if exports.iter().any(|export| export.packet_grants) {

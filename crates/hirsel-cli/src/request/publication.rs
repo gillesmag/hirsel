@@ -2,7 +2,7 @@ use super::packages::{self, PackageInput};
 use hirsel_core_driver::code_store::{
     CodeStore, PUBLISH_APPROVALS, PUBLISH_BODY, PUBLISH_EVIDENCE, PUBLISH_RECEIPT, PUBLISH_SUPPLIED,
 };
-use hirsel_core_driver::{Driver, Meter, NativeOptions, publication_proof::Variant};
+use hirsel_core_driver::{Driver, Meter, native::NativeOptions, publication_proof::Variant};
 use hirsel_core_ids::ContentHash;
 use hirsel_pkg::root_evidence::Submission;
 use hirsel_pkg_registry::package_resolve::Resolution;

@@ -341,7 +341,7 @@ fn admission_derives_serving_placement_from_the_checked_root() {
     let code = CodeStore::new(directory.join("objects"));
     let mut options = crate::test_fixtures::native_options(
         hirsel_compiler_id::IDENTITY,
-        Backend::Cranelift,
+        crate::native::Backend::Cranelift,
         directory,
     );
     options.instance_limit = crate::instance_walk::DEFAULT_INSTANCE_LIMIT;

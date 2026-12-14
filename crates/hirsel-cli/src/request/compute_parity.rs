@@ -5,7 +5,7 @@ use hirsel_core_contained::{
     wasmtime::{Engine, Module, Trap},
 };
 use hirsel_core_driver::{
-    Driver, Meter, NativeOptions, compute::Role, host::HOST_TARGET, installation::Flavour,
+    Driver, Meter, compute::Role, host::HOST_TARGET, installation::Flavour, native::NativeOptions,
 };
 use hirsel_core_ids::{DefPath, hex};
 use hirsel_pkg::package_lock::Mode;

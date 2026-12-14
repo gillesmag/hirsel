@@ -1,5 +1,5 @@
 use super::roots::{rl9_record_net, rl9_streams};
-use hirsel_core_driver::Backend;
+use hirsel_core_driver::native::Backend;
 
 pub(super) const RL9_SOCKET: &str = r#"
 fn reader(take s: Socket) -> u64 waits {

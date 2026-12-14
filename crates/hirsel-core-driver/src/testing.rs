@@ -48,8 +48,8 @@ pub mod entry {
 }
 
 use crate::{
-    CheckProduct, CoreImage, Driver, NativeOptions, NativeStop, ObjectProduct, Publication,
-    Reachable,
+    CheckProduct, CoreImage, Driver, NativeStop, Reachable, native::NativeOptions,
+    native::ObjectProduct, native::Publication,
 };
 use hirsel_core_ids::{ContentHash, DefPath};
 use hirsel_core_ir::Identity;

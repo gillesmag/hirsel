@@ -1,6 +1,6 @@
 use super::launch::{LaunchSpec, Observe};
 use super::{Runner, TestOutcome, TestProduct, laws::Sites};
-use hirsel_core_driver::{NativeOptions, NativeStop};
+use hirsel_core_driver::{NativeStop, native::NativeOptions};
 use hirsel_core_ids::DefPath;
 use std::time::Duration;
 
@@ -126,7 +126,7 @@ impl TestProduct<'_> {
             .foreign_grants
             .clone_from(&record_options.foreign_grants);
         replay_options.output = replay_options.output.with_extension("replay");
-        replay_options.replay = Some(hirsel_core_driver::ReplayPlan {
+        replay_options.replay = Some(hirsel_core_driver::native::ReplayPlan {
             path: tape
                 .to_str()
                 .ok_or_else(|| NativeStop::Entry("tape path is not UTF-8".into()))?

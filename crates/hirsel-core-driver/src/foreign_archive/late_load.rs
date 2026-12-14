@@ -195,7 +195,7 @@ pub(crate) fn require_installed_p3(
         .ok_or_else(missing)?;
     let link = installed.link(&audit.target).ok_or_else(missing)?;
     let (tools, recipe) = crate::tool_inputs::toolchain_for_runtime(
-        &crate::Link::Installed(link),
+        &crate::native::Link::Installed(link),
         &audit.target,
         &runtime,
         installed.registered_runtime_digest(&audit.target, flavour)?,

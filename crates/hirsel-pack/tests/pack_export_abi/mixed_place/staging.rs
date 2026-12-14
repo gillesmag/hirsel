@@ -22,7 +22,7 @@ fn admitted(installer: &hirsel_code::ServingInstaller, code: &Path, module: &Pat
     use hirsel_core_driver::code_admission::{
         NativeSemantics, admit_local_installed, limits::local_admission_limits,
     };
-    use hirsel_core_driver::{Link, NativeOptions};
+    use hirsel_core_driver::{native::Link, native::NativeOptions};
     let roots: Vec<_> = std::fs::read_dir(code.join("recipes"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name())

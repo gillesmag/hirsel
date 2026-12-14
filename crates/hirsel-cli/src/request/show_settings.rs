@@ -2,7 +2,7 @@ use crate::request::{
     Opt, Outcome, Request, conclude, environment, flags::CompilerFlags, module, output,
 };
 use hirsel_cli_output::{Effect, Envelope};
-use hirsel_core_driver::{Backend, OutputKind, installation::Installed};
+use hirsel_core_driver::{OutputKind, installation::Installed, native::Backend};
 use hirsel_pkg::{package_lock::Mode, package_store::PackageStore};
 use serde_json::json;
 use std::path::{PathBuf, absolute};

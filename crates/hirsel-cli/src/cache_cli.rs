@@ -1,5 +1,5 @@
 use hirsel_cli_args::{CacheOption, Request};
-use hirsel_core_driver::Backend;
+use hirsel_core_driver::native::Backend;
 use hirsel_core_driver::remote::{self, Capabilities};
 use hirsel_core_layout::BuildTarget;
 use hirsel_distribution::Digest;

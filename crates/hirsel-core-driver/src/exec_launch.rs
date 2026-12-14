@@ -1,20 +1,6 @@
 //! Immutable build binding and the separate launch approval for Exec.
-use crate::{NativeOptions, NativeStop};
 use hirsel_core_net::exec::Request;
-use std::borrow::Cow;
 use std::path::Path;
-
-impl NativeOptions {
-    pub fn with_bound_exec(&self) -> Result<Cow<'_, Self>, NativeStop> {
-        if self.exec_grants.iter().any(|grant| grant.policy.is_none()) {
-            let mut bound = self.clone();
-            bound.bind_exec()?;
-            Ok(Cow::Owned(bound))
-        } else {
-            Ok(Cow::Borrowed(self))
-        }
-    }
-}
 
 use hirsel_core_ids::launch::GrantKind;
 use hirsel_core_ir::release_recipe::Recipe;

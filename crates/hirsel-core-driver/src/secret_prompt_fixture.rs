@@ -2,7 +2,8 @@
 //! Each runs a native program on the slave of a pty from `openpty` and
 //! compares the pty's modes after the run with the modes before it.
 use crate::{
-    Backend, NativeOptions,
+    native::Backend,
+    native::NativeOptions,
     terminal_fixture::{options, product_of},
 };
 use std::{
@@ -741,7 +742,7 @@ fn f_the_recording_holds_no_secret() {
 
     options.grant_mask = 0;
     options.directories.clear();
-    options.replay = Some(crate::ReplayPlan {
+    options.replay = Some(crate::native::ReplayPlan {
         path: recorded[1].0.to_str().unwrap().into(),
         diagnose: true,
     });
@@ -783,7 +784,7 @@ fn f_the_recording_holds_no_secret() {
     );
     options.grant_mask = 0;
     options.directories.clear();
-    options.replay = Some(crate::ReplayPlan {
+    options.replay = Some(crate::native::ReplayPlan {
         path: tape.to_str().unwrap().into(),
         diagnose: true,
     });

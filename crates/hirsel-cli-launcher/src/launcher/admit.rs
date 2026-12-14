@@ -13,7 +13,7 @@ use hirsel_core_driver::code_admission::{
 use hirsel_core_driver::code_store::{CodeStore, PUBLISH_RECIPE_STAGE};
 use hirsel_core_driver::native::recipe_build::foreign_grant_lines;
 use hirsel_core_driver::native::recipe_grants::grant_units;
-use hirsel_core_driver::{AssemblyRecord, NativeOptions, NativeStop, Publication};
+use hirsel_core_driver::{AssemblyRecord, NativeStop, native::NativeOptions, native::Publication};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::release_recipe::Recipe;
 use std::collections::BTreeSet;

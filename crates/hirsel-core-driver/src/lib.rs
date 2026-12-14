@@ -63,6 +63,8 @@ pub mod native_stop;
 pub use native_stop::NativeStop;
 pub mod build_product;
 pub use build_product::BuildProduct;
+mod core_inventory;
+mod layers;
 pub mod module_placement;
 pub mod native_debug;
 pub mod native_entry;
@@ -71,18 +73,15 @@ mod native_object;
 pub mod native_sources;
 pub mod parse_cache;
 mod prebuild;
-mod read_only_map;
-mod unsupported_reach;
-pub mod validation;
-pub use prebuild::Prebuilt;
-mod core_inventory;
-mod layers;
 pub mod reach;
 pub mod reachability;
+mod read_only_map;
 pub mod request_record;
 pub mod test_eval;
 pub mod test_inputs;
 mod tool_inputs;
+mod unsupported_reach;
+pub mod validation;
 pub use build_product::AssemblyRecord;
 pub use core_inventory::{allowlist, core_declarations, core_inventory};
 pub use diagnostics::*;
@@ -92,8 +91,6 @@ pub use image::{CoreImage, LibraryInput};
 pub use instances::{
     DEFAULT_INSTANCE_LIMIT, InstanceLimit, InstanceStop, Units, collect_instances,
 };
-pub use native::recipe_build::Publication;
-pub use native::{Backend, Link, NativeOptions, ObjectProduct, ReplayPlan};
 pub use reach::ReachCounters;
 pub use reachability::{GapStop, Reachable, default_target};
 mod reuse;
@@ -115,7 +112,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::{io, path::Path, path::PathBuf, sync::Arc};
 pub use store::Store;
-pub use tool_inputs::link_driver;
 #[cfg(test)]
 hirsel_guard::install!();
 #[cfg(test)]

@@ -1,6 +1,6 @@
 use super::roots::{RL9_UNITS, rl9_record_with, rl9_streams};
 use super::variants::{RL9_KEY_SURVIVOR, RL9_VARIANTS};
-use hirsel_core_driver::Backend;
+use hirsel_core_driver::native::Backend;
 use hirsel_driver_fixtures::recording::{
     u4_blocks, u4_patched, u4_replay, u4_stream, unit_streams,
 };

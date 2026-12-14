@@ -50,7 +50,10 @@ pub(crate) struct PartCache {
 }
 
 impl PartCache {
-    pub(crate) fn new(options: &crate::NativeOptions, image: ContentHash) -> std::io::Result<Self> {
+    pub(crate) fn new(
+        options: &crate::native::NativeOptions,
+        image: ContentHash,
+    ) -> std::io::Result<Self> {
         let store = crate::store::Store::cas(&options.cas)?;
         Ok(Self {
             store,

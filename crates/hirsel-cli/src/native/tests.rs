@@ -1,5 +1,5 @@
 use hirsel_core_driver::test_fixtures::native_options;
-use hirsel_core_driver::{Backend, Link};
+use hirsel_core_driver::{native::Backend, native::Link};
 use hirsel_driver_fixtures::{PACKAGE_X, http_reply_bytes};
 use hirsel_native_fixtures::PackageLaw;
 use hirsel_native_fixtures::process::{start_resident, start_resident_serving, stop_resident};

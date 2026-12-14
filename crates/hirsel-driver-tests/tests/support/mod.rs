@@ -1,4 +1,6 @@
-use hirsel_core_driver::{Backend, CheckRequest, LibraryInput, Link, NativeOptions};
+use hirsel_core_driver::{
+    CheckRequest, LibraryInput, native::Backend, native::Link, native::NativeOptions,
+};
 use hirsel_core_ids::DefPath;
 use hirsel_driver_fixtures::{host_triple, native_source_inputs, test_cc};
 use std::path::{Path, PathBuf};

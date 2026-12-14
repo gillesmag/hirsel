@@ -3,7 +3,9 @@ use hirsel_compiler::{Caps, PublishRequest, Refusal};
 use hirsel_core_driver::code_admission::limits::control_limits as limits;
 use hirsel_core_driver::code_admission::{NativeSemantics, admit_bundle};
 use hirsel_core_driver::test_fixtures::native_options;
-use hirsel_core_driver::{Backend, CheckRequest, Driver, LibraryInput, Meter, PackageProduct};
+use hirsel_core_driver::{
+    CheckRequest, Driver, LibraryInput, Meter, PackageProduct, native::Backend,
+};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::{FuncId, address::Group};
 use hirsel_core_layout::OutputKind;
@@ -500,7 +502,7 @@ type Key = hirsel_pkg::publication_closure::Key;
 type Rows = BTreeMap<Key, Vec<u8>>;
 
 fn original_inventory(
-    publication: &hirsel_core_driver::Publication,
+    publication: &hirsel_core_driver::native::Publication,
     code: &hirsel_core_driver::code_store::CodeStore,
 ) -> (Key, Rows) {
     use hirsel_core_driver::code_store::ObjectKind::{

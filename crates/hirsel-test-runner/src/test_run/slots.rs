@@ -1,4 +1,4 @@
-use hirsel_core_driver::NativeOptions;
+use hirsel_core_driver::native::NativeOptions;
 use hirsel_core_ids::launch::{
     FIRST_INHERITED_FD, INHERITED_SLOT, READ_ONLY_DIR_PREFIX, read_only_dir_path,
 };

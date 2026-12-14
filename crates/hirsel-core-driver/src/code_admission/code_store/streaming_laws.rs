@@ -884,8 +884,8 @@ fn packed_closure_and_inline_groups_collapse_objects_and_bytes_with_exact_refusa
             Err(AdmissionError::Unsupported("engine operation tag"))
         ));
     }
-    let _pub_from_verified = crate::Publication::from_verified(verified);
-    let _pub_open = crate::Publication::open(COMPILER, &store, root, &streaming_limits)
+    let _pub_from_verified = crate::native::Publication::from_verified(verified);
+    let _pub_open = crate::native::Publication::open(COMPILER, &store, root, &streaming_limits)
         .expect("Publication::open unpacks packed closure");
 
     use hirsel_code_admission::publication::bundle_key;

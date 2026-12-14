@@ -1,5 +1,6 @@
 hirsel_guard::install!();
 
+use hirsel_core_driver::native::{Backend, NativeOptions, ReplayPlan};
 use hirsel_core_driver::testing::*;
 use hirsel_core_driver::*;
 use hirsel_core_ids::{ContentHash, DefPath, PackageId};

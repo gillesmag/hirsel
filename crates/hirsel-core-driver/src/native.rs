@@ -27,6 +27,9 @@ pub(super) mod module;
 mod object_product;
 #[path = "release_publication.rs"]
 pub mod recipe_build;
+pub use crate::prebuild::Prebuilt;
+pub use crate::tool_inputs::link_driver;
+pub use recipe_build::Publication;
 #[path = "recipe_grants.rs"]
 pub mod recipe_grants;
 #[path = "recipe_groups.rs"]

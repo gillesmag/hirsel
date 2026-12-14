@@ -2,7 +2,7 @@
 //! process, reported as a native run reports it (PROG-3's outcome table), so a
 //! test that passes on one engine and fails on another is told apart by its rows
 //! alone (`docs/spec/cli.md`, "Test engines").
-use crate::{CheckProduct, NativeOptions, NativeStop};
+use crate::{CheckProduct, NativeStop, native::NativeOptions};
 use hirsel_core_eval::{Nans, Outcome};
 use hirsel_core_ids::DefPath;
 use hirsel_core_ir::Identity;

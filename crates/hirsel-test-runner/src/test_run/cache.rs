@@ -160,7 +160,11 @@ impl TestCache {
         }
     }
 
-    pub fn for_request(mut self, options: &hirsel_core_driver::NativeOptions, debug: bool) -> Self {
+    pub fn for_request(
+        mut self,
+        options: &hirsel_core_driver::native::NativeOptions,
+        debug: bool,
+    ) -> Self {
         self.remote = options.remote.clone();
         self.portable = !debug
             && options.coverage.is_none()
