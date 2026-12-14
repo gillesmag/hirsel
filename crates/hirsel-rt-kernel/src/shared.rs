@@ -25,6 +25,7 @@ use crate::{
 use crate::{tasks, units_lang::LangUnit};
 use hirsel_core_layout::cross::{CAPABILITY, CASE, ELEMENT, FUNCTION, PADDING, SEQ, SHARED};
 use std::{
+    cell::Cell,
     ptr::{self, NonNull},
     sync::{
         Mutex,
@@ -56,22 +57,63 @@ pub struct New {
     pub available: u64,
 }
 
+type Table = &'static [[u64; 4]];
+
+const RECENT: usize = 4;
+
+/// The last tables this worker thread interned. Each slot holds a leaked
+/// interned table, so it stays valid after any unload; a hit compares rows,
+/// never the descriptor's address, which a later image may reuse.
+struct Recent {
+    slots: [Cell<Table>; RECENT],
+    next: Cell<usize>,
+}
+
+thread_local! {
+    static RECENT_TABLES: Recent = const {
+        Recent {
+            slots: [const { Cell::new(&[]) }; RECENT],
+            next: Cell::new(0),
+        }
+    };
+}
+
+#[cfg(test)]
+thread_local! {
+    static GLOBAL_LOOKUPS: Cell<u64> = const { Cell::new(0) };
+}
+
 /// One static owners table per `cross` type, as program text is: a node keeps
 /// a pointer to it rather than a copy.
 fn intern(rows: &[[u64; 4]]) -> *const [u64; 4] {
-    static TABLES: Mutex<Vec<&'static [[u64; 4]]>> = Mutex::new(Vec::new());
     if rows.is_empty() {
         return ptr::null();
     }
+    RECENT_TABLES.with(|recent| {
+        if let Some(t) = recent.slots.iter().map(Cell::get).find(|t| *t == rows) {
+            return t.as_ptr();
+        }
+        let t = intern_global(rows);
+        let at = recent.next.get();
+        recent.slots[at].set(t);
+        recent.next.set((at + 1) % RECENT);
+        t.as_ptr()
+    })
+}
+
+fn intern_global(rows: &[[u64; 4]]) -> Table {
+    static TABLES: Mutex<Vec<Table>> = Mutex::new(Vec::new());
+    #[cfg(test)]
+    GLOBAL_LOOKUPS.with(|n| n.set(n.get() + 1));
     let mut tables = TABLES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(t) = tables.iter().find(|t| **t == rows) {
-        return t.as_ptr();
+        return t;
     }
-    let t: &'static [[u64; 4]] = Box::leak(rows.to_vec().into_boxed_slice());
+    let t: Table = Box::leak(rows.to_vec().into_boxed_slice());
     tables.push(t);
-    t.as_ptr()
+    t
 }
 
 fn round8(n: u64) -> u64 {
@@ -597,5 +639,63 @@ mod tests {
                 clean_stand_in(None, node, false);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod intern_tests {
+    use super::*;
+
+    fn lookups() -> u64 {
+        GLOBAL_LOOKUPS.with(Cell::get)
+    }
+
+    #[test]
+    fn intern_hits_on_rows_and_refuses_a_reused_descriptor_address() {
+        let mut rows = [[0, SEQ, 8, 8], [24, SEQ, 8, 8]];
+        let first = intern(&rows);
+        let before = lookups();
+        assert_eq!(intern(&rows), first);
+        assert_eq!(lookups(), before, "a repeat freeze takes the global lock");
+
+        // Same descriptor address, new content: a later image reusing it.
+        rows[1][2] = 16;
+        let changed = intern(&rows);
+        assert_eq!(lookups(), before + 1);
+        assert_ne!(changed, first);
+        // SAFETY: interned tables are 'static and hold `rows.len()` rows.
+        assert_eq!(unsafe { std::slice::from_raw_parts(changed, 2) }, &rows);
+
+        // Same address, shorter table whose prefix matches a cached one.
+        let shorter = intern(&rows[..1]);
+        assert_ne!(shorter, changed);
+        // SAFETY: as above.
+        assert_eq!(
+            unsafe { std::slice::from_raw_parts(shorter, 1) },
+            &rows[..1]
+        );
+    }
+
+    #[test]
+    fn intern_identity_survives_descriptor_churn_and_threads() {
+        let kept = [[0, SEQ, 3, 3]];
+        let id = intern(&kept);
+        for n in 0..4 * RECENT as u64 {
+            intern(&[[8, SEQ, n + 100, n + 100]]);
+        }
+        let before = lookups();
+        assert_eq!(intern(&kept), id, "an evicted table keeps its identity");
+        assert_eq!(lookups(), before + 1);
+        let ids: Vec<usize> = (0..8)
+            .map(|_| std::thread::spawn(move || (intern(&kept).addr(), intern(&kept).addr())))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|h| h.join().expect("intern thread"))
+            .map(|(a, b)| {
+                assert_eq!(a, b);
+                a
+            })
+            .collect();
+        assert!(ids.iter().all(|a| *a == id.addr()));
     }
 }
