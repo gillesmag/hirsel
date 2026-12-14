@@ -313,7 +313,7 @@ pub(super) fn finish(
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
     if command == "build" && hirsel_meter::trace::enabled() {
         let native = output.native.as_ref().map(|build| {
-            let [single_pass, fallbacks] = hirsel_core_driver::cranelift_allocator_counts();
+            let [single_pass, fallbacks] = hirsel_core_driver::native::cranelift_allocator_counts();
             serde_json::json!({
                 "linked": build.linked,
                 "link_patched": build.reach.link_patched,

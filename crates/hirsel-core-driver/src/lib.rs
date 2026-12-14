@@ -7,8 +7,6 @@ pub mod app;
 pub mod checked;
 pub use checked::Driver;
 pub use hirsel_core_ids::module_build::ExportSelection;
-/// Dev Cranelift allocator totals of this process (`hirsel-build-work`).
-pub use hirsel_cranelift::core::allocator_counts as cranelift_allocator_counts;
 pub mod code_admission;
 pub mod code_store;
 #[cfg(any(test, feature = "native-test-fixtures"))]
@@ -213,7 +211,7 @@ impl Driver {
         record: Option<&request_record::Request>,
         report_authority: AuthorityReport,
         pack: &[ExportSelection],
-        mut compute: Option<&mut compute::Selection<'_>>,
+        mut compute: Option<&mut dyn checked::ProductProof>,
         reuse: checked::CheckReuse<'_, '_>,
     ) -> io::Result<Checked> {
         use checked::CheckReuse;
@@ -885,7 +883,8 @@ impl Driver {
                 *output = publication_proof::boundaries(&p, &result, &resolution_inputs, entry)?;
             }
             if let Some(selection) = compute.as_deref_mut() {
-                result = selection.admit(&p, result, &resolution_inputs, test_sources)?;
+                result =
+                    checked::admit_proved(selection, &p, result, &resolution_inputs, test_sources)?;
             }
             diagnostics::resolve_method_edits(&p, &mut result.diagnostics);
             if let Some((_, editor)) = &mut editor {

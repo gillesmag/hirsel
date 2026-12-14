@@ -200,7 +200,7 @@ fn dev_cranelift_uses_single_pass_for_core_and_batched_matches_serial() {
 
     let product = record_check(&source, &core_sources(), dir.path(), "store");
 
-    let before = crate::cranelift_allocator_counts()[0];
+    let before = crate::native::cranelift_allocator_counts()[0];
     let parallel_opts = configured(
         standalone_options(Backend::Cranelift, dir.path()),
         |configured_options| {
@@ -209,7 +209,7 @@ fn dev_cranelift_uses_single_pass_for_core_and_batched_matches_serial() {
         },
     );
     let parallel = product.build(&entry, &parallel_opts).unwrap();
-    let after = crate::cranelift_allocator_counts()[0];
+    let after = crate::native::cranelift_allocator_counts()[0];
     assert!(
         after > before,
         "dev Cranelift must emit functions through single-pass allocator"

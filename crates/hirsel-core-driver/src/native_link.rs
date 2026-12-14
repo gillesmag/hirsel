@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use strip::strip_elf_metadata;
 
-#[path = "host/linker_process.rs"]
+#[path = "native_link/linker_process.rs"]
 mod linker_process;
 pub use linker_process::command;
 use linker_process::linker_command;

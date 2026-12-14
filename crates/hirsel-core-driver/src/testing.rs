@@ -168,8 +168,8 @@ pub fn runtime_serving_recipe(
 pub fn header_has_body(header: &crate::Header) -> bool {
     header.has_body
 }
-pub use crate::native_sources::sources_digest;
 pub use crate::reach::HEAD_SECTIONS;
+pub use crate::source_rows::sources_digest;
 
 pub fn lent_std_bytes(std: &native::std_release::StdSide) -> Result<Vec<u8>, NativeStop> {
     std.lent_bytes()

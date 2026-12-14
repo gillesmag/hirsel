@@ -58,6 +58,17 @@ pub(super) struct Selection<'a> {
     state: Option<&'a DefPath>,
 }
 
+impl crate::checked::ProductProof for Selection<'_> {
+    fn prove(
+        &mut self,
+        program: &Program<'_>,
+        product: &CheckProduct,
+        tests: &BTreeSet<hirsel_core_resolve::SourceId>,
+    ) -> io::Result<()> {
+        self.check(program, product, tests)
+    }
+}
+
 impl Driver {
     /// Prove the selected product against current checked bodies, including on a cache hit.
     pub fn check_compute(
@@ -499,31 +510,6 @@ impl Driver {
 }
 
 impl Selection<'_> {
-    pub(super) fn admit(
-        &mut self,
-        program: &Program<'_>,
-        product: CheckProduct,
-        inputs: &CorpusManifest,
-        tests: impl Iterator<Item = hirsel_core_resolve::SourceId> + Clone,
-    ) -> io::Result<CheckProduct> {
-        if !product.accepted() {
-            return Ok(product);
-        }
-        let product = crate::checked::finish_authority(
-            product,
-            inputs,
-            crate::AuthorityReport::None,
-            tests.clone(),
-            None,
-        )?;
-        let mut tests: BTreeSet<_> = tests.collect();
-        if let Some(image) = &product.image {
-            tests.extend(&image.directory()?.test_sources);
-        }
-        self.check(program, &product, &tests)?;
-        Ok(product)
-    }
-
     fn check(
         &mut self,
         program: &Program<'_>,

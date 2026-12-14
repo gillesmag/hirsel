@@ -107,6 +107,8 @@ impl std::str::FromStr for Backend {
 }
 
 pub use crate::native_stop::NativeStop;
+/// Dev Cranelift allocator totals of this process (`hirsel-build-work`).
+pub use hirsel_cranelift::core::allocator_counts as cranelift_allocator_counts;
 impl Backend {
     /// How a module this backend builds places its cells: a development backend leaves
     /// room for edits, a release backend packs.

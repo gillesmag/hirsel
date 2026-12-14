@@ -825,3 +825,40 @@ pub(super) fn resolve_modules(
     )?;
     Ok(groups.into_iter().flatten().collect())
 }
+
+/// A check hook that proves an accepted product against its checked bodies
+/// and the test sources it was checked with.
+pub(crate) trait ProductProof {
+    fn prove(
+        &mut self,
+        program: &hirsel_core_front::Program<'_>,
+        product: &CheckProduct,
+        tests: &BTreeSet<SourceId>,
+    ) -> io::Result<()>;
+}
+
+/// Finish an accepted product's authority and prove it with `proof`.
+pub(crate) fn admit_proved(
+    proof: &mut dyn ProductProof,
+    program: &hirsel_core_front::Program<'_>,
+    product: CheckProduct,
+    inputs: &CorpusManifest,
+    tests: impl Iterator<Item = SourceId> + Clone,
+) -> io::Result<CheckProduct> {
+    if !product.accepted() {
+        return Ok(product);
+    }
+    let product = finish_authority(
+        product,
+        inputs,
+        crate::AuthorityReport::None,
+        tests.clone(),
+        None,
+    )?;
+    let mut tests: BTreeSet<_> = tests.collect();
+    if let Some(image) = &product.image {
+        tests.extend(&image.directory()?.test_sources);
+    }
+    proof.prove(program, &product, &tests)?;
+    Ok(product)
+}
