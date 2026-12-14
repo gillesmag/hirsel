@@ -1,6 +1,7 @@
 // An attempted query cannot publish a value or a cover before Store accepts its read set.
 pub type Viewed: shareable + send {
     covers: List[Cover],
+    published: List[SlotCover],
     value: Bytes,
     reads: List[store.Read]
 }
@@ -144,9 +145,15 @@ fn query_projection[Outer: send](
                 )
             }
             match take projected {
-                Ok(
-                    Ok(take spans),
-                ) => Imaged(Viewed(covers: take spans, value: take value, reads: take reads)),
+                Ok(Ok(take spans)) => {
+                    let published = published_covers(declared, spans)
+                    Imaged(Viewed(
+                        covers: take spans,
+                        published: take published,
+                        value: take value,
+                        reads: take reads,
+                    ))
+                },
                 Ok(Error(take problem)) => finish_projection(take problem, take reads),
                 Error(limit) => Faulted(Failed(OutOfTime(limit.steps)), take reads),
             }

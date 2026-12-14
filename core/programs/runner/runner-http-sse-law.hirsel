@@ -276,9 +276,9 @@ fn sse_law_render_rows(to: WirePort, at: u64, complete: bool, take rows: List[Ro
     let mut frames = owes_new()
     let index = owe(mut frames, 1u64, at)
     let packed = if complete {
-        pack_complete(b"", rows)
+        pack_complete(b"", rows, list.new())
     } else {
-        pack_delta(false, b"", rows, list.new())
+        pack_delta(false, b"", rows, list.new(), list.new())
     }
     owe_law_push_group(
         mut frames.rows[index],
@@ -1465,8 +1465,8 @@ fn test_sse_repair_batch(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[()
     )
     let mut kept: List[Row] = list.new()
     list.push(mut kept, Row(slot: 0u16, key: b"\x00\x00\x00\x01\x01\x00\x00\x00", value: Some(b"")))
-    let delta = result.unwrap(pack_delta(false, b"", stale, list.new()))
-    let complete = result.unwrap(pack_complete(b"", kept))
+    let delta = result.unwrap(pack_delta(false, b"", stale, list.new(), list.new()))
+    let complete = result.unwrap(pack_complete(b"", kept, list.new()))
     owe_law_push_group(
         mut frames.rows[index],
         OwedGroup(sub: 0u32, complete: false, payload: take delta),

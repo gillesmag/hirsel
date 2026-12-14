@@ -6,9 +6,9 @@ fn fixture_owed_group(sub: u32, complete: bool, rows: List[SubRow]) -> OwedGroup
         }
     }
     let packed = if complete {
-        pack_complete(list.new(), members)
+        pack_complete(list.new(), members, list.new())
     } else {
-        pack_delta(false, list.new(), members, list.new())
+        pack_delta(false, list.new(), members, list.new(), list.new())
     }
     OwedGroup(sub: sub, complete: complete, payload: result.unwrap(take packed))
 }

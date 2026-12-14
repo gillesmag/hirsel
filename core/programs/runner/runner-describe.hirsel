@@ -564,6 +564,7 @@ fn describe_error(
                 Bounds => Bounds,
                 EventLimit(_) => Bounds,
                 RoomBounds => Bounds,
+                UnknownSlot(_) => Bounds,
                 Unservable(take u) => {
                     let UnservableBound(entry: take entry, requested, available) = take u
                     UnservableView(take entry, Room(requested, available))

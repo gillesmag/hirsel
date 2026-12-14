@@ -37,6 +37,7 @@ fn dev_vector_description(which: u64) -> Describe {
             } else {
                 dev_vector_schema(std.codec.of_u64())
             },
+            disclosed: false,
         ),
     )
     let result_schema = result

@@ -28,8 +28,7 @@ pub fn group_sub(group: Group) -> u32 {
 
 // One subscription's group as the wire carries it after the union tag and sub. A complete
 // payload encodes (Bytes, List[Row], List[SlotCover]). A delta payload encodes (Option[Bytes],
-// List[Row], List[GroupEvent], List[SlotCover]). Every slot the Runner publishes is opaque, so
-// its covers are empty.
+// List[Row], List[GroupEvent], List[SlotCover]).
 type OwedGroup: send {
     sub: u32,
     complete: bool,
@@ -40,8 +39,16 @@ fn owed_group_size(group: OwedGroup) -> u64 noalloc {
     8u64 + list.len(group.payload)
 }
 
-fn delta_payload_size(value: Option[u64], projected: List[Row], events: List[OrderedEvent]) -> u64 {
-    let mut wanted = 16u64 + slot_payload_size(0u64, projected)
+fn delta_payload_size(
+    value: Option[u64],
+    projected: List[Row],
+    events: List[OrderedEvent],
+    covers: List[SlotCover],
+) -> u64 {
+    let mut wanted = int.saturating_add(
+        16u64 + slot_payload_size(0u64, projected),
+        wire_covers_size(covers),
+    )
     if let Some(n) = value {
         wanted = int.saturating_add(wanted, 4u64 + n)
     }
@@ -63,15 +70,63 @@ fn packed_result(
     }
 }
 
-fn pack_complete(value: Bytes, projected: List[Row]) -> Result[Arc[Bytes], Capacity] {
-    let requested = int.saturating_add(12u64, slot_payload_size(list.len(value), projected))
+// A slot's boundary changes only on a rerun, so a Delta lists the disclosed slots whose
+// published cover differs from the view's previous image and nothing else.
+fn changed_covers(previous: List[SlotCover], current: List[SlotCover]) -> List[SlotCover] {
+    let mut changed: List[SlotCover] = list.new()
+    let mut i = 0u64
+    while i < list.len(current) {
+        if i >= list.len(previous) || !same_cover(previous[i], current[i]) {
+            list.push(mut changed, clone(current[i]))
+        }
+        i += 1u64
+    }
+    take changed
+}
+
+fn same_cover(a: SlotCover, b: SlotCover) -> bool {
+    if a.slot != b.slot {
+        return false
+    }
+    let Covered(left, left_tail) = a.cover else {
+        let Opaque = b.cover else {
+            return false
+        }
+        return true
+    }
+    let Covered(right, right_tail) = b.cover else {
+        return false
+    }
+    if left_tail != right_tail || list.len(left) != list.len(right) {
+        return false
+    }
+    let mut i = 0u64
+    while i < list.len(left) {
+        if left[i].lo != right[i].lo || left[i].hi != right[i].hi {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+fn pack_complete(
+    value: Bytes,
+    projected: List[Row],
+    covers: List[SlotCover],
+) -> Result[Arc[Bytes], Capacity] {
+    let requested = int.saturating_add(
+        12u64,
+        int.saturating_add(slot_payload_size(list.len(value), projected), wire_covers_size(covers)),
+    )
     let packed = isolate(
         scoped fn() -> Result[Arc[Bytes], std.codec.EncodeError] {
             let mut body_bytes: Bytes = list.with_capacity(requested)
             std.codec.encode(std.codec.of_bytes(), mut body_bytes, value)?
             let row_codec: std.codec.Codec[List[Row]] = std.codec.of_list()
             std.codec.encode(row_codec, mut body_bytes, projected)?
-            std.codec.put_u32(mut body_bytes, 0u32)
+            let cover_codec: std.codec.Codec[List[SlotCover]] = std.codec.of()
+            std.codec.encode(cover_codec, mut body_bytes, covers)?
             Ok(arc.new(take body_bytes))
         },
     )
@@ -84,6 +139,7 @@ fn pack_delta(
     value: Bytes,
     projected: List[Row],
     events: List[OrderedEvent],
+    covers: List[SlotCover],
 ) -> Result[Arc[Bytes], Capacity] {
     let requested = delta_payload_size(
         if changed {
@@ -93,6 +149,7 @@ fn pack_delta(
         },
         projected,
         events,
+        covers,
     )
     let packed = isolate(
         scoped fn() -> Result[Arc[Bytes], std.codec.EncodeError] {
@@ -113,20 +170,29 @@ fn pack_delta(
                 std.codec.put_u32(mut body_bytes, occurrence.order)
                 std.codec.encode(std.codec.of_bytes(), mut body_bytes, occurrence.payload)?
             }
-            std.codec.put_u32(mut body_bytes, 0u32)
+            let cover_codec: std.codec.Codec[List[SlotCover]] = std.codec.of()
+            std.codec.encode(cover_codec, mut body_bytes, covers)?
             Ok(arc.new(take body_bytes))
         },
     )
     packed_result(requested, take packed)
 }
 
-fn complete_group(limit: u64, value: Bytes, projected: List[Row]) -> Result[Arc[Bytes], Capacity] {
+fn complete_group(
+    limit: u64,
+    value: Bytes,
+    projected: List[Row],
+    covers: List[SlotCover],
+) -> Result[Arc[Bytes], Capacity] {
     let available = int.saturating_sub(limit, BATCH_HEADER_BYTES + COMPLETE_HEADER_BYTES)
-    let requested = slot_payload_size(list.len(value), projected)
+    let requested = int.saturating_add(
+        slot_payload_size(list.len(value), projected),
+        wire_covers_size(covers),
+    )
     if requested > available {
         return Error(Capacity(requested: requested, available: available))
     }
-    pack_complete(value, projected)
+    pack_complete(value, projected, covers)
 }
 
 fn deliver_round_group(

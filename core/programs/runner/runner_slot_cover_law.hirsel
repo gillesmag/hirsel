@@ -1,0 +1,232 @@
+fn cover_law_slots() -> Result[Slots[ImageLawHandles], RegisterError] {
+    let mut named = image_slots()?
+    disclose(mut named, "first")?
+    Ok(take named)
+}
+
+fn cover_law_place(mut r: Registry[(), ImageLawHandles]) -> Result[(), RegisterError] {
+    query(mut r, image_law_query, cover_law_slots()?, 131072u64, DEFAULT_STEPS)
+}
+
+fn cover_law_steady_query(
+    tx: store.Tx,
+    h: ImageLawHandles,
+    take _test: ImageLawCase,
+) -> Result[Answer[u64], Capacity] {
+    let mut selected = covers()
+    let n = option.unwrap(result.unwrap(store.cell_fetch(tx, h.setting)))
+    result.unwrap(cover_log(mut selected, "first", h.first, 0u64, 5u64))
+    Ok(Answer(value: n, covers: take selected))
+}
+
+fn cover_law_steady(mut r: Registry[(), ImageLawHandles]) -> Result[(), RegisterError] {
+    query(mut r, cover_law_steady_query, cover_law_slots()?, 131072u64, DEFAULT_STEPS)
+}
+
+fn cover_law_unknown(mut r: Registry[(), ImageLawHandles]) -> Result[(), RegisterError] {
+    let mut named = image_slots()?
+    disclose(mut named, "missing")?
+    query(mut r, image_law_query, take named, 131072u64, DEFAULT_STEPS)
+}
+
+fn cover_law_twice(mut r: Registry[(), ImageLawHandles]) -> Result[(), RegisterError] {
+    let mut named = cover_law_slots()?
+    disclose(mut named, "first")?
+    query(mut r, image_law_query, take named, 131072u64, DEFAULT_STEPS)
+}
+
+fn cover_law_board(
+    place: StaticFn[fn(mut Registry[(), ImageLawHandles]) -> Result[(), RegisterError]],
+    db: store.Db,
+    h: ImageLawHandles,
+) -> (Board[(), ImageLawHandles], Bytes) waits {
+    let mut registered = result.unwrap(placed(place, 1048576u64))
+    result.unwrap(bind_query_slots(mut registered, h))
+    let key = {
+        let entry = view registered.t.exported[0u64]
+        entry_key(
+            entry.described.identity,
+            entry.args_fp,
+            entry.result_fp,
+            entry.described.recovery,
+        )
+    }
+    let b = Board(
+        r: take registered,
+        h: arc.new(clone(h)),
+        read_handle: result.unwrap(store.reader(db)),
+        reads: publisher_reads(),
+        base: RowsAt(store.snapshot(db)),
+        newest: None,
+        subs: subscriptions(),
+    )
+    (take b, take key)
+}
+
+fn cover_law_span(lo: u64, hi: u64) -> KeySpan {
+    KeySpan(lo: Some(image_law_key(1u8, Some(lo))), hi: Some(image_law_key(1u8, Some(hi))))
+}
+
+fn cover_law_first(spans: List[KeySpan], tail: Option[u64]) -> List[SlotCover] {
+    let mut covers: List[SlotCover] = list.new()
+    list.push(mut covers, SlotCover(slot: 0u16, cover: Covered(clone(spans), tail)))
+    take covers
+}
+
+fn cover_law_bytes(covers: List[SlotCover]) -> Bytes {
+    let codec: std.codec.Codec[List[SlotCover]] = std.codec.of()
+    let mut out: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut out, covers))
+    take out
+}
+
+fn cover_law_expect(
+    owing: Owe,
+    complete: bool,
+    rows: u64,
+    covers: List[SlotCover],
+    message: String,
+) -> Result[(), String] {
+    let content = owe_content_view(owing)
+    if list.len(content.groups) != 1u64 || content.groups[0u64].complete != complete {
+        return Error(clone(message))
+    }
+    let (got_rows, got) = match unpack_group(content.groups[0u64]) {
+        Complete(_, _, take listed, take published) => (list.len(listed), take published),
+        Delta(_, _, take listed, _, take published) => (list.len(listed), take published),
+    }
+    if got_rows != rows || cover_law_bytes(got) != cover_law_bytes(covers) {
+        return Error(clone(message))
+    }
+    Ok(())
+}
+
+fn cover_law_rerun(clock: Clock, random: Random) -> Result[(), String] waits {
+    let (take opened, take h) = image_law_db(clock, random)
+    let mut db = take opened
+    image_law_write(mut db, h, Fill(10u64, 0u64))
+    image_law_write(mut db, h, Setting(3u64))
+    let (take configured, take key) = cover_law_board(cover_law_place, db, h)
+    let mut board = take configured
+    let mut fixed: List[KeySpan] = list.new()
+    list.push(mut fixed, cover_law_span(0u64, 5u64))
+    cover_law_expect(
+        image_law_sub(mut board, key, 1u64, Grow),
+        true,
+        8u64,
+        cover_law_first(fixed, Some(3u64)),
+        "Complete did not publish the disclosed slot's boundaries",
+    )?
+    image_law_write(mut db, h, Setting(10u64))
+    cover_law_expect(
+        image_law_one(step(mut board, db)),
+        false,
+        2u64,
+        cover_law_first(fixed, Some(10u64)),
+        "a moved boundary did not travel in the same Delta as its rows",
+    )?
+    image_law_write(mut db, h, Fill(1u64, 0u64))
+    cover_law_expect(
+        image_law_one(image_law_cover_round(mut board, db)),
+        false,
+        1u64,
+        list.new(),
+        "an unchanged boundary was republished",
+    )?
+    if !mark_due(mut board.subs, 1u64, 1u32) {
+        return Error("disclosed subscriber did not become due")
+    }
+    let version = published_version(board.base)
+    cover_law_expect(
+        repair_entry(mut board, 1u64, 1u32, version),
+        true,
+        11u64,
+        cover_law_first(fixed, Some(10u64)),
+        "repair Complete did not restate every disclosed boundary",
+    )?
+    result.unwrap(store.close(take db))
+    Ok(())
+}
+
+fn cover_law_opaque(clock: Clock, random: Random) -> Result[(), String] waits {
+    let (take opened, take h) = image_law_db(clock, random)
+    let mut db = take opened
+    image_law_write(mut db, h, Fill(5u64, 2u64))
+    image_law_write(mut db, h, Setting(1u64))
+    let (take configured, take key) = cover_law_board(cover_law_place, db, h)
+    let mut board = take configured
+    cover_law_expect(
+        image_law_sub(mut board, key, 1u64, Move),
+        true,
+        2u64,
+        cover_law_first(list.new(), None),
+        "an undisclosed slot's boundaries were published",
+    )?
+    image_law_write(mut db, h, Setting(0u64))
+    cover_law_expect(
+        image_law_one(step(mut board, db)),
+        false,
+        5u64,
+        cover_law_first(list.new(), Some(3u64)),
+        "moving reads between slots changed the wrong boundaries",
+    )?
+    image_law_write(mut db, h, Setting(1u64))
+    cover_law_expect(
+        image_law_one(step(mut board, db)),
+        false,
+        5u64,
+        cover_law_first(list.new(), None),
+        "a disclosed slot left behind kept its old boundary",
+    )?
+    result.unwrap(store.close(take db))
+    Ok(())
+}
+
+fn cover_law_unmoved(clock: Clock, random: Random) -> Result[(), String] waits {
+    let (take opened, take h) = image_law_db(clock, random)
+    let mut db = take opened
+    image_law_write(mut db, h, Fill(10u64, 0u64))
+    image_law_write(mut db, h, Setting(3u64))
+    let (take configured, take key) = cover_law_board(cover_law_steady, db, h)
+    let mut board = take configured
+    let mut fixed: List[KeySpan] = list.new()
+    list.push(mut fixed, cover_law_span(0u64, 5u64))
+    cover_law_expect(
+        image_law_sub(mut board, key, 1u64, Mixed),
+        true,
+        5u64,
+        cover_law_first(fixed, None),
+        "steady Complete did not publish its boundary",
+    )?
+    image_law_write(mut db, h, Setting(4u64))
+    cover_law_expect(
+        image_law_one(step(mut board, db)),
+        false,
+        0u64,
+        list.new(),
+        "a rerun republished a boundary that did not move",
+    )?
+    result.unwrap(store.close(take db))
+    Ok(())
+}
+
+fn cover_law_marks() -> Result[(), String] {
+    let Error(UnknownSlot(name)) = placed(cover_law_unknown, 1048576u64) else {
+        return Error("disclose accepted an undeclared slot")
+    }
+    if name != string.as_bytes("missing") {
+        return Error("undeclared disclosure named the wrong slot")
+    }
+    let Error(AlreadyRegistered(_)) = placed(cover_law_twice, 1048576u64) else {
+        return Error("disclose accepted a second mark")
+    }
+    Ok(())
+}
+
+@test
+fn test_slot_covers(clock: Clock, random: Random) -> Result[(), String] waits {
+    cover_law_marks()?
+    cover_law_rerun(clock, random)?
+    cover_law_unmoved(clock, random)?
+    cover_law_opaque(clock, random)
+}

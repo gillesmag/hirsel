@@ -416,6 +416,7 @@ pkg_v1.Package(
             ("runner_query_law_entries.hirsel", "runner"),
             ("runner_named_slot_law.hirsel", "runner"),
             ("runner_slot_image_law.hirsel", "runner"),
+            ("runner_slot_cover_law.hirsel", "runner"),
             ("runner_terminal_age_law.hirsel", "runner"),
             ("runner_shared_view_law.hirsel", "runner"),
             ("runner_value_group_law.hirsel", "runner"),

@@ -1,11 +1,14 @@
 pub type SlotKind: key + codec + send = Table() | Cell() | Log() | Groups() | SeqTable()
 
+// `disclosed` publishes the slot's covers as its key boundaries (§3 "Coverage"). It is part of
+// the query key and Describe, and every slot starts opaque until `disclose` marks it.
 pub type SlotSchema: codec + shareable + send {
     name: String,
     kind: SlotKind,
     key: Bytes,
     key_json: Bytes,
-    value: Bytes
+    value: Bytes,
+    disclosed: bool
 }
 
 type HttpKey = own[send] fn(Bytes, mut Bytes) -> Result[(), store.Error]
@@ -96,6 +99,7 @@ fn declare_slot[H: send, K, V: codec](
         key: take key,
         key_json: take key_json,
         value: take value,
+        disclosed: false,
     )
     let check: RowCheck = match ordered {
         Some(_) => fn(row: Row) -> Result[(), std.codec.DecodeError] {
@@ -318,6 +322,20 @@ pub fn slot_groups[H: send, G: codec](
         value_codec,
         take bind_selector,
     )
+}
+
+// Marks a declared slot's covers as public key boundaries. The author authorizes every endpoint
+// the query selects on it, including spans that hold no row.
+pub fn disclose[H: send](mut s: Slots[H], name: String) -> Result[(), RegisterError] {
+    let Some(position) = option.copied(map.get(s.numbers, name)) else {
+        return Error(UnknownSlot(clone(string.as_bytes(name))))
+    }
+    let index: u64 = int.widen(position)
+    if s.declared[index].description.disclosed {
+        return Error(AlreadyRegistered(clone(string.as_bytes(name))))
+    }
+    s.declared[index].description.disclosed = true
+    Ok(())
 }
 
 fn canonical_http_key[K](
@@ -638,6 +656,39 @@ fn matched_covers[H: send](
         }
     }
     Ok(merge_covers(take ordered))
+}
+
+// Every disclosed slot's boundary in slot order, from the merged registration. An undisclosed
+// slot is never listed, so a group leaves it Opaque.
+fn published_covers[H: send](declared: Slots[H], spans: List[Cover]) -> List[SlotCover] {
+    let mut published: List[SlotCover] = list.new()
+    let mut next = 0u64
+    let mut slot_index = 0u64
+    while slot_index < list.len(declared.declared) {
+        let mut keyed: List[KeySpan] = list.new()
+        let mut tail: Option[u64] = None
+        while next < list.len(spans) && int.widen(spans[next].slot) == slot_index {
+            match spans[next].tail {
+                Some(n) => {
+                    tail = Some(n)
+                },
+                None => {
+                    let lo: Bytes = clone(spans[next].low)
+                    let hi: Bytes = clone(spans[next].high)
+                    list.push(mut keyed, KeySpan(lo: Some(take lo), hi: Some(take hi)))
+                },
+            }
+            next += 1u64
+        }
+        if declared.declared[slot_index].description.disclosed {
+            list.push(
+                mut published,
+                SlotCover(slot: int.truncate(slot_index), cover: Covered(take keyed, tail)),
+            )
+        }
+        slot_index += 1u64
+    }
+    take published
 }
 
 fn slots_ready(

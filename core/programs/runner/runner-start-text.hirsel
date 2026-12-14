@@ -381,6 +381,13 @@ pub fn start_text(problem: StartError) -> String {
                 mut line, " declares a \(u.requested) B allowance but place.publisher_bytes leaves its queries \(u.available) B of staging; raise place.publisher_bytes by at least \(int.saturating_sub(u.requested, u.available)) B or lower the view's bytes (RUNNER-SPEC §1.1)",
             )
         },
+        Open(Place(UnknownSlot(name))) => {
+            string.push(mut line, "Place registration: disclose names undeclared slot ")
+            match string.from_utf8(clone(name)) {
+                Ok(take text) => string.push(mut line, text),
+                Error(_) => string.push(mut line, "\(name:x)"),
+            }
+        },
         Open(Place(AlreadyRegistered(identity))) => {
             string.push(mut line, "Place registration: entry ")
             push_identity(mut line, identity)

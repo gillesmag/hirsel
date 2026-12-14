@@ -8,6 +8,7 @@ pub type RegisterError: shareable + cross =
     | InvalidBinding(BindError)
     | Unservable(UnservableBound)
     | Unfunded(UnservableBound)
+    | UnknownSlot(Bytes)
 
 pub type UnservableBound: shareable + cross {
     entry: Bytes,
@@ -244,6 +245,7 @@ fn refusal_code(e: RegisterError) -> u64 {
         InvalidBinding(_) => 5u64,
         Unservable(_) => 6u64,
         Unfunded(_) => 6u64,
+        UnknownSlot(_) => 3u64,
     }
 }
 

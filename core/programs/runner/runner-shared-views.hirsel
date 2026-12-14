@@ -201,6 +201,7 @@ fn view_charge(image: Viewed) -> u64 {
             32u64 + wire_round(list.len(span.low)) + wire_round(list.len(span.high)),
         )
     }
+    charge = int.saturating_add(charge, retained_covers_charge(image.published))
     int.saturating_add(charge, read_charge(image.reads))
 }
 
@@ -338,7 +339,12 @@ fn repair_entry[G: send, H: shareable + inert + send](
     match take projected {
         Ok(()) => {
             let materialized = slot_rows(take rows)
-            match complete_group(frame_limit, current_image.value, materialized) {
+            match complete_group(
+                frame_limit,
+                current_image.value,
+                materialized,
+                current_image.published,
+            ) {
                 Ok(take packed) => {
                     clear_due(mut b.subs, id)
                     if let Content(mut content) = owes.rows[0u64].body {

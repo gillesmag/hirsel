@@ -777,7 +777,7 @@ fn at_base_generation[G: send, H: shareable + inert + send](
             let projected = slot_rows(take rows)
             let limit = subscription_frame_limit(input)
             let charge = subscription_charge(b.subs, who, sub, input, view_charge(image))
-            let body = complete_group(limit, image.value, projected)
+            let body = complete_group(limit, image.value, projected, image.published)
             let admission = (charge, take body)
             match take admission {
                 (Ok(assigned), Ok(take packed)) => {
@@ -1359,12 +1359,13 @@ fn project_group(
     take output: Log[Row],
     value: Bytes,
     changed: bool,
+    take covers: List[SlotCover],
 ) -> Option[Arc[GroupProjection]] {
     let rows = slot_rows(take output)
-    if !changed && list.len(rows) == 0u64 {
+    if !changed && list.len(rows) == 0u64 && list.len(covers) == 0u64 {
         return None
     }
-    let packed = pack_delta(changed, value, rows, list.new())
+    let packed = pack_delta(changed, value, rows, list.new(), covers)
     Some(arc.new(GroupProjection(rows: take rows, packed: take packed)))
 }
 
@@ -1394,7 +1395,8 @@ fn advance_view[G: send, H: shareable + inert + send](
         ) {
             Imaged(take v) => {
                 let changed = v.value != image.value
-                let group = project_group(take rows, v.value, changed)
+                let covers = changed_covers(image.published, v.published)
+                let group = project_group(take rows, v.value, changed, take covers)
                 Refreshed(take v, take group)
             },
             Stopped(take why) => EndSub(take why),
@@ -1403,7 +1405,7 @@ fn advance_view[G: send, H: shareable + inert + send](
         }
     }
     match project_changes(b, entry.input.key, newest, image.covers, rows) {
-        Ok(()) => Rows(project_group(take rows, list.new(), false)),
+        Ok(()) => Rows(project_group(take rows, list.new(), false, list.new())),
         Error(Stopped(take why)) => EndSub(take why),
         Error(Lost(problem, _)) => ResetSubs(read_failed(problem)),
         Error(_) => ResetSubs(false),

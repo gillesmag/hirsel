@@ -543,7 +543,7 @@ fn event_budget_update(sub: u32, generation: u64, at: u64, saved_call: Option[u6
     let mut body = empty_owe_content()
     let mut payload: Bytes = list.with_capacity(128u64)
     list.fill(mut payload, 128u64, 65u8)
-    let packed = result.unwrap(pack_delta(true, payload, list.new(), list.new()))
+    let packed = result.unwrap(pack_delta(true, payload, list.new(), list.new(), list.new()))
     body.group_bytes = 8u64 + list.len(packed)
     list.push(mut body.groups, OwedGroup(sub: sub, complete: false, payload: take packed))
     list.push(mut body.generations, (sub, generation))

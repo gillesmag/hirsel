@@ -221,6 +221,9 @@ fn manifest_slots(raw: Bytes, mut at: u64) -> Result[List[ManifestSlot], Manifes
         let key = manifest_span(raw, mut at)?
         let key_json = manifest_span(raw, mut at)?
         let value = manifest_span(raw, mut at)?
+        if manifest_u8(raw, mut at)? > 1u8 {
+            return Error(MalformedDescribe())
+        }
         list.push(mut found, ManifestSlot(name, kind, key, key_json, value))
     }
     Ok(take found)

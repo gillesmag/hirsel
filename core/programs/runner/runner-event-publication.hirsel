@@ -244,6 +244,7 @@ fn add_event_group(
     let mut changed = false
     let mut rows: List[Row] = list.new()
     let mut events: List[OrderedEvent] = list.new()
+    let mut covers: List[SlotCover] = list.new()
     let mut replaced = 0u64
     if index != list.len(owed.groups) {
         replaced = owed_group_size(owed.groups[index])
@@ -252,7 +253,7 @@ fn add_event_group(
             take old_value,
             take old_rows,
             take old_events,
-            _,
+            take old_covers,
         ) = unpack_group(owed.groups[index]) else {
             fail("runner: complete group taken as a delta")
         }
@@ -261,6 +262,7 @@ fn add_event_group(
             changed = true
         }
         rows = take old_rows
+        covers = take old_covers
         for take occurrence in take old_events {
             let GroupEvent(order: order, payload: take payload) = take occurrence
             list.push(mut events, OrderedEvent(order: order, payload: arc.new(take payload)))
@@ -280,7 +282,7 @@ fn add_event_group(
     let others = owed.group_bytes - replaced
     let required = int.saturating_add(
         others,
-        BATCH_HEADER_BYTES + 8u64 + delta_payload_size(value_size, rows, events),
+        BATCH_HEADER_BYTES + 8u64 + delta_payload_size(value_size, rows, events, covers),
     )
     if limit < owed.frame_limit {
         owed.frame_limit = limit
@@ -288,7 +290,7 @@ fn add_event_group(
     if required > owed.frame_limit {
         return false
     }
-    let Ok(take body) = pack_delta(changed, value, rows, events) else {
+    let Ok(take body) = pack_delta(changed, value, rows, events, covers) else {
         return false
     }
     owed.group_bytes = others + 8u64 + list.len(body)
