@@ -34,6 +34,8 @@ pub struct Driver {
     /// The delay before the next dial, when this driver dials again by itself.
     backoff: Option<u64>,
     retry: Option<Instant>,
+    /// The `WaitUntil` operations not yet due, each with its instant.
+    timers: Vec<(u64, Instant)>,
     dial_error: Option<DialError>,
     #[cfg(hirsel_tap)]
     tap: Option<Box<dyn FnMut(&StepInput, &StepOutput) + Send>>,
@@ -51,6 +53,7 @@ impl Driver {
             started: Instant::now(),
             backoff: None,
             retry: None,
+            timers: Vec::new(),
             dial_error: None,
             #[cfg(hirsel_tap)]
             tap: None,
@@ -129,7 +132,7 @@ impl Driver {
             if result != PullResult::Empty || self.state.is_ended() || deadline <= Instant::now() {
                 return result;
             }
-            if matches!(self.link, Link::Down) && self.retry.is_none() {
+            if matches!(self.link, Link::Down) && self.retry.is_none() && self.timers.is_empty() {
                 return result;
             }
             self.wait(deadline);
@@ -138,13 +141,17 @@ impl Driver {
 
     /// Blocks until the connection may have something new, or until `deadline`.
     pub fn wait(&mut self, deadline: Instant) {
-        let until = self.retry.map_or(deadline, |retry| retry.min(deadline));
+        let timer = self.timers.iter().map(|(_, at)| *at).min();
+        let until = [self.retry, timer]
+            .into_iter()
+            .flatten()
+            .fold(deadline, Instant::min);
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return;
         }
         match &mut self.link {
-            Link::Down if self.retry.is_some() => std::thread::sleep(left),
+            Link::Down if self.retry.is_some() || timer.is_some() => std::thread::sleep(left),
             Link::Down => {}
             Link::Dialing(_, arriving) => match arriving.recv_timeout(left) {
                 Ok(dialed) => self.dialed(dialed),
@@ -165,6 +172,11 @@ impl Driver {
     }
 
     fn poll(&mut self) {
+        let now = Instant::now();
+        while let Some(at) = self.timers.iter().position(|(_, due)| *due <= now) {
+            let (operation, _) = self.timers.swap_remove(at);
+            self.drive(StepInput::Completed(operation, Completion::Done), 0, true);
+        }
         if self.retry.is_some_and(|retry| retry <= Instant::now()) {
             self.retry = None;
             self.drive(StepInput::Host(HostCommand::Reconnect), 0, true);
@@ -300,9 +312,14 @@ impl Driver {
                 let now = SystemTime::now().duration_since(UNIX_EPOCH);
                 Completion::Time(now.map_or(0, |now| now.as_millis() as u64))
             }
-            DriverRequest::WaitUntil(_) | DriverRequest::Storage(_) => {
-                Completion::Failed("CapabilityUnavailable".into())
+            DriverRequest::WaitUntil(until) => {
+                let now = SystemTime::now().duration_since(UNIX_EPOCH);
+                let now = now.map_or(0, |now| now.as_millis() as u64);
+                let left = Duration::from_millis(until.saturating_sub(now));
+                self.timers.push((effect.operation, Instant::now() + left));
+                return;
             }
+            DriverRequest::Storage(_) => Completion::Failed("CapabilityUnavailable".into()),
         };
         self.apply(StepInput::Completed(effect.operation, done), 0, true);
     }

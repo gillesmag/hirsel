@@ -12,6 +12,13 @@ pub(super) enum Blocked {
     Capacity,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Retry {
+    After(u64),
+    /// The Runner time `TooEarly` named.
+    At(u64),
+}
+
 pub(super) struct OwnedQueue {
     pub key: Vec<u8>,
     pub token: [u8; 16],
@@ -170,9 +177,20 @@ impl ClientState {
         52 + self.place.entries[entry].want.identity.len() + 17
     }
 
-    fn runner_now(&self) -> Option<u64> {
-        let (wall, anchor) = (self.wall?, self.clock_sample?);
-        Some(self.sample.saturating_add(wall.saturating_sub(anchor)))
+    /// Turns a pending claim retry into a wait, now that the driver has said what time it is.
+    pub(super) fn schedule_retry(&mut self, wall: u64, effects: &mut Vec<StepEffect>) {
+        let Some(retry) = self.retry.take() else {
+            return;
+        };
+        let anchor = self.clock_sample.unwrap_or(wall);
+        let wait = match retry {
+            Retry::After(ms) => ms,
+            Retry::At(at) => {
+                let now = self.sample.saturating_add(wall.saturating_sub(anchor));
+                at.saturating_sub(now).max(1)
+            }
+        };
+        self.effect(DriverRequest::WaitUntil(wall.saturating_add(wait)), effects);
     }
 
     /// Claims one queue that has work and no owner on this connection. Only one claim is
@@ -333,8 +351,6 @@ impl ClientState {
                 queue.genesis = false;
                 queue.reported = cursor;
                 self.claiming = None;
-                // A send-once head that may have been sent before this epoch never runs
-                // again, so its Fate is unknown.
                 let head = self.members(at).next();
                 if let Some(index) = head {
                     let intent = &mut self.intents[index];
@@ -350,16 +366,17 @@ impl ClientState {
                 }
             }
             QueuePlacementStatus::QueueFull | QueuePlacementStatus::TooEarly(_) => {
-                let wait = match status {
-                    QueuePlacementStatus::TooEarly(at) => self
-                        .runner_now()
-                        .map_or(1, |now| at.saturating_sub(now).max(1)),
-                    _ => 25,
-                };
                 self.claiming = None;
                 self.queues[at].blocked = Blocked::Retry;
-                let until = self.wall.unwrap_or(0).saturating_add(wait);
-                self.effect(DriverRequest::WaitUntil(until), effects);
+                if self.retry.is_none() {
+                    self.retry = Some(match status {
+                        QueuePlacementStatus::TooEarly(at) => Retry::At(at),
+                        _ => Retry::After(25),
+                    });
+                }
+                if !self.in_flight.iter().any(|(_, owed)| *owed == Owed::Clock) {
+                    self.effect(DriverRequest::Clock, effects);
+                }
             }
             QueuePlacementStatus::HistoryMissing => {
                 self.claiming = None;
@@ -506,8 +523,8 @@ impl ClientState {
         *physical = FRAME_HEADER as usize;
     }
 
-    /// Claims and dispatches the owned queues within the credit. Returns false once the credit
-    /// stops it, after asking for a window.
+    /// Claims and dispatches the owned queues within the credit, asking for a window when the
+    /// credit stops them.
     pub(super) fn dispatch_queues(
         &mut self,
         credit: &CallCredit,
@@ -596,7 +613,7 @@ impl ClientState {
                 self.spent_bytes += cost;
                 sent_any = true;
                 let size = header + length;
-                if physical + size > self.frame_limit {
+                if physical + size > self.frame_limit || starts.len() == CALLS_MAX {
                     self.flush_starts(&mut starts, &mut physical, effects);
                 }
                 let intent = &self.intents[index];
@@ -618,7 +635,6 @@ impl ClientState {
                     CallStart::NumberedStart(length as u32, item)
                 };
                 if initial < length {
-                    // A start too large for one frame goes alone, its rest in pieces.
                     self.send(Frame::Call(vec![start], Vec::new()), effects);
                     let width = self.frame_limit - 20;
                     for offset in (initial..length).step_by(width) {
@@ -838,10 +854,9 @@ impl ClientState {
             queue.handle = None;
             queue.owned = false;
             queue.cursor = None;
-            if queue.blocked == Blocked::Retry {
-                queue.blocked = Blocked::No;
-            }
+            queue.blocked = Blocked::No;
         }
+        self.retry = None;
         for intent in &mut self.intents {
             if intent.queue.is_some() {
                 intent.marks.sent = false;

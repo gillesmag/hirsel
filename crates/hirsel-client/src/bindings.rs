@@ -84,12 +84,24 @@ impl<Arguments: Wire, Returned: Wire> CallBinding<Arguments, Returned> {
         arguments: &Arguments,
         deadline_ms: u32,
     ) -> Result<HostCommand, CodecError> {
+        self.queued(place, intent, arguments, deadline_ms, Vec::new())
+    }
+
+    /// A call on the owned queue the host names `queue` (CLIENT-SPEC section 6).
+    pub fn queued(
+        &self,
+        place: &PlaceConfiguration,
+        intent: Vec<u8>,
+        arguments: &Arguments,
+        deadline_ms: u32,
+        queue: Vec<u8>,
+    ) -> Result<HostCommand, CodecError> {
         Ok(HostCommand::Call(
             intent,
             place.entries[self.index].want.clone(),
             self.arguments.encode(arguments)?,
             Some(deadline_ms),
-            Vec::new(),
+            queue,
         ))
     }
 }

@@ -22,7 +22,7 @@ mod queues;
 #[path = "traffic.rs"]
 mod traffic;
 
-use queues::{OwnedQueue, QueueSend};
+use queues::{OwnedQueue, QueueSend, Retry};
 
 const FRAME_HEADER: u64 = 12;
 /// Units and held pages have room for this many before the session's first allocation after
@@ -226,8 +226,8 @@ pub struct ClientState {
     queue_sends: Vec<QueueSend>,
     claiming: Option<usize>,
     queue_positions: u32,
-    /// The driver's time at its last clock answer.
-    wall: Option<u64>,
+    /// A claim retry waiting for the driver's time.
+    retry: Option<Retry>,
     /// Every intent's marks as the running step found them.
     undo: Vec<Marks>,
 }
@@ -277,7 +277,7 @@ impl ClientState {
             queue_sends: Vec::new(),
             claiming: None,
             queue_positions: 0,
-            wall: None,
+            retry: None,
             undo: Vec::new(),
         }
     }
@@ -567,7 +567,6 @@ impl ClientState {
                 let settled = fates(&head.publication);
                 let settles = !settled.is_empty();
                 if settles {
-                    // A queued intent that failed stays, retained, until the host acknowledges it.
                     for intent in &mut self.intents {
                         let Some(fate) = settled.iter().find(|fate| fate.intent == intent.id)
                         else {
@@ -592,7 +591,12 @@ impl ClientState {
                     unit: head.publication,
                 };
                 if settles && self.phase == Phase::Ready {
-                    self.activate(effects, None)?;
+                    let (sent, marks) = (effects.len(), self.marks());
+                    if self.activate(effects, None).is_err() {
+                        effects.truncate(sent);
+                        self.restore(marks);
+                        self.end(EndReason::Malformed, effects, Vec::new());
+                    }
                 }
                 return Ok((Some(PullResult::Page(page)), None));
             }
@@ -779,6 +783,16 @@ impl ClientState {
         Ok((None, None))
     }
 
+    fn marks(&self) -> Vec<Marks> {
+        self.intents.iter().map(|intent| intent.marks).collect()
+    }
+
+    fn restore(&mut self, marks: Vec<Marks>) {
+        for (intent, marks) in self.intents.iter_mut().zip(marks) {
+            intent.marks = marks;
+        }
+    }
+
     fn entry_index(&self, want: &Want) -> Option<usize> {
         self.place
             .entries
@@ -824,8 +838,8 @@ impl ClientState {
                 }
             }
             (Owed::Clock, Completion::Time(ms)) => {
-                self.wall = Some(ms);
                 let anchor = *self.clock_sample.get_or_insert(ms);
+                self.schedule_retry(ms, effects);
                 let now = self.sample.saturating_add(ms - ms.min(anchor));
                 if self.phase == Phase::Ready {
                     self.activate(effects, Some(now))?;
@@ -848,7 +862,6 @@ impl ClientState {
             if marks.settling || intent.retained.is_some() {
                 continue;
             }
-            // A queued intent survives a loss: its queue is claimed again on the next connection.
             if intent.queue.is_some() && non_replayable_only {
                 continue;
             }

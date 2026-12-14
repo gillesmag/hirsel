@@ -138,10 +138,9 @@ impl ClientState {
                     && self.window.as_ref().is_some_and(|w| w.head_bytes == head)
                 {
                     self.window = None;
-                    let waiting = self
-                        .intents
-                        .iter()
-                        .position(|intent| !intent.marks.sent && !intent.marks.settling);
+                    let waiting = self.intents.iter().position(|intent| {
+                        intent.queue.is_none() && !intent.marks.sent && !intent.marks.settling
+                    });
                     if let Some(index) = waiting {
                         let fate = self.refuse(index, "WindowRefused");
                         self.publish_local(vec![fate])?;
