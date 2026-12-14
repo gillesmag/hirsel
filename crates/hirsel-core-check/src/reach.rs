@@ -1,0 +1,846 @@
+//! The reach record: one per native request tuple, the walk's result over the
+//! rows it consulted. A request whose consulted rows are all equal to the
+//! record's takes the walk's result from it and reads no instance record; a
+//! request with changed rows expands its unchanged instances from the record's
+//! table and walks the rest as instance records do.
+//!
+//! The law. The walk is a function of the request tuple (the selection) and of
+//! the rows it consulted, absent ones included. It reads the program index only
+//! through [`WalkRows`], whose every accessor records the row it returns, so
+//! the vector is complete by construction. The instance walk reads only the
+//! rows of the definitions it instantiates, and each of those is a root of the
+//! header walk, so the header walk records them. A record is used only if
+//! every vector row equals the live row and the LANG-20 constant set is equal;
+//! an unchanged row keeps its instance's table entry, a function of
+//! `(env, identity, own)` by the instance record's rule.
+//!
+//! The record is one keyed frame of fixed sections (see [`Section`]): a head
+//! ([`Head`]) readable alone, then offset tables, read in place. A request
+//! the request record answers never reads it; any other compares its rows
+//! and constants against the live product. The bytes are a
+//! function of the content, written in canonical order from the current
+//! request, so a patched record is a fresh one byte for byte.
+//!
+//! A record is published only after its executable is stored, and only for
+//! an accepted, complete walk: a refused, interrupted or damaged build
+//! publishes none, and a failed output write leaves it in place. A changed
+//! head is a new generation, the prior sections under the new head, written
+//! by the store's one rename; no section is rewritten in place.
+use super::*;
+use crate::entry_binding::EntryAbi;
+use crate::instances::{Adapter, CodeSignatures, Location};
+
+pub type Definitions = Vec<(ContentHash, crate::store::Bare)>;
+pub use crate::source_rows::{files_digest, sources_digest};
+use crate::store::Bare;
+use hirsel_core_ir::{Closure, Identity};
+use hirsel_core_layout::Target;
+mod stage;
+pub use stage::{Staged, stage_record};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
+
+pub(crate) const REACH_SCHEMA: u32 = 18;
+
+/// One consulted definition's row: its index identity, its instance's own,
+/// read constants' values in ([`crate::comptime::instance_own`]), and its
+/// header when the request owns that header. An image definition's header and body are the image's, which the selection names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Row {
+    id: Option<u32>,
+    own: Option<ContentHash>,
+    header: Option<crate::reuse::Header>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Node {
+    pub row: u32,
+    pub body: bool,
+    pub unavailable: bool,
+    pub edges: Vec<(u32, bool)>,
+}
+
+pub(crate) type Graph = BTreeMap<(DefPath, bool), (Vec<(DefPath, bool)>, bool)>;
+
+#[derive(Clone)]
+pub struct Entry {
+    pub identity: Identity,
+    pub own: Option<ContentHash>,
+    pub body: ContentHash,
+    pub pass: Arc<crate::pass_facts::PassFacts>,
+    pub location: Location,
+    pub object: Bare,
+    pub debug: Option<Bare>,
+    pub definitions: Definitions,
+    pub children: Vec<u32>,
+    pub slots: Vec<Identity>,
+    pub signatures: CodeSignatures,
+    pub adapters: Vec<Adapter>,
+    pub described: Vec<u32>,
+    pub items: Vec<u32>,
+    pub closures: Vec<u32>,
+}
+
+#[derive(Clone)]
+pub struct Fresh {
+    pub identity: Identity,
+    pub own: Option<ContentHash>,
+    pub body: ContentHash,
+    pub pass: Arc<crate::pass_facts::PassFacts>,
+    pub location: Location,
+    pub object: Bare,
+    pub debug: Option<Bare>,
+    pub definitions: Definitions,
+    pub children: Vec<u32>,
+    pub slots: Vec<Identity>,
+    pub signatures: CodeSignatures,
+    pub adapters: Vec<Adapter>,
+    pub described: Vec<u32>,
+    pub items: Vec<DefPath>,
+    pub closures: Vec<u32>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Cleanup {
+    pub identity: Identity,
+    pub key: ContentHash,
+    pub object: Bare,
+    pub debug: Option<Bare>,
+    pub definitions: Definitions,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct EntryLink {
+    pub abi: EntryAbi,
+    pub cleanup: Option<Cleanup>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredEntry<S, H, U, Slots, Signatures, Adapters> {
+    definition: u32,
+    dictionaries: S,
+    closure_hashes: H,
+    own: Option<ContentHash>,
+    body: ContentHash,
+    pass: Arc<crate::pass_facts::PassFacts>,
+    location: Location,
+    object: Bare,
+    debug: Option<Bare>,
+    definitions: Definitions,
+    children: U,
+    slots: Slots,
+    signatures: Signatures,
+    adapters: Adapters,
+    described: U,
+    items: U,
+    closures: U,
+}
+
+#[derive(Clone, Copy)]
+enum Section {
+    /// Every path the record names, as a vector: the vector's rows' paths
+    /// first, sorted, so row `i` is of path `i`; the rest in first-use order.
+    Paths,
+    /// The vector's rows, as a vector of encoded [`Row`]s in path order.
+    Rows,
+    /// The LANG-20 constant set: fixed u32 path indices.
+    Constants,
+    /// The header walk's nodes sorted by row and kind, compressed rows:
+    /// `n`, then per node `(row, flags, first edge)`, then the edge count and
+    /// each edge as `row << 1 | body`.
+    Graph,
+    /// The reached instances in link order (identity order), as a vector of
+    /// encoded [`Entry`]s: the object table and each instance's links.
+    Instances,
+    /// The closures the instances name, as a vector, in first-use order.
+    Closures,
+    /// The entry link, encoded.
+    Link,
+    /// Each path's source place in the link that wrote the record: fixed
+    /// `(placed, module, file, file offset)` u32 quadruples by path index.
+    Places,
+    /// Counted foreign reach summary: definition path indices in identity order.
+    Foreign,
+}
+const SECTIONS: usize = 9;
+const PLACE: usize = 16;
+const HEAD: usize = HEAD_SECTIONS + SECTIONS * 8;
+pub const HEAD_SECTIONS: usize = 4 + HEAD_HASHES * 32 + 8;
+const HEAD_HASHES: usize = 10;
+
+/// What a record was built from and what it built, readable without its
+/// sections. Its build acceptance is its existence: only an accepted,
+/// complete walk publishes a record. The native selection's inputs are the
+/// environment digest (compiler, runtime, target and options), the toolchain
+/// and recipe identities, the child tools' environment, the entry policy and
+/// the instance limit; the selection key holds the environment, the policy
+/// and the limit, and the head holds them all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Head {
+    pub sources: ContentHash,
+    pub files: ContentHash,
+    pub verified: ContentHash,
+    pub executable: ContentHash,
+    pub environment: ContentHash,
+    pub toolchain: ContentHash,
+    pub recipe: ContentHash,
+    pub tools: ContentHash,
+    pub policy: ContentHash,
+    pub address: ContentHash,
+    pub instance_limit: u64,
+}
+impl Head {
+    fn hashes(&self) -> [ContentHash; HEAD_HASHES] {
+        [
+            self.sources,
+            self.files,
+            self.verified,
+            self.executable,
+            self.environment,
+            self.toolchain,
+            self.recipe,
+            self.tools,
+            self.policy,
+            self.address,
+        ]
+    }
+    fn encode(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&REACH_SCHEMA.to_le_bytes());
+        for hash in self.hashes() {
+            out.extend_from_slice(&hash.0);
+        }
+        out.extend_from_slice(&self.instance_limit.to_le_bytes());
+    }
+    fn read(bytes: &[u8]) -> Self {
+        let hash = |i: usize| ContentHash(bytes[4 + i * 32..4 + (i + 1) * 32].try_into().unwrap());
+        let limit = 4 + HEAD_HASHES * 32;
+        Head {
+            sources: hash(0),
+            files: hash(1),
+            verified: hash(2),
+            executable: hash(3),
+            environment: hash(4),
+            toolchain: hash(5),
+            recipe: hash(6),
+            tools: hash(7),
+            policy: hash(8),
+            address: hash(9),
+            instance_limit: u64::from_le_bytes(bytes[limit..limit + 8].try_into().unwrap()),
+        }
+    }
+}
+
+/// A stored reach record, read in place: the head is read when it loads,
+/// each element when it is first asked for. The store checks every byte of
+/// the frame on the read, and the load checks every offset and index the
+/// fixed sections hold, so an element that fails to decode is a writer's
+/// fault, never damage.
+pub struct Reach {
+    bytes: Vec<u8>,
+    sections: [(usize, usize); SECTIONS],
+    pub head: Head,
+    rows: usize,
+    paths: Vec<OnceLock<DefPath>>,
+    instances: Vec<OnceLock<Entry>>,
+    closures: Vec<OnceLock<Arc<Closure>>>,
+    link: OnceLock<EntryLink>,
+    nodes: usize,
+}
+
+fn u32_at(bytes: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
+}
+fn encode_element(value: &(impl Serialize + ?Sized)) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(64);
+    encoding::write_compact(&mut bytes, value).expect("a reach element encodes");
+    bytes
+}
+fn decode_element<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> T {
+    encoding::read_compact(bytes).expect("a checked reach record's element decodes")
+}
+
+impl Reach {
+    /// The record in `bytes` when its schema, head and fixed sections are
+    /// consistent; anything else is a miss.
+    pub fn read(bytes: Vec<u8>) -> Option<Self> {
+        if bytes.len() < HEAD || u32_at(&bytes, 0) != REACH_SCHEMA {
+            return None;
+        }
+        let mut sections = [(0, 0); SECTIONS];
+        let mut end = HEAD;
+        for (i, section) in sections.iter_mut().enumerate() {
+            let at = HEAD_SECTIONS + i * 8;
+            let (offset, len) = (u32_at(&bytes, at) as usize, u32_at(&bytes, at + 4) as usize);
+            if offset != end || offset.checked_add(len)? > bytes.len() {
+                return None;
+            }
+            end = offset + len;
+            *section = (offset, len);
+        }
+        if end != bytes.len() {
+            return None;
+        }
+        let mut reach = Reach {
+            head: Head::read(&bytes),
+            sections,
+            rows: 0,
+            paths: vec![],
+            instances: vec![],
+            closures: vec![],
+            link: OnceLock::new(),
+            nodes: 0,
+            bytes,
+        };
+        let paths = reach.vector_len(Section::Paths)?;
+        let rows = reach.vector_len(Section::Rows)?;
+        let instances = reach.vector_len(Section::Instances)?;
+        let closures = reach.vector_len(Section::Closures)?;
+        let section = |s| reach.section(s);
+        let constants = section(Section::Constants);
+        let foreign = section(Section::Foreign);
+        if foreign.len() < 4
+            || (foreign.len() - 4) % 4 != 0
+            || (foreign.len() - 4) / 4 != u32_at(foreign, 0) as usize
+            || (0..u32_at(foreign, 0) as usize)
+                .any(|i| u32_at(foreign, 4 + i * 4) as usize >= paths)
+        {
+            return None;
+        }
+        let places = section(Section::Places);
+        let graph = section(Section::Graph);
+        let fixed = constants.len() % 4 == 0
+            && (0..constants.len() / 4).all(|i| (u32_at(constants, i * 4) as usize) < paths)
+            && places.len() == paths * PLACE
+            && rows <= paths;
+        if !fixed || graph.len() < 8 {
+            return None;
+        }
+        let nodes = u32_at(graph, 0) as usize;
+        let edges_at = 4 + nodes.checked_mul(12)?;
+        if graph.len() < edges_at + 4 {
+            return None;
+        }
+        let edges = u32_at(graph, edges_at) as usize;
+        if graph.len() != edges_at + 4 + edges.checked_mul(4)? {
+            return None;
+        }
+        let mut last = None;
+        for n in 0..nodes {
+            let at = 4 + n * 12;
+            let (row, flags, first) = (
+                u32_at(graph, at),
+                u32_at(graph, at + 4),
+                u32_at(graph, at + 8),
+            );
+            let next = match n + 1 < nodes {
+                true => u32_at(graph, at + 20),
+                false => edges as u32,
+            };
+            let key = (row, flags & 1);
+            if row as usize >= rows || flags > 3 || first > next || last >= Some(key) {
+                return None;
+            }
+            last = Some(key);
+        }
+        if (0..edges).any(|e| (u32_at(graph, edges_at + 4 + e * 4) >> 1) as usize >= rows) {
+            return None;
+        }
+        reach.rows = rows;
+        reach.nodes = nodes;
+        reach.paths = (0..paths).map(|_| OnceLock::new()).collect();
+        reach.instances = (0..instances).map(|_| OnceLock::new()).collect();
+        reach.closures = (0..closures).map(|_| OnceLock::new()).collect();
+        Some(reach)
+    }
+
+    pub fn foreign(&self) -> impl Iterator<Item = &DefPath> + '_ {
+        let rows = self.section(Section::Foreign);
+        (0..u32_at(rows, 0) as usize).map(|i| self.path(u32_at(rows, 4 + i * 4) as usize))
+    }
+    #[cfg(any(test, feature = "native-test-fixtures"))]
+    pub fn sections(&self) -> [(usize, usize); SECTIONS] {
+        self.sections
+    }
+    fn section(&self, section: Section) -> &[u8] {
+        let (offset, len) = self.sections[section as usize];
+        &self.bytes[offset..offset + len]
+    }
+    fn vector_len(&self, section: Section) -> Option<usize> {
+        let bytes = self.section(section);
+        if bytes.len() < 4 {
+            return None;
+        }
+        let n = u32_at(bytes, 0) as usize;
+        let blob = 4 + n.checked_add(1)?.checked_mul(4)?;
+        if bytes.len() < blob {
+            return None;
+        }
+        let mut last = 0;
+        for i in 0..=n {
+            let at = u32_at(bytes, 4 + i * 4) as usize;
+            if at < last || blob + at > bytes.len() {
+                return None;
+            }
+            last = at;
+        }
+        (blob + last == bytes.len()).then_some(n)
+    }
+    fn element(&self, section: Section, i: usize) -> &[u8] {
+        let bytes = self.section(section);
+        let n = u32_at(bytes, 0) as usize;
+        let blob = 4 + (n + 1) * 4;
+        let (start, end) = (u32_at(bytes, 4 + i * 4), u32_at(bytes, 8 + i * 4));
+        &bytes[blob + start as usize..blob + end as usize]
+    }
+    pub(crate) fn path(&self, i: usize) -> &DefPath {
+        self.paths[i].get_or_init(|| decode_element(self.element(Section::Paths, i)))
+    }
+    pub fn row_path(&self, row: usize) -> &DefPath {
+        self.path(row)
+    }
+    pub fn rows(&self) -> usize {
+        self.rows
+    }
+    pub fn row(&self, path: &DefPath) -> Option<usize> {
+        let (mut low, mut high) = (0, self.rows);
+        while low < high {
+            let mid = (low + high) / 2;
+            match self.path(mid).cmp(path) {
+                std::cmp::Ordering::Less => low = mid + 1,
+                std::cmp::Ordering::Greater => high = mid,
+                std::cmp::Ordering::Equal => return Some(mid),
+            }
+        }
+        None
+    }
+    pub fn changed(&self, live: &WalkRows<'_>) -> Vec<bool> {
+        crate::meter::count(crate::meter::Count::RecordRowsRead, self.rows as u64);
+        (0..self.rows)
+            .map(|i| {
+                let row: Row = decode_element(self.element(Section::Rows, i));
+                !live.current(self.path(i), &row)
+            })
+            .collect()
+    }
+    pub fn constants(&self) -> Vec<DefPath> {
+        let bytes = self.section(Section::Constants);
+        (0..bytes.len() / 4)
+            .map(|i| self.path(u32_at(bytes, i * 4) as usize).clone())
+            .collect()
+    }
+    pub(crate) fn place(&self, i: usize) -> Option<(ModuleId, SourceId, u32)> {
+        let at = i * PLACE;
+        let bytes = self.section(Section::Places);
+        (u32_at(bytes, at) == 1).then(|| {
+            (
+                ModuleId(u32_at(bytes, at + 4)),
+                SourceId(u32_at(bytes, at + 8)),
+                u32_at(bytes, at + 12),
+            )
+        })
+    }
+    pub fn len(&self) -> usize {
+        self.instances.len()
+    }
+    pub fn entry(&self, i: usize) -> &Entry {
+        self.instances[i].get_or_init(|| {
+            let e: StoredEntry<
+                Vec<String>,
+                Vec<ContentHash>,
+                Vec<u32>,
+                Vec<Identity>,
+                CodeSignatures,
+                Vec<Adapter>,
+            > = decode_element(self.element(Section::Instances, i));
+            let in_range = (e.definition as usize) < self.paths.len()
+                && e.children
+                    .iter()
+                    .chain(&e.described)
+                    .all(|&c| (c as usize) < self.instances.len())
+                && e.items.iter().all(|&p| (p as usize) < self.paths.len())
+                && e.closures
+                    .iter()
+                    .all(|&c| (c as usize) < self.closures.len());
+            assert!(in_range, "a checked reach record's indices are in range");
+            Entry {
+                identity: Identity {
+                    definition: self.path(e.definition as usize).clone(),
+                    dictionaries: e.dictionaries,
+                    closures: e.closure_hashes,
+                },
+                own: e.own,
+                body: e.body,
+                pass: e.pass,
+                location: e.location,
+                object: e.object,
+                debug: e.debug,
+                definitions: e.definitions.clone(),
+                children: e.children,
+                slots: e.slots,
+                signatures: e.signatures,
+                adapters: e.adapters,
+                described: e.described,
+                items: e.items,
+                closures: e.closures,
+            }
+        })
+    }
+    pub fn items<'r>(&'r self, entry: &'r Entry) -> impl Iterator<Item = &'r DefPath> {
+        entry.items.iter().map(|&i| self.path(i as usize))
+    }
+    pub(crate) fn instance(&self, identity: &Identity) -> Option<usize> {
+        let (mut low, mut high) = (0, self.len());
+        while low < high {
+            let mid = (low + high) / 2;
+            match self.entry(mid).identity.cmp(identity) {
+                std::cmp::Ordering::Less => low = mid + 1,
+                std::cmp::Ordering::Greater => high = mid,
+                std::cmp::Ordering::Equal => return Some(mid),
+            }
+        }
+        None
+    }
+    pub fn closures_of<'r>(&'r self, entry: &'r Entry) -> impl Iterator<Item = &'r Arc<Closure>> {
+        entry.closures.iter().map(|&i| {
+            self.closures[i as usize]
+                .get_or_init(|| decode_element(self.element(Section::Closures, i as usize)))
+        })
+    }
+    pub fn link(&self) -> &EntryLink {
+        self.link
+            .get_or_init(|| decode_element(self.section(Section::Link)))
+    }
+    pub(crate) fn definitions(&self) -> BTreeSet<&DefPath> {
+        (0..self.len())
+            .map(|i| &self.entry(i).identity.definition)
+            .filter(|d| !hirsel_core_front::is_glue(d))
+            .collect()
+    }
+    pub(crate) fn node_at(&self, n: usize) -> Node {
+        let graph = self.section(Section::Graph);
+        let nodes = self.nodes;
+        let at = 4 + n * 12;
+        let edges_at = 4 + nodes * 12 + 4;
+        let first = u32_at(graph, at + 8) as usize;
+        let next = match n + 1 < nodes {
+            true => u32_at(graph, at + 20) as usize,
+            false => u32_at(graph, edges_at - 4) as usize,
+        };
+        let flags = u32_at(graph, at + 4);
+        Node {
+            row: u32_at(graph, at),
+            body: flags & 1 == 1,
+            unavailable: flags & 2 == 2,
+            edges: (first..next)
+                .map(|e| {
+                    let edge = u32_at(graph, edges_at + e * 4);
+                    (edge >> 1, edge & 1 == 1)
+                })
+                .collect(),
+        }
+    }
+    pub(crate) fn nodes(&self) -> impl Iterator<Item = Node> + '_ {
+        (0..self.nodes).map(|n| self.node_at(n))
+    }
+    pub(crate) fn node(&self, path: &DefPath, body: bool) -> Option<Node> {
+        let key = (self.row(path)? as u32, body);
+        let graph = self.section(Section::Graph);
+        let (mut low, mut high) = (0, self.nodes);
+        while low < high {
+            let mid = (low + high) / 2;
+            let at = 4 + mid * 12;
+            match (u32_at(graph, at), u32_at(graph, at + 4) & 1 == 1).cmp(&key) {
+                std::cmp::Ordering::Less => low = mid + 1,
+                std::cmp::Ordering::Greater => high = mid,
+                std::cmp::Ordering::Equal => return Some(self.node_at(mid)),
+            }
+        }
+        None
+    }
+    pub fn counts(&self) -> (usize, usize) {
+        let graph = self.section(Section::Graph);
+        let bodies = (0..self.nodes)
+            .filter(|n| u32_at(graph, 4 + n * 12 + 4) & 1 == 1)
+            .count();
+        (bodies, self.nodes - bodies)
+    }
+    pub(crate) fn edges(&self, node: &Node) -> Vec<(DefPath, bool)> {
+        node.edges
+            .iter()
+            .map(|&(row, body)| (self.row_path(row as usize).clone(), body))
+            .collect()
+    }
+}
+
+/// The link route for a standalone executable, recorded in the request trace.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StandaloneLink {
+    Atoms,
+    ImageHit,
+    Full,
+    Patch,
+    /// A full link after the incremental linker declined, the first when
+    /// there was no predecessor to patch.
+    FullAfterDecline {
+        first: bool,
+        reason: &'static str,
+    },
+}
+
+impl StandaloneLink {
+    pub fn route(self) -> &'static str {
+        match self {
+            Self::Atoms => "atoms",
+            Self::ImageHit => "image_hit",
+            Self::Full => "full",
+            Self::Patch => "patch",
+            Self::FullAfterDecline { first: true, .. } => "first_full",
+            Self::FullAfterDecline { first: false, .. } => "fallback",
+        }
+    }
+
+    pub fn decline(self) -> Option<&'static str> {
+        match self {
+            Self::FullAfterDecline { reason, .. } => Some(reason),
+            _ => None,
+        }
+    }
+}
+
+/// The work counters of one request's walk and link, in the stage meter.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct ReachCounters {
+    /// Instances expanded from the reach record's table.
+    pub expanded: u64,
+    /// Instances on the instance-record path, hit or miss.
+    pub instance_path: u64,
+    /// Stored objects read and checked through their descriptor for a link.
+    pub objects_verified: u64,
+    /// Stored objects whose bytes failed their check: removed and rebuilt.
+    pub objects_refused: u64,
+    /// The bytes of the reach record read or written.
+    pub record_bytes: u64,
+    /// The vector's length.
+    pub vector: u64,
+    /// Units this build lowered for its release std. Zero when it took the
+    /// std from a store, as every build over a prebuilt std product should.
+    pub std_lowered: u64,
+    /// One when a resident compiler linked this build by patching its last
+    /// executable in place (`incremental_link`), zero when lld linked it.
+    pub link_patched: u64,
+    #[serde(skip)]
+    pub standalone_link: Option<StandaloneLink>,
+    /// One when a resident compiler made this build's source map by
+    /// rebasing its last one (`source_delta`), zero otherwise.
+    pub source_map_rebased: u64,
+}
+
+impl ReachCounters {
+    pub fn image_hit(mut self, standalone: bool) -> Self {
+        self.standalone_link = standalone.then_some(StandaloneLink::ImageHit);
+        self
+    }
+}
+
+pub struct WalkRows<'a> {
+    product: &'a CheckProduct,
+    base: usize,
+    target: Option<Target>,
+    pub rows: rustc_hash::FxHashMap<DefPath, Row>,
+}
+impl<'a> WalkRows<'a> {
+    pub fn new(product: &'a CheckProduct, target: Option<Target>) -> Self {
+        Self {
+            product,
+            base: product.index.definitions.base_len(),
+            target,
+            rows: Default::default(),
+        }
+    }
+    fn record(&mut self, path: &DefPath) {
+        if !self.rows.contains_key(path) {
+            self.rows.insert(path.clone(), self.live(path));
+        }
+    }
+    pub fn header(&mut self, path: &DefPath) -> Option<&'a crate::reuse::Header> {
+        self.record(path);
+        self.product.headers.get(path)
+    }
+    pub(crate) fn defined(&mut self, path: &DefPath) -> bool {
+        self.record(path);
+        self.product.definitions.contains_key(path)
+    }
+    pub(crate) fn is_current(&self, path: &DefPath, row: &Row) -> bool {
+        row.own != Some(ContentHash::default()) && self.current(path, row)
+    }
+    fn live(&self, path: &DefPath) -> Row {
+        let id = self.product.headers.id(path);
+        Row {
+            id: id.map(|id| id.0),
+            own: crate::comptime::instance_own(self.product, path, self.target),
+            header: id
+                .filter(|id| id.0 as usize >= self.base)
+                .and_then(|id| self.product.headers.row(id).cloned()),
+        }
+    }
+    fn current(&self, path: &DefPath, row: &Row) -> bool {
+        let id = match row.id {
+            Some(id) => Some(hirsel_core_resolve::DefinitionId(id))
+                .filter(|&id| self.product.headers.names_recorded(self.base, id, path)),
+            None => self.product.headers.id(path),
+        };
+        id.map(|id| id.0) == row.id
+            && crate::comptime::instance_own(self.product, path, self.target) == row.own
+            && match id.filter(|id| id.0 as usize >= self.base) {
+                Some(id) => self.product.headers.row(id) == row.header.as_ref(),
+                None => row.header.is_none(),
+            }
+    }
+}
+
+pub enum Draft {
+    Walked {
+        rows: Vec<(DefPath, Row)>,
+        graph: Vec<Node>,
+    },
+    Patched {
+        rows: Vec<(usize, Row)>,
+    },
+}
+impl Draft {
+    pub fn walked(rows: rustc_hash::FxHashMap<DefPath, Row>, graph: &Graph) -> Self {
+        let mut rows: Vec<_> = rows.into_iter().collect();
+        rows.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        let index = |path: &DefPath| -> u32 {
+            rows.binary_search_by(|(p, _)| p.cmp(path))
+                .expect("the walk records every node it reaches") as u32
+        };
+        let graph = graph
+            .iter()
+            .map(|((path, body), (edges, unavailable))| Node {
+                row: index(path),
+                body: *body,
+                unavailable: *unavailable,
+                edges: edges.iter().map(|(p, b)| (index(p), *b)).collect(),
+            })
+            .collect();
+        Draft::Walked { rows, graph }
+    }
+    pub fn len(&self, prior: Option<&Reach>) -> usize {
+        match self {
+            Draft::Walked { rows, .. } => rows.len(),
+            Draft::Patched { .. } => prior.map_or(0, Reach::rows),
+        }
+    }
+}
+
+/// A Cranelift development request's use of its reach record.
+pub struct Use {
+    pub selection: ContentHash,
+    pub prior: Option<Reach>,
+    /// Every row is live and the constant set is equal: the walk's result is
+    /// the record's, and nothing is written.
+    pub hit: bool,
+    /// The entry's row is live, so the record's entry link holds.
+    pub entry_live: bool,
+    pub constants: Vec<DefPath>,
+    /// The new record's walk part: when the walk was accepted and complete,
+    /// or for a hit whose head moved.
+    pub draft: Option<Draft>,
+}
+
+pub fn patched(live: &WalkRows<'_>, prior: &Reach, changed: &[bool]) -> Draft {
+    Draft::Patched {
+        rows: changed
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| **c)
+            .map(|(i, _)| (i, live.live(prior.row_path(i))))
+            .collect(),
+    }
+}
+
+pub fn load(store: &Store, key: ContentHash) -> io::Result<Option<(Reach, usize)>> {
+    let Some(bytes) = store.get(key)? else {
+        return Ok(None);
+    };
+    let len = bytes.len();
+    Ok(Reach::read(bytes).map(|r| (r, len)))
+}
+
+pub enum Content<'a> {
+    Staged(Staged),
+    Held {
+        places: Option<&'a [crate::source_rows::SourceRow<'a>]>,
+    },
+}
+
+/// Write the record under `key` with `head`, as one keyed frame: the
+/// selection and its record commit in one rename. A hit whose head is the
+/// prior one writes nothing. Its size; a record too large for its offsets is
+/// not written.
+pub fn publish(
+    store: &Store,
+    key: ContentHash,
+    prior: Option<&Reach>,
+    head: &Head,
+    content: Content<'_>,
+) -> io::Result<usize> {
+    let bytes = match content {
+        Content::Staged(staged) => {
+            use std::io::{Seek, SeekFrom, Write};
+            let mut encoded = Vec::with_capacity(HEAD_SECTIONS);
+            head.encode(&mut encoded);
+            let mut file = std::fs::OpenOptions::new().write(true).open(&staged.path)?;
+            file.seek(SeekFrom::Start(0))?;
+            file.write_all(&encoded)?;
+            file.flush()?;
+            let len = usize::try_from(file.metadata()?.len()).unwrap_or(0);
+            drop(file);
+            store.put_keyed_file(key, &staged.path)?;
+            return Ok(len);
+        }
+        Content::Held { places } => {
+            let prior = prior.expect("a hit holds its record");
+            if prior.head == *head {
+                return Ok(0);
+            }
+            let mut bytes = Vec::with_capacity(prior.bytes.len());
+            head.encode(&mut bytes);
+            bytes.extend_from_slice(&prior.bytes[HEAD_SECTIONS..]);
+            if let Some(places) = places {
+                let Some(section) = place_section(prior, places) else {
+                    return Ok(0);
+                };
+                let (offset, len) = prior.sections[Section::Places as usize];
+                if section.len() != len {
+                    return Ok(0);
+                }
+                bytes[offset..offset + len].copy_from_slice(&section);
+            }
+            bytes
+        }
+    };
+    store.put_keyed(key, &bytes)?;
+    Ok(bytes.len())
+}
+
+fn place_section(prior: &Reach, places: &[crate::source_rows::SourceRow<'_>]) -> Option<Vec<u8>> {
+    let n = prior.paths.len();
+    let numbers: rustc_hash::FxHashMap<&DefPath, usize> =
+        (0..n).map(|i| (prior.path(i), i)).collect();
+    let mut out = vec![0u8; n * PLACE];
+    for row in places {
+        write_place(&mut out, *numbers.get(row.path)?, row);
+    }
+    Some(out)
+}
+fn write_place(out: &mut [u8], i: usize, row: &crate::source_rows::SourceRow<'_>) {
+    let at = i * PLACE;
+    for (k, word) in [1, row.module.0, row.source.0, row.file_offset]
+        .into_iter()
+        .enumerate()
+    {
+        out[at + k * 4..at + k * 4 + 4].copy_from_slice(&word.to_le_bytes());
+    }
+}

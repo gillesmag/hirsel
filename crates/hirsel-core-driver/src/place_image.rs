@@ -25,14 +25,24 @@ pub use describe::evaluate_packed_describe;
 mod roots;
 use roots::read_roots;
 
-impl CheckProduct {
-    pub fn has_placement(&self) -> bool {
-        self.serving_selection.is_some()
-    }
+pub trait PlaceImageProduct {
+    fn has_placement(&self) -> bool;
 
     /// Select dev's artifact from the checked Serve declaration. Executor selection
     /// and dev's places grants depend only on the entry bindings and target.
-    pub fn dev_serving_plan(
+    fn dev_serving_plan(
+        &self,
+        entry: &DefPath,
+        options: &NativeOptions,
+    ) -> Result<(hirsel_core_net::LaunchPlan, ServingExecutor), NativeStop>;
+}
+
+impl PlaceImageProduct for CheckProduct {
+    fn has_placement(&self) -> bool {
+        self.serving_selection.is_some()
+    }
+
+    fn dev_serving_plan(
         &self,
         entry: &DefPath,
         options: &NativeOptions,

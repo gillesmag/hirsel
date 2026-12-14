@@ -1,3 +1,4 @@
+use hirsel_core_driver::prelude::*;
 #[test]
 fn code_job_names_every_object_the_release_was_emitted_with() {
     use hirsel_core_driver::code_store::{CodeStore, ObjectKind};

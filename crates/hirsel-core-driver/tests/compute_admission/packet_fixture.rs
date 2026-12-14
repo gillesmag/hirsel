@@ -1,5 +1,6 @@
 use super::*;
 use hirsel_core_contained::wasmtime::{Engine, Instance, Memory, Module, Store};
+use hirsel_core_driver::prelude::*;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;

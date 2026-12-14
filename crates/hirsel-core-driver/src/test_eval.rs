@@ -2,6 +2,7 @@
 //! process, reported as a native run reports it (PROG-3's outcome table), so a
 //! test that passes on one engine and fails on another is told apart by its rows
 //! alone (`docs/spec/cli.md`, "Test engines").
+use crate::prelude::*;
 use crate::{CheckProduct, NativeStop, native::NativeOptions};
 use hirsel_core_eval::{Nans, Outcome};
 use hirsel_core_ids::DefPath;
@@ -31,12 +32,21 @@ const MODEL_GRANTS: [(&str, &str); 3] = [
     ("core@1/core/Tasks", "Tasks"),
 ];
 
-impl CheckProduct {
+pub trait TestEvalProduct {
     /// Run `test` on the evaluator with `options`' root limit, instance limit
     /// and grants. A parameter the model world has no capability for, or one
     /// `options` does not grant, stops the run before it starts. `timeout`
     /// bounds execution wall-clock time only, excluding check and lowering.
-    pub fn evaluate_test(
+    fn evaluate_test(
+        &self,
+        test: &DefPath,
+        options: &NativeOptions,
+        timeout: Option<std::time::Duration>,
+    ) -> Result<Evaluated, NativeStop>;
+}
+
+impl TestEvalProduct for CheckProduct {
+    fn evaluate_test(
         &self,
         test: &DefPath,
         options: &NativeOptions,
@@ -300,6 +310,7 @@ fn unescape_debug_string(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use crate::native::{Link, NativeOptions};
+    use crate::prelude::*;
     use crate::{CheckRequest, Driver, Meter, tests::request, working_sets};
     use hirsel_core_ids::{CompilerIdentity, ContentHash, DefPath};
     use hirsel_core_ir::Identity;

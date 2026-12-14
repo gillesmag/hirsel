@@ -6,42 +6,42 @@ use crate::code_admission::{
     AdmissionError, AdmissionLimits, NativeSemantics, VerifiedRelease, admit_local,
 };
 use crate::code_store::{CodeStore, ObjectKind};
-use crate::foreign_archive::{LinkArchives, archive_ref, contained, recipe_code, select};
+use crate::foreign_archive::{LinkArchives, contained, select};
+use crate::foreign_binding::archive_ref;
 use hirsel_core_ids::launch::GrantKind;
 use hirsel_core_ir::{
     FuncId,
     address::{Binding, Group, Member, builtin_semantics_number},
     normal::{self, Annex, ExportDeclaration},
     release_recipe::{
-        self as wire, BodyRef, Export, ForeignFunction, ForeignLeaf, GrantBinding, Launch,
-        ObjectRef, Recipe, Role,
+        self as wire, BodyRef, Export, ForeignLeaf, GrantBinding, Launch, ObjectRef, Recipe, Role,
     },
     source::anchored_items,
 };
-use hirsel_core_resolve::{ForeignArchiveCapture, ForeignCode, ForeignModuleCapture};
+use hirsel_core_resolve::{ForeignArchiveCapture, ForeignCode};
 use hirsel_pkg::grant::{GRANT_NAMES, kind};
 #[path = "release_assembly.rs"]
-mod assembly;
+pub(crate) mod assembly;
 #[path = "publication_dispatch.rs"]
 mod dispatch;
 use assembly::launch_options;
 pub use assembly::{LIBRARY_OBJECTS, parse_root};
 pub use dispatch::run_publication_worker;
 #[path = "release_recipe_foreign.rs"]
-mod foreign;
+pub(crate) mod foreign;
 #[path = "replay_dispatch.rs"]
 mod replay_dispatch;
 pub use foreign::{display_grants, foreign_grant_lines, foreign_grant_refusal, unapproved_foreign};
 #[path = "recipe_binding.rs"]
 pub(in crate::native) mod binding;
 use binding::{Bindings, bind_module, source_bindings};
-pub(super) use binding::{Sources, bind_annexes, source_rows, std_sources};
+pub(super) use binding::{bind_annexes, source_rows, std_sources};
 #[path = "recipe_unit.rs"]
 mod unit;
 pub(super) use unit::{StagedStdUnit, prepare_std_unit};
 use unit::{file_digests, instance_builtins, memo_key, prepare_unit};
 #[path = "place_image.rs"]
-mod place_image;
+pub(crate) mod place_image;
 #[path = "place_members.rs"]
 mod place_members;
 #[path = "place_objects.rs"]
@@ -56,139 +56,33 @@ pub use place_image::{
 };
 pub use place_members::PlaceLink;
 #[path = "release_placement.rs"]
-mod placement;
+pub(crate) mod placement;
 #[path = "release_units.rs"]
-mod release_units;
+pub(crate) mod release_units;
 
 pub use crate::build_product::AssemblyRecord;
 
-impl AssemblyRecord {
-    pub const LEN: usize = 145;
-
-    pub fn new(
-        recipe: ObjectRef,
-        toolchain: ContentHash,
-        link_closure: ContentHash,
-        decoded_bytes: u64,
-        bytes: &[u8],
-        recording: bool,
-    ) -> Self {
-        let digest = hirsel_native_link::native_debug::ImageDigest::Assembly.hash(bytes);
-        Self::with_digest(
-            recipe,
-            toolchain,
-            link_closure,
-            decoded_bytes,
-            digest,
-            recording,
-        )
-    }
-
-    pub(crate) fn with_digest(
-        recipe: ObjectRef,
-        toolchain: ContentHash,
-        link_closure: ContentHash,
-        decoded_bytes: u64,
-        digest: ContentHash,
-        recording: bool,
-    ) -> Self {
-        let mut record = Self {
-            identity: ContentHash([0; 32]),
-            recipe: recipe.hash,
-            recipe_len: recipe.len,
-            decoded_bytes,
-            toolchain,
-            link_closure,
-            digest,
-            recording,
-            packed: false,
-        };
-        record.identity = Self::key(&record.encode());
-        record
-    }
-
-    pub fn new_packed(
-        recipe: ObjectRef,
-        toolchain: ContentHash,
-        decoded_bytes: u64,
-        module_bytes: &[u8],
-    ) -> Self {
-        let digest = hirsel_mod::digest(module_bytes);
-        let mut record = Self {
-            identity: ContentHash([0; 32]),
-            recipe: recipe.hash,
-            recipe_len: recipe.len,
-            decoded_bytes,
-            toolchain,
-            link_closure: ContentHash::default(),
-            digest,
-            recording: false,
-            packed: true,
-        };
-        record.identity = Self::key(&record.encode());
-        record
-    }
-
-    pub fn encode(&self) -> [u8; Self::LEN] {
-        let mut bytes = [0; Self::LEN];
-        bytes[..32].copy_from_slice(&self.recipe.0);
-        bytes[32..64].copy_from_slice(&self.toolchain.0);
-        bytes[64..96].copy_from_slice(&self.digest.0);
-        bytes[96..128].copy_from_slice(&self.link_closure.0);
-        bytes[128..136].copy_from_slice(&self.recipe_len.to_le_bytes());
-        bytes[136..144].copy_from_slice(&self.decoded_bytes.to_le_bytes());
-        bytes[144] = match (self.packed, self.recording) {
-            (false, false) => 0,
-            (false, true) => 1,
-            (true, false) => 2,
-            (true, true) => unreachable!("a packed assembly cannot be a recording build"),
-        };
-        bytes
-    }
-
-    pub fn decode(identity: ContentHash, bytes: &[u8; Self::LEN]) -> Option<Self> {
-        let (packed, recording) = match bytes[144] {
-            0 => (false, false),
-            1 => (false, true),
-            2 => (true, false),
-            _ => return None,
-        };
-        let decoded_bytes = u64::from_le_bytes(bytes[136..144].try_into().unwrap());
-        if decoded_bytes == 0 {
-            return None;
-        }
-        (Self::key(bytes) == identity).then(|| Self {
-            identity,
-            recipe: ContentHash(bytes[..32].try_into().unwrap()),
-            recipe_len: u64::from_le_bytes(bytes[128..136].try_into().unwrap()),
-            decoded_bytes,
-            toolchain: ContentHash(bytes[32..64].try_into().unwrap()),
-            digest: ContentHash(bytes[64..96].try_into().unwrap()),
-            link_closure: ContentHash(bytes[96..128].try_into().unwrap()),
-            recording,
-            packed,
-        })
-    }
-
-    /// Read the recipe this record names, bounded by its admitted length and decode size.
-    pub fn read_recipe(&self, code: &CodeStore) -> std::io::Result<Recipe> {
-        crate::code_admission::read_listed_recipe(
-            code,
-            ObjectRef {
-                hash: self.recipe,
-                len: self.recipe_len,
-            },
-            self.decoded_bytes,
-        )
-    }
-
-    fn key(bytes: &[u8; Self::LEN]) -> ContentHash {
-        ContentHash::of_parts("hirsel.assembly-record.v6", [bytes.as_slice()])
-    }
+pub fn assembly_record(
+    recipe: ObjectRef,
+    toolchain: ContentHash,
+    link_closure: ContentHash,
+    decoded_bytes: u64,
+    bytes: &[u8],
+    recording: bool,
+) -> AssemblyRecord {
+    let digest = hirsel_native_link::native_debug::ImageDigest::Assembly.hash(bytes);
+    AssemblyRecord::with_digest(
+        recipe,
+        toolchain,
+        link_closure,
+        decoded_bytes,
+        digest,
+        recording,
+    )
 }
 
 #[derive(Clone)]
-pub(super) struct Unit {
+pub(crate) struct Unit {
     pub(super) code: BodyRef,
     module: UnitModule,
     values: crate::instances::Bindings,
@@ -245,7 +139,7 @@ struct UnitIndex {
 }
 const UNIT_INDEX_SCHEMA: u32 = 7;
 
-pub(super) struct Memos {
+pub(crate) struct Memos {
     key: ContentHash,
     read: UnitIndex,
     records: Store,
@@ -284,20 +178,77 @@ impl PlacePublication {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum UnitPreparation {
+pub(crate) enum UnitPreparation {
     Eager,
     Deferred,
     EntryOnly,
 }
 
-pub(super) enum RootAnnex<'a> {
+pub(crate) enum RootAnnex<'a> {
     Serve(&'a [EntryParameter], Option<Vec<u8>>),
     Export(&'a ExportDeclaration),
 }
 
-impl CheckProduct {
+pub trait ReleasePublicationProduct {
     /// Publish the recipe and its objects for a caller that only needs the stored release.
-    pub fn publish_recipe(
+    fn publish_recipe(
+        &self,
+        entry: &DefPath,
+        reached: &Reachable<'_>,
+        options: &NativeOptions,
+        store: &CodeStore,
+        n_place: u64,
+    ) -> Result<(ContentHash, Recipe), NativeStop>;
+
+    fn publish_release(
+        &self,
+        entry: &DefPath,
+        reached: &Reachable<'_>,
+        options: &NativeOptions,
+        store: &CodeStore,
+        n_place: u64,
+    ) -> Result<Publication, NativeStop>;
+
+    fn publish_place_release(
+        &self,
+        entry: &DefPath,
+        reached: &Reachable<'_>,
+        options: &NativeOptions,
+        store: &CodeStore,
+        n_place: u64,
+    ) -> Result<PlacePublication, NativeStop>;
+}
+
+pub(crate) trait ReleasePublicationSteps {
+    fn publish_release_for(
+        &self,
+        entry: &DefPath,
+        reached: &Reachable<'_>,
+        options: &NativeOptions,
+        store: &CodeStore,
+        n_place: u64,
+        preparation: UnitPreparation,
+    ) -> Result<Publication, NativeStop>;
+
+    /// The units of `entry`'s reached closure, each body and annex put in
+    /// `store`, with its groups and each unit's address; `launch` is a program
+    /// entry's checked parameters and error description. A unit
+    /// other than the entry whose memo `index` holds, with its body and annex
+    /// still in `store`, is taken from it and not prepared.
+    fn release_units<'a>(
+        &self,
+        entry: &Identity,
+        reached: &'a Reachable<'_>,
+        store: &CodeStore,
+        root_annex: Option<RootAnnex<'_>>,
+        index: Option<&Memos>,
+        preparation: UnitPreparation,
+        coverage: Option<&hirsel_core_ir::coverage::Scope>,
+    ) -> Result<Released<'a>, NativeStop>;
+}
+
+impl ReleasePublicationProduct for CheckProduct {
+    fn publish_recipe(
         &self,
         entry: &DefPath,
         reached: &Reachable<'_>,
@@ -316,7 +267,7 @@ impl CheckProduct {
         Ok((publication.root, publication.recipe))
     }
 
-    pub fn publish_release(
+    fn publish_release(
         &self,
         entry: &DefPath,
         reached: &Reachable<'_>,
@@ -334,7 +285,7 @@ impl CheckProduct {
         )
     }
 
-    pub fn publish_place_release(
+    fn publish_place_release(
         &self,
         entry: &DefPath,
         reached: &Reachable<'_>,
@@ -352,7 +303,9 @@ impl CheckProduct {
         )
         .map(PlacePublication)
     }
+}
 
+impl ReleasePublicationSteps for CheckProduct {
     fn publish_release_for(
         &self,
         entry: &DefPath,
@@ -812,7 +765,7 @@ impl CheckProduct {
         })
     }
 
-    pub(super) fn release_units<'a>(
+    fn release_units<'a>(
         &self,
         entry: &Identity,
         reached: &'a Reachable<'_>,
@@ -925,7 +878,7 @@ fn store_values<'a>(
     Ok(())
 }
 
-pub(super) struct Released<'a> {
+pub(crate) struct Released<'a> {
     pub(super) units: BTreeMap<Identity, Unit>,
     codes: Vec<(&'a Identity, BodyRef)>,
     memos: Hits,

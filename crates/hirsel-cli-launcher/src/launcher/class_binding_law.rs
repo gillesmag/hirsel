@@ -1,3 +1,4 @@
+use hirsel_core_driver::prelude::*;
 #[test]
 fn fixed_class_projects_the_verified_secret_slots() {
     use hirsel_core_driver::code_admission::{ObjectKind, limits::control_limits};

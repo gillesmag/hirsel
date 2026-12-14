@@ -14,8 +14,18 @@ struct Row {
     weight: usize,
 }
 
-impl CheckProduct {
-    pub(super) fn image_side(
+pub(crate) trait ImageProduct {
+    fn image_side(
+        &self,
+        target: Target,
+        plain: Vec<Identity>,
+        store: &Store,
+        packed_library: bool,
+    ) -> Result<(SideUnits<StagedStdUnit>, Vec<ModuleRoots>), NativeStop>;
+}
+
+impl ImageProduct for CheckProduct {
+    fn image_side(
         &self,
         target: Target,
         plain: Vec<Identity>,

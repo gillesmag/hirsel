@@ -3,8 +3,9 @@
 //! of a 65536-page memory, so without the proof an overflow writes over the heap
 //! instead of trapping. The modules are hand-encoded because Hirsel source no
 //! longer produces such frames; each expected byte count is the hand sum.
+use hirsel_contained_admission::{ExternalKind, ValType};
 use hirsel_core_contained::compile::{
-    C_STACK_BYTES, CallGraph, ExternalKind, StackRefusal, ValType, check_compute_exports,
+    C_STACK_BYTES, CallGraph, StackRefusal, check_compute_exports,
 };
 
 const PAGES: u32 = 65536;

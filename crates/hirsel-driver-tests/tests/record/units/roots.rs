@@ -1,5 +1,6 @@
 use crate::runtime::env_record_runtime;
 use crate::support::{native_options, source_request};
+use hirsel_core_driver::prelude::*;
 use hirsel_core_driver::{Driver, Meter, native::Backend, native::NativeOptions, package};
 use hirsel_core_ids::DefPath;
 use hirsel_core_resolve::PackageManifest;

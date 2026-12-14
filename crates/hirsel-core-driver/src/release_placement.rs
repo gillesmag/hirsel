@@ -4,8 +4,25 @@ use super::*;
 use crate::program_exports::PlaceSelection;
 use hirsel_core_ir::release_recipe::{MemberBinding, Placement};
 
-impl CheckProduct {
-    pub(super) fn placement_binding(
+pub(crate) trait ReleasePlacementProduct {
+    fn placement_binding(
+        &self,
+        selection: &PlaceSelection,
+        serve: &BTreeMap<Identity, ContentHash>,
+    ) -> Result<Placement, NativeStop>;
+
+    /// Whether the entry hosts a Place, and what a `Place(binding)` executable's
+    /// entry activates and enters (PACK-17).
+    fn place(
+        &self,
+        instances: &[Identity],
+        reached: &crate::reachability::Reachable<'_>,
+        options: &NativeOptions,
+    ) -> Result<(bool, Option<crate::native_entry::Activation>), NativeStop>;
+}
+
+impl ReleasePlacementProduct for CheckProduct {
+    fn placement_binding(
         &self,
         selection: &PlaceSelection,
         serve: &BTreeMap<Identity, ContentHash>,
@@ -37,7 +54,7 @@ impl CheckProduct {
         })
     }
 
-    pub(crate) fn place(
+    fn place(
         &self,
         instances: &[Identity],
         reached: &crate::reachability::Reachable<'_>,

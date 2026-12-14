@@ -1,8 +1,22 @@
 //! Prebuilt recipe objects an installation emits for a library image.
 use super::*;
 
-impl CheckProduct {
-    pub(crate) fn prebuild_recipe_objects(
+pub(crate) trait ReleasePrebuildProduct {
+    /// Emit the recipe object of every plain instance in `instances` (each
+    /// materialized in `materialized`) under `options` into `store`, as a
+    /// development build of a program reaching it emits it. A store only
+    /// adds what it lacks; the number of objects emitted now.
+    fn prebuild_recipe_objects(
+        &self,
+        instances: &[Identity],
+        materialized: &crate::instances::InstanceSet,
+        options: &NativeOptions,
+        store: &Store,
+    ) -> Result<usize, NativeStop>;
+}
+
+impl ReleasePrebuildProduct for CheckProduct {
+    fn prebuild_recipe_objects(
         &self,
         instances: &[Identity],
         materialized: &crate::instances::InstanceSet,

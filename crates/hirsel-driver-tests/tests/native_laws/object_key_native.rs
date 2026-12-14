@@ -1,3 +1,4 @@
+use hirsel_core_driver::prelude::*;
 fn object_request(source: &str, dir: &Path, store: &str) -> CheckRequest {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut request = source_request(source, dir);

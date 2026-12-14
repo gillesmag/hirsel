@@ -1,6 +1,7 @@
 mod archives;
 mod closure;
 mod constants;
+pub mod contained;
 mod dev_frames;
 pub mod engine;
 pub mod entry_show;

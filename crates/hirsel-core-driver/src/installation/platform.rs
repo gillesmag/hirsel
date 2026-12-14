@@ -4,6 +4,7 @@
 //! library code from the image's prebuilt release std instead.
 use super::{Flavour, Installed, Meter};
 use crate::native::{Link, NativeOptions};
+use crate::prelude::*;
 use crate::{CheckProduct, CheckRequest, CorpusManifest, Driver, LibraryInput, Store};
 use hirsel_core_ids::{CompilerIdentity, ContentHash};
 use hirsel_pkg::installed::registration::PlatformSelection;

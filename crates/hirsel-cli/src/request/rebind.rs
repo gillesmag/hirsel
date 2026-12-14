@@ -1,4 +1,5 @@
 use super::{Opt, Request};
+use hirsel_core_driver::prelude::*;
 use hirsel_core_driver::{CheckProduct, native::NativeOptions};
 use hirsel_core_ids::DefPath;
 use hirsel_test_runner::test_run::{DirRebindings, DirRequests};

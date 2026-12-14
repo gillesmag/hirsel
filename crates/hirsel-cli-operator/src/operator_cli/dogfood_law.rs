@@ -2,6 +2,7 @@ use crate::operator_cli::{
     finite::{Envelope, Failure},
     submit,
 };
+use hirsel_core_driver::prelude::*;
 
 fn offline_fixture(
     root: &std::path::Path,

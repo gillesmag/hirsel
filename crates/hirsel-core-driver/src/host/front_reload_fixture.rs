@@ -1,5 +1,6 @@
 //! Exercise the generated Linux Front entry with real Unix and TCP listeners.
 #![cfg(target_os = "linux")]
+use crate::prelude::*;
 use crate::{DefPath, native::Backend, terminal_fixture::product_in_package};
 use std::{
     collections::{BTreeMap, HashSet},

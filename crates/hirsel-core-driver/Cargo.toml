@@ -18,9 +18,9 @@ required-features = ["comptime-g1"]
 
 [features]
 default = ["mimalloc"]
-mimalloc = ["dep:mimalloc"]
+mimalloc = ["hirsel-core-check/mimalloc"]
 # Driver probes for the separate native test harness.
-native-test-fixtures = ["hirsel-store/native-test-fixtures", "hirsel-core-ir/test-fixtures", "hirsel-native-link/test-dwarf"]
+native-test-fixtures = ["hirsel-core-check/native-test-fixtures", "hirsel-store/native-test-fixtures", "hirsel-core-ir/test-fixtures", "hirsel-native-link/test-dwarf"]
 # Opt-in comptime-g1 and compile_module measurements.
 comptime-g1 = ["hirsel-core-eval/host-instructions"]
 
@@ -28,10 +28,10 @@ comptime-g1 = ["hirsel-core-eval/host-instructions"]
 hirsel-pkg-registry = { path = "../hirsel-pkg-registry" }
 hirsel-code-admission = { path = "../hirsel-code-admission" }
 hirsel-code-admission-host = { path = "../hirsel-code-admission-host" }
+hirsel-core-check = { path = "../hirsel-core-check" }
 hirsel-compute = { path = "../hirsel-compute" }
 hirsel-meter = { path = "../hirsel-meter" }
 hirsel-store = { path = "../hirsel-store" }
-mimalloc = { version = "=0.1.52", default-features = false, features = ["override"], optional = true }
 hirsel-native-link = { path = "../hirsel-native-link" }
 hirsel-pkg = { path = "../hirsel-pkg" }
 hirsel-durable-publish = { path = "../hirsel-durable-publish" }
@@ -91,6 +91,7 @@ hirsel-test-platform = { path = "../hirsel-test-platform" }
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 hirsel-native-fixtures = { path = "../hirsel-native-fixtures" }
 hirsel-driver-fixtures = { path = "../hirsel-driver-fixtures" }
+hirsel-core-check = { path = "../hirsel-core-check", features = ["native-test-fixtures", "test-fixtures"] }
 gimli = { version = "=0.33.0", default-features = false, features = ["read", "write", "std"] }
 hirsel-native-link = { path = "../hirsel-native-link", features = ["test-dwarf"] }
 hirsel-pkg-registry = { path = "../hirsel-pkg-registry", features = ["registry-test-clock"] }

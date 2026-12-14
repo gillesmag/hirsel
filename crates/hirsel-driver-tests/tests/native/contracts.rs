@@ -1,5 +1,6 @@
 use super::case_runs::{ordered_case, run_lines_native};
 use crate::support::{native_defaults, native_options, source_request, workspace};
+use hirsel_core_driver::prelude::*;
 use hirsel_core_driver::{CheckRequest, Driver, Meter, native::Backend, package};
 use hirsel_core_ids::DefPath;
 use hirsel_core_resolve::{ModuleSource, PackageManifest};

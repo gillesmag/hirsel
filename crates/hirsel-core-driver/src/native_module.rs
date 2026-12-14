@@ -1,6 +1,7 @@
 //! `--emit module`: a build's checked units as one `.hirsel-mod` (PACK-2), linked in
 //! this process with no linker and no runtime archive.
 use crate::native::NativeOptions;
+use crate::prelude::*;
 use crate::{CheckProduct, NativeStop, PackExportDecl};
 use hirsel_core_ids::{ContentHash, DefPath};
 use hirsel_core_ir::Identity;
@@ -34,7 +35,11 @@ fn build_error(error: impl std::fmt::Display) -> NativeStop {
     NativeStop::Link(format!("module: {error}"))
 }
 
-impl PackExportDecl {
+pub(crate) trait NativeModuleExport {
+    fn link_root(&self) -> link::Root<'_>;
+}
+
+impl NativeModuleExport for PackExportDecl {
     fn link_root(&self) -> link::Root<'_> {
         link::Root {
             role: if self.activation.is_some() {
@@ -249,9 +254,28 @@ pub(super) fn pack(
     }
 }
 
-impl CheckProduct {
+pub trait NativeModuleProduct {
     /// Emit the fixed host-tool adapter, its layout, and all reached native objects.
-    pub fn store_retain_objects(
+    fn store_retain_objects(
+        &self,
+        entry: &DefPath,
+        options: &NativeOptions,
+    ) -> Result<(), NativeStop>;
+
+    /// Build a PACK-3 module for the selected closed roots. A callable exports its
+    /// PACK-15 adapter. A sole Place registration selects the private activator.
+    /// `meter` closes two stages: `module/codegen` (lowering and Cranelift or
+    /// LLVM object code) and `module/encode` (the module link and its bytes).
+    fn build_pack_module(
+        &self,
+        exports: &[crate::ExportSelection],
+        options: &NativeOptions,
+        meter: &mut crate::Meter,
+    ) -> Result<Vec<u8>, NativeStop>;
+}
+
+impl NativeModuleProduct for CheckProduct {
+    fn store_retain_objects(
         &self,
         entry: &DefPath,
         options: &NativeOptions,
@@ -318,11 +342,7 @@ impl CheckProduct {
         Ok(())
     }
 
-    /// Build a PACK-3 module for the selected closed roots. A callable exports its
-    /// PACK-15 adapter. A sole Place registration selects the private activator.
-    /// `meter` closes two stages: `module/codegen` (lowering and Cranelift or
-    /// LLVM object code) and `module/encode` (the module link and its bytes).
-    pub fn build_pack_module(
+    fn build_pack_module(
         &self,
         exports: &[crate::ExportSelection],
         options: &NativeOptions,

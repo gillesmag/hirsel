@@ -381,7 +381,7 @@ int main(int argc, char **argv) {
         .put(ObjectKind::Recipe, &recipe.encode())
         .unwrap();
     let toolchain = ContentHash([0; 32]);
-    let record = hirsel_core_driver::AssemblyRecord::new(
+    let record = hirsel_core_driver::native::recipe_build::assembly_record(
         recipe,
         toolchain,
         ContentHash::default(),

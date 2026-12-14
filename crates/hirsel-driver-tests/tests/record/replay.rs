@@ -1,5 +1,6 @@
 use crate::runtime::{env_observe_runtime, env_record_runtime};
 use crate::support::{native_options, source_request};
+use hirsel_core_driver::prelude::*;
 use hirsel_core_driver::{
     CheckRequest, Driver, Meter, native::Backend, native::Link, native::ReplayPlan, package,
 };

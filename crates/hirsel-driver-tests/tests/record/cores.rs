@@ -3,6 +3,7 @@ use crate::record_only::{
 };
 use crate::runtime::env_record_runtime;
 use crate::support::{native_options, source_request, workspace};
+use hirsel_core_driver::prelude::*;
 use hirsel_core_driver::{Driver, Meter, native::Backend, native::ReplayPlan, package};
 use hirsel_core_ids::DefPath;
 use hirsel_core_resolve::PackageManifest;

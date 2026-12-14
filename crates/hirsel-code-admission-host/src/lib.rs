@@ -29,6 +29,7 @@ pub fn compile_recipe_module(
     bytes: &[u8],
     target: &str,
 ) -> Result<Vec<u8>, AdmissionError> {
-    let checked = contained::admit_checked(leaf, pin.0, &pin.to_string(), bytes)?;
-    contained::precompile(contained::supported_target(target)?, &checked)
+    use hirsel_code_admission::contained::{admit_checked, supported_target};
+    let checked = admit_checked(leaf, pin.0, &pin.to_string(), bytes)?;
+    contained::precompile(supported_target(target)?, &checked)
 }

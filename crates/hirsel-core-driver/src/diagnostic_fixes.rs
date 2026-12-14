@@ -1,4 +1,5 @@
 use super::*;
+use crate::prelude::*;
 
 #[path = "diagnostic_fixes/verification.rs"]
 mod verification;

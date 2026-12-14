@@ -145,7 +145,7 @@ class MandatoryRemovalAuditScannerTests(unittest.TestCase):
             samples = {
                 "crates/hirsel-code-admission/src/placement.rs": "pub fn adapter_identity() {}\n",
                 "crates/hirsel-core-front/src/body/pack_activation.rs": "pub struct PackActivation;\n",
-                "crates/hirsel-core-driver/src/program_exports.rs": "struct PlaceSelection;\n",
+                "crates/hirsel-core-check/src/program_exports.rs": "struct PlaceSelection;\n",
                 "crates/hirsel-core-front/src/body/pack_witness.rs": "fn pack_outputs_admitted() {}\n",
                 "crates/hirsel-core-ir/src/ir/runtime_types/binding.rs": "RtOp::RunnerCompute { }\n",
                 "crates/hirsel-core-driver/src/code_admission/operation_tags.rs": "RtOp::RunnerQuery\n",
@@ -157,10 +157,10 @@ class MandatoryRemovalAuditScannerTests(unittest.TestCase):
                     "pub type Place: codec { n_place: Option[u64] }\n"
                     "pub type Role: codec = Replay | Publish\n"
                 ),
-                "crates/hirsel-core-driver/src/validation.rs": "let _ = n_place;\n",
+                "crates/hirsel-core-check/src/validation.rs": "let _ = n_place;\n",
                 "crates/hirsel-core-ids/src/launch.rs": "pub const DESCRIBE_VERSION: u32 = 13;\n",
                 "crates/hirsel-core-front/src/constants/event_limits.rs": "fn check_all_event_limits() {}\n",
-                "crates/hirsel-core-driver/src/sdk_place.rs": "pub fn check_for_sdk() {}\n",
+                "crates/hirsel-core-check/src/sdk_place.rs": "pub fn check_for_sdk() {}\n",
                 "crates/hirsel-cli/src/place_starter/main.hirsel": "runner.launch_factory()\n",
                 "crates/hirsel-core-front/src/body/sequence_forms.rs": "fn written_mismatch() -> bool { false }\n",
             }
@@ -179,7 +179,7 @@ class MandatoryRemovalAuditScannerTests(unittest.TestCase):
             # Clean post-switch synthetic tree must pass every rule.
             clean = Path(tmp) / "clean"
             clean_files = {
-                "crates/hirsel-core-driver/src/program_exports.rs": "pub struct GenericExport;\n",
+                "crates/hirsel-core-check/src/program_exports.rs": "pub struct GenericExport;\n",
                 "crates/hirsel-config-schema/schemas/pkg_v1.hirsel": (
                     "pub type Export: codec { call: CallKind, function: String }\n"
                 ),

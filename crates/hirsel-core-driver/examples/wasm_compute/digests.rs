@@ -1,5 +1,6 @@
 //! Replay the std digest and checksum vectors through the compute entry.
 use super::{CheckRequest, ComputeKit, DefPath, Driver, Error, Meter, PROFILE, Path, Raw};
+use hirsel_core_driver::prelude::*;
 use hirsel_core_eval::{Outcome, PureInput, PureModule, run_pure};
 use hirsel_core_ir::Identity;
 use hirsel_core_resolve::ModuleSource;

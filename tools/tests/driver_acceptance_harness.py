@@ -385,7 +385,7 @@ MANDATORY_REMOVAL_RULES: tuple[RemovalRule, ...] = (
         description="Same-package rule, magic entry names, and Serve/Replay checks",
         legacy_paths=(),
         pattern=re.compile(r"\b(?:PlaceSelection|ProgramExportRole|serving_selection)\b"),
-        scope_prefixes=("crates/hirsel-core-driver/src/program_exports.rs",),
+        scope_prefixes=("crates/hirsel-core-check/src/program_exports.rs",),
     ),
     RemovalRule(
         rule_id="private_module_exceptions",
@@ -454,7 +454,7 @@ MANDATORY_REMOVAL_RULES: tuple[RemovalRule, ...] = (
         description="Compiler-side sizing entry validation and n_place checks",
         legacy_paths=(),
         pattern=re.compile(r"\b(?:n_place|program\.sizing|sizing_entry|validate_sizing)\b"),
-        scope_prefixes=("crates/hirsel-core-driver/src/validation.rs",),
+        scope_prefixes=("crates/hirsel-core-check/src/validation.rs",),
     ),
     RemovalRule(
         rule_id="launch_constants_codecs",
@@ -475,7 +475,7 @@ MANDATORY_REMOVAL_RULES: tuple[RemovalRule, ...] = (
     RemovalRule(
         rule_id="sdk_source_synthesis",
         description="SDK source synthesis for library Place Describe entry",
-        legacy_paths=("crates/hirsel-core-driver/src/sdk_place.rs",),
+        legacy_paths=("crates/hirsel-core-check/src/sdk_place.rs",),
         pattern=re.compile(r"\bcheck_for_sdk\b"),
         scope_prefixes=("crates/hirsel-core-driver/",),
     ),

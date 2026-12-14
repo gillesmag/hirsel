@@ -1,5 +1,6 @@
 use super::allocation::core_ops_options;
 use crate::support::source_request;
+use hirsel_core_driver::prelude::*;
 use hirsel_core_driver::{Driver, Meter, native::Backend, package};
 use hirsel_core_ids::DefPath;
 use hirsel_core_resolve::PackageManifest;

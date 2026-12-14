@@ -9,6 +9,7 @@
 //! whole; the set is read from the image, never listed.
 use super::*;
 use crate::native::{Link, NativeOptions, NativeStop};
+use crate::prelude::*;
 use hirsel_core_ir::Identity;
 
 /// What one prebuild found and emitted.
@@ -25,8 +26,63 @@ pub struct Prebuilt {
     pub skipped: usize,
 }
 
-impl CheckProduct {
-    pub(crate) fn prebuild_batch(&self, image: &CoreImage) -> Self {
+pub trait PrebuildProduct {
+    /// Emit every plain instance of this product's image for a development
+    /// request on `target` linking `runtime` with `link`; `scratch` holds what
+    /// the emission writes outside the image's store.
+    fn prebuild(
+        &self,
+        target: String,
+        runtime: PathBuf,
+        link: Link,
+        scratch: &Path,
+    ) -> Result<Prebuilt, NativeStop>;
+}
+
+pub(crate) trait PrebuildSteps {
+    /// Share the immutable image tables, but release decoded bodies, files and
+    /// materialization memo entries when a batch of offline work finishes.
+    fn prebuild_batch(&self, image: &CoreImage) -> Self;
+
+    /// The fixed roots of the checked library, shared by both native engines.
+    /// A template or a refused body has no program-independent machine code.
+    fn fixed_library_roots(
+        &self,
+        include: impl Fn(&PackageId) -> bool,
+    ) -> Result<Vec<Identity>, NativeStop>;
+
+    fn prepare_library(
+        &self,
+        target: String,
+        runtime: PathBuf,
+        link: Link,
+        scratch: &Path,
+    ) -> Result<(Prebuilt, crate::installation::PreparedLibrary), NativeStop>;
+
+    fn prepare_fixed_library(
+        &self,
+        image: &CoreImage,
+        options: &NativeOptions,
+        library: &Store,
+        roots: Vec<Identity>,
+    ) -> Result<(Prebuilt, crate::installation::PreparedLibrary), NativeStop>;
+}
+
+impl PrebuildProduct for CheckProduct {
+    fn prebuild(
+        &self,
+        target: String,
+        runtime: PathBuf,
+        link: Link,
+        scratch: &Path,
+    ) -> Result<Prebuilt, NativeStop> {
+        self.prepare_library(target, runtime, link, scratch)
+            .map(|(report, _)| report)
+    }
+}
+
+impl PrebuildSteps for CheckProduct {
+    fn prebuild_batch(&self, image: &CoreImage) -> Self {
         Self {
             image: Some(Arc::new(image.prebuild_reader())),
             shared: Arc::default(),
@@ -34,9 +90,7 @@ impl CheckProduct {
         }
     }
 
-    /// The fixed roots of the checked library, shared by both native engines.
-    /// A template or a refused body has no program-independent machine code.
-    pub(crate) fn fixed_library_roots(
+    fn fixed_library_roots(
         &self,
         include: impl Fn(&PackageId) -> bool,
     ) -> Result<Vec<Identity>, NativeStop> {
@@ -59,21 +113,7 @@ impl CheckProduct {
         Ok(roots)
     }
 
-    /// Emit every plain instance of this product's image for a development
-    /// request on `target` linking `runtime` with `link`; `scratch` holds what
-    /// the emission writes outside the image's store.
-    pub fn prebuild(
-        &self,
-        target: String,
-        runtime: PathBuf,
-        link: Link,
-        scratch: &Path,
-    ) -> Result<Prebuilt, NativeStop> {
-        self.prepare_library(target, runtime, link, scratch)
-            .map(|(report, _)| report)
-    }
-
-    pub(crate) fn prepare_library(
+    fn prepare_library(
         &self,
         target: String,
         runtime: PathBuf,
@@ -105,7 +145,7 @@ impl CheckProduct {
         )
     }
 
-    pub(crate) fn prepare_fixed_library(
+    fn prepare_fixed_library(
         &self,
         image: &CoreImage,
         options: &NativeOptions,

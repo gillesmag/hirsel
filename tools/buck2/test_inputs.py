@@ -171,6 +171,7 @@ TEST_FILES_ENV = {
         "HIRSEL_CONTAINED_RECORD_RUNTIME": "//:hirsel-core-rt-record-archives[aarch64]",
     },
 }
+TEST_FILES_ENV["hirsel-core-check-unittest"] = TEST_FILES_ENV["hirsel-core-driver-unittest"]
 
 # What each crate's tests read at run time outside their crate: repository
 # paths they reach from CARGO_MANIFEST_DIR. A test runs from the project root
@@ -296,3 +297,4 @@ TEST_DATA = {
     "hirsel-cranelift-test-core_native": ["core/front/**", "core/core/**"],
     "hirsel-cranelift-test-core_aarch64": ["core/front/**", "core/core/**"],
 }
+TEST_DATA["hirsel-core-check-unittest"] = TEST_DATA["hirsel-core-driver-unittest"]

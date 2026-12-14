@@ -1,0 +1,15 @@
+[package]
+name = "hirsel-contained-admission"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+hirsel-core-layout = { path = "../hirsel-core-layout" }
+sha2 = "0.11"
+wasmparser = { version = "=0.254.2", default-features = false, features = ["validate", "features", "simd", "std"] }
+
+[dev-dependencies]
+hirsel-guard = { path = "../hirsel-guard" }

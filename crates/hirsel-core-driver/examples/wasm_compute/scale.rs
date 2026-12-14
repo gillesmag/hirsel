@@ -10,6 +10,7 @@
 //! many were compiled. Measure the peak RSS with `/usr/bin/time -f %M` around
 //! it, which takes the largest process of the tree: the driver or the kit's
 //! wasm-ld. Full scale is 1,000 units: 8,041 functions and 1,000 droppable types.
+use hirsel_core_driver::prelude::*;
 use hirsel_core_driver::{
     CheckRequest, Driver, Meter,
     compute::{ComputeKit, ComputeProfile, ModuleBuild, ObjectCache, link_module},

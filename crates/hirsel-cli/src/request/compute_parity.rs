@@ -4,6 +4,7 @@ use hirsel_core_contained::{
     compute_run::{Guest, HELD, Outcome as WasmOutcome, RETIRED},
     wasmtime::{Engine, Module, Trap},
 };
+use hirsel_core_driver::prelude::*;
 use hirsel_core_driver::{
     Driver, Meter, compute::Role, host::HOST_TARGET, installation::Flavour, native::NativeOptions,
 };

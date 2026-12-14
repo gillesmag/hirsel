@@ -2,6 +2,7 @@ use crate::owner_publications::OwnerPublications;
 use hirsel_compiler::{Caps, PublishRequest, Refusal};
 use hirsel_core_driver::code_admission::limits::control_limits as limits;
 use hirsel_core_driver::code_admission::{NativeSemantics, admit_bundle};
+use hirsel_core_driver::prelude::*;
 use hirsel_core_driver::test_fixtures::native_options;
 use hirsel_core_driver::{
     CheckRequest, Driver, LibraryInput, Meter, PackageProduct, native::Backend,

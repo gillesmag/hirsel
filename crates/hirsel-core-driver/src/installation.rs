@@ -31,6 +31,7 @@
 pub use crate::install_info::{
     DOCS_URL, REPOSITORY_URL, installed_packages, spec_url, spec_url_or_main, version,
 };
+use crate::prelude::*;
 pub use crate::tool_inputs::MissingInstalledLinkInput;
 use crate::{CoreImage, Meter, PackageProduct};
 use hirsel_config_schema::install_layout;
@@ -50,7 +51,7 @@ pub(crate) mod prepared;
 mod prepared_laws;
 #[cfg(test)]
 mod prepared_parity_laws;
-mod profiles;
+pub(crate) mod profiles;
 pub use platform::PlatformPack;
 pub(crate) use prepared::{PreparedLibrary, PreparedObjects};
 

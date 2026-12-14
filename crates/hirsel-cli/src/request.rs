@@ -3,7 +3,7 @@ use hirsel_cli_args::{CompilerOption as Opt, Request};
 use hirsel_core_driver::{
     CheckRequest, CoreImage, Driver, InstanceLimit, LibraryInput, Meter, code_store::CodeStore,
     diagnostics::DiagnosticPaths, installation, native::Backend, native::Link,
-    native::NativeOptions, product::ProductLibraries, remote::Remote,
+    native::NativeOptions, prelude::*, product::ProductLibraries, remote::Remote,
 };
 use hirsel_core_layout::OutputKind;
 use hirsel_pkg::package_lock::Mode;

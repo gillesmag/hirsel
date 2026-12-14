@@ -2,48 +2,37 @@ use super::*;
 use crate::native_debug::detached::NativeImage;
 use crate::remote::{Remote, verdict::Tier};
 use crate::remote_access::{Basis, RecordRemote, RecordedImage};
-use crate::request_record::{LoadExecutable, Request};
+use crate::request_record::{LoadExecutable, NativeRequest, Request};
 
-impl Request {
-    /// `command` with its check variant; `native`, the options of a build,
-    /// whose toolchain this observes once for the whole request (the build
-    /// links with what the key names).
-    pub fn new(
-        command: &str,
-        variant: (bool, bool, bool),
-        native: Option<&mut NativeOptions>,
-    ) -> io::Result<Self> {
-        let workers = native.as_ref().and_then(|options| options.workers);
-        let native = match native {
-            Some(options) => {
-                let no_link = matches!(&options.link, Link::Driver(cc) if cc.as_os_str().is_empty())
-                    && options.runtime.as_os_str().is_empty();
-                let observed = if options.output_kind == OutputKind::Module || no_link {
-                    crate::tool_inputs::module_toolchain(&options.target)
-                } else {
-                    crate::tool_inputs::native_toolchain(options)?
-                };
-                options.observed = Some(Arc::new(observed));
-                Some((
-                    options.cas.clone(),
-                    native_tuple(options)?,
-                    (options.remote.clone()).map(|remote| remote as Arc<dyn RecordRemote>),
-                ))
-            }
-            None => None,
-        };
-        let (cas, tuple, remote) = match native {
-            Some((cas, tuple, remote)) => (Some(cas), Some(tuple), remote),
-            None => (None, None, None),
-        };
-        Ok(Self {
-            tuple: encode(&(command, variant, tuple.as_ref()))?,
-            native: cas.is_some().then_some(load_executable as LoadExecutable),
-            workers,
-            cas: cas.map_or_else(crate::store::collect::user, Ok)?,
-            remote,
-        })
-    }
+/// `command` with its check variant; `native`, the options of a build,
+/// whose toolchain this observes once for the whole request (the build
+/// links with what the key names).
+pub fn record_request(
+    command: &str,
+    variant: (bool, bool, bool),
+    native: Option<&mut NativeOptions>,
+) -> io::Result<Request> {
+    let native = match native {
+        Some(options) => {
+            let no_link = matches!(&options.link, Link::Driver(cc) if cc.as_os_str().is_empty())
+                && options.runtime.as_os_str().is_empty();
+            let observed = if options.output_kind == OutputKind::Module || no_link {
+                crate::tool_inputs::module_toolchain(&options.target)
+            } else {
+                crate::tool_inputs::native_toolchain(options)?
+            };
+            options.observed = Some(Arc::new(observed));
+            Some(NativeRequest {
+                tuple: native_tuple(options)?,
+                cas: options.cas.clone(),
+                workers: options.workers,
+                load: load_executable as LoadExecutable,
+                remote: (options.remote.clone()).map(|remote| remote as Arc<dyn RecordRemote>),
+            })
+        }
+        None => None,
+    };
+    Request::new(command, variant, native)
 }
 
 /// Every native option, by name: those that change the executable enter the

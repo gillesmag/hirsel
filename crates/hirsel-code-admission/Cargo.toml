@@ -7,6 +7,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+hirsel-contained-admission = { path = "../hirsel-contained-admission" }
 hirsel-host-tools = { path = "../hirsel-host-tools" }
 object = { version = "=0.40.0", default-features = false, features = ["archive", "elf", "macho", "names", "read_core", "std"] }
 hirsel-core-ids = { path = "../hirsel-core-ids" }

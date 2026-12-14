@@ -7,6 +7,7 @@ mod packet_fixture;
 #[path = "compute_admission/packet_grants.rs"]
 mod packet_grants;
 
+use hirsel_core_driver::prelude::*;
 use hirsel_core_driver::{
     CheckRequest, Driver, LibraryInput, Meter,
     compute::{ComputeDescriptor, ComputeKit, ComputeProfile, Role},

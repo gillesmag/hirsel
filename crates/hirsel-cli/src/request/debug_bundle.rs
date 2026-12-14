@@ -2,6 +2,7 @@ use hirsel_cli_args::{CompilerOption as Opt, Request};
 use hirsel_core_driver::CheckProduct;
 use hirsel_core_driver::native::NativeOptions;
 use hirsel_core_driver::native_debug::bundle as debug_bundle;
+use hirsel_core_driver::prelude::*;
 use hirsel_core_ids::DefPath;
 use std::path::{Path, PathBuf};
 

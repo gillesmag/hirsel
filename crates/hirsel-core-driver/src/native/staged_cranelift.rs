@@ -66,12 +66,35 @@ pub(super) fn materialize_preemitted(
     (objects, instances)
 }
 
-impl CheckProduct {
+pub trait StagedCraneliftProduct {
     /// Stage a Cranelift development object build by emitting any missing
     /// instance records now and interning its object descriptors, source rows
     /// and revisions into `shared` so the caller can drop `CheckProduct` and
     /// link all staged tests in parallel.
-    pub fn stage_cranelift_objects(
+    fn stage_cranelift_objects(
+        &self,
+        entry: &DefPath,
+        reached: ReachedObjects<'_>,
+        options: &NativeOptions,
+        shared: &StagedObjects,
+    ) -> Result<StagedObjectBuild, NativeStop>;
+}
+
+pub(crate) trait StagedCraneliftSteps {
+    /// One staging of `reached`, or the instances whose stored objects failed
+    /// their check.
+    fn stage_cranelift_once(
+        &self,
+        entry: &DefPath,
+        reached: ReachedObjects<'_>,
+        options: NativeOptions,
+        shared: &StagedObjects,
+        damaged: &BTreeSet<Identity>,
+    ) -> Result<Result<StagedObjectBuild, Vec<Identity>>, NativeStop>;
+}
+
+impl StagedCraneliftProduct for CheckProduct {
+    fn stage_cranelift_objects(
         &self,
         entry: &DefPath,
         reached: ReachedObjects<'_>,
@@ -118,7 +141,9 @@ impl CheckProduct {
             }
         }
     }
+}
 
+impl StagedCraneliftSteps for CheckProduct {
     fn stage_cranelift_once(
         &self,
         entry: &DefPath,

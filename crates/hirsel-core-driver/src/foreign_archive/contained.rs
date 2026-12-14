@@ -1,40 +1,15 @@
 //! FFI-10 and FFI-11: a contained module is admitted by its pin and its shape
 //! before anything is compiled or linked.
 use crate::code_admission::AdmissionError;
-use crate::code_store::ObjectKind;
-use hirsel_code_admission_host::contained::{admit_checked, precompile, supported_target};
+use hirsel_code_admission::contained::{admit_checked, supported_target};
+use hirsel_code_admission_host::contained::precompile;
 use hirsel_core_ids::{ContentHash, Sha256Digest};
-use hirsel_core_ir::address::{contained_address, foreign_address};
-use hirsel_core_ir::release_recipe::{ForeignFunction, ForeignLeaf};
+use hirsel_core_ir::release_recipe::ForeignLeaf;
 use hirsel_core_layout::Target;
-use hirsel_core_resolve::{ForeignArchiveCapture, ForeignModuleCapture};
+use hirsel_core_resolve::ForeignArchiveCapture;
 use std::io::{Read, Seek, SeekFrom};
 
-mod bindings;
-
-/// FFI-16: a contained function is addressed by its module's pin, a linked one
-/// by its archive-set digest.
-pub(crate) fn addresses<'a>(
-    leaf: &'a ForeignLeaf,
-    capture: &ForeignModuleCapture,
-) -> impl Fn(&ForeignFunction) -> ContentHash + 'a {
-    let code = capture.wasm().map(|module| module.pin).ok_or_else(|| {
-        let mut rows = Vec::new();
-        leaf.encode_archive_set(&mut rows);
-        ObjectKind::ForeignArchive.hash(&rows)
-    });
-    let imports = leaf.imports().cloned().unwrap_or_default();
-    move |function| match code {
-        Ok(pin) => contained_address(function, &leaf.symbols, pin.0, &imports),
-        Err(archives) => foreign_address(function, &leaf.symbols, archives),
-    }
-}
-
-pub(crate) fn names(product: &crate::CheckProduct, interface: &str) -> bool {
-    let mut headers = product.foreign_headers.iter();
-    headers.any(|(f, (i, _))| i.to_string() == interface && product.is_contained(f))
-}
-
+/// A build's link inputs: its runtime, link recipe and part cache.
 pub(crate) type Link<'a> = (
     &'a std::path::Path,
     ContentHash,

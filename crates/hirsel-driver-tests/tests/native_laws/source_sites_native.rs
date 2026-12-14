@@ -1,3 +1,4 @@
+use hirsel_core_driver::prelude::*;
 fn site_fixture_is_macho() -> bool {
     match crate::host::HOST_TARGET.object_format() {
         hirsel_core_layout::ObjectFormat::Elf => false,

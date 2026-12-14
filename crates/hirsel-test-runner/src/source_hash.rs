@@ -1,4 +1,5 @@
 use hirsel_core_driver::CheckProduct;
+use hirsel_core_driver::prelude::*;
 use hirsel_core_ids::DefPath;
 use hirsel_core_syntax::Item;
 use sha2::{Digest, Sha256};

@@ -1,6 +1,7 @@
 use crate::property_corpus;
 use hirsel_core_driver::code_store::CodeStore;
 use hirsel_core_driver::entry_binding::EntryDecl;
+use hirsel_core_driver::prelude::*;
 use hirsel_core_driver::{CheckProduct, NativeStop, native::NativeOptions};
 use hirsel_core_ids::DefPath;
 use hirsel_core_ids::launch::TestSweep;

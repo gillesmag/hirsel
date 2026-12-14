@@ -1,5 +1,6 @@
 //! A program that reports which of its standard descriptors are terminals, for tests of
 //! how native builds, runs and replays see the terminals they are granted.
+use crate::prelude::*;
 use crate::{
     CheckProduct, Driver, Meter, PackageManifest, native::Backend, native::NativeOptions, package,
 };

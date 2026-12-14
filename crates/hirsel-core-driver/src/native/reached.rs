@@ -19,8 +19,17 @@ impl std::ops::DerefMut for ReachedObjects<'_> {
         &mut self.reached
     }
 }
-impl Reachable<'_> {
-    pub(crate) fn require_native(
+pub(crate) trait ReachedReach {
+    fn require_native(
+        &self,
+        product: &CheckProduct,
+        entry: &DefPath,
+        options: &NativeOptions,
+    ) -> Result<&[Identity], NativeStop>;
+}
+
+impl ReachedReach for Reachable<'_> {
+    fn require_native(
         &self,
         product: &CheckProduct,
         entry: &DefPath,
@@ -35,67 +44,47 @@ impl Reachable<'_> {
         Ok(instances)
     }
 }
-impl CheckProduct {
-    pub(crate) fn walk_program_exports(
+pub trait ReachedProduct {
+    fn reachable_recipe(
+        &self,
+        entry: &DefPath,
+        options: &NativeOptions,
+    ) -> io::Result<Reachable<'_>>;
+
+    /// The build's reachable set for `options`. A Cranelift development build
+    /// reads its reach record: if every row it holds is live, the walk's result
+    /// is the record's; otherwise unchanged instances expand from its table and
+    /// the rest walk their instance records, so a hit materialises nothing.
+    fn reachable_objects(
+        &self,
+        entry: &DefPath,
+        options: &NativeOptions,
+    ) -> io::Result<ReachedObjects<'_>>;
+
+    /// [`Self::reachable_objects`], rebuilding the instances in `damaged`.
+    /// Plans, modules, and development object builds (Cranelift and LLVM)
+    /// decode compact bodies per instance.
+    fn reachable_rebuilding(
+        &self,
+        entry: &DefPath,
+        options: &NativeOptions,
+        damaged: &BTreeSet<Identity>,
+        _compact: bool,
+    ) -> io::Result<ReachedObjects<'_>>;
+}
+
+pub(crate) trait ReachedSteps {
+    fn walk_program_exports(
         &self,
         entry: &DefPath,
         reached: &Reachable<'_>,
         options: &NativeOptions,
-        mut visit: impl FnMut(&str, &ProgramExport, &Reachable<'_>) -> Result<(), NativeStop>,
-    ) -> Result<(), NativeStop> {
-        let instances = reached.require()?;
-        let selected_entry = self
-            .native_entry
-            .as_ref()
-            .is_some_and(|(path, _)| path == entry);
-        if !options.child_calls.is_empty() && !(selected_entry && self.serving_selection.is_some())
-        {
-            return Err(NativeStop::Entry(
-                "ChildCall requires a serving Place".into(),
-            ));
-        }
-        if !selected_entry {
-            return Ok(());
-        }
-        let registers_place = instances.iter().any(|identity| {
-            let definition = &identity.definition.0;
-            definition
-                .is_toolchain_registration(self.index.supplied_by_toolchain(&definition.package))
-        });
-        if registers_place && self.program_exports.is_none() {
-            return Err(NativeStop::Entry(
-                "a Place must use a hirsel.hcfg package manifest".into(),
-            ));
-        }
-        let may_replay = self.reaches_place(instances.iter());
-        let mut foreign = reached.foreign_functions().next().is_some();
-        let mut replay = false;
-        for (name, export) in self.program_exports.iter().flatten() {
-            if &export.path == entry {
-                return Err(NativeStop::Entry(
-                    "program.exports: the selected entry has role Serve".into(),
-                ));
-            }
-            if export.role == ProgramExportRole::Replay {
-                if !may_replay {
-                    continue;
-                }
-                replay = true;
-            }
-            let reach = self.reachable_recipe(&export.path, options)?;
-            reach.require()?;
-            foreign |= reach.foreign_functions().next().is_some();
-            visit(name, export, &reach)?;
-        }
-        if foreign && replay {
-            return Err(NativeStop::Entry(
-                "program.exports: a release reaching foreign code cannot declare a Replay export"
-                    .into(),
-            ));
-        }
-        Ok(())
-    }
-    pub fn reachable_recipe(
+        visit: impl FnMut(&str, &ProgramExport, &Reachable<'_>) -> Result<(), NativeStop>,
+    ) -> Result<(), NativeStop>;
+}
+
+impl ReachedProduct for CheckProduct {
+    fn reachable_recipe(
         &self,
         entry: &DefPath,
         options: &NativeOptions,
@@ -126,21 +115,16 @@ impl CheckProduct {
             .get_or(Some(key), || Ok::<_, io::Error>(Arc::default()))?;
         self.reachable_recipe_record(entry, limit, &mut record.lock().unwrap(), Some(target), td)
     }
-    /// The build's reachable set for `options`. A Cranelift development build
-    /// reads its reach record: if every row it holds is live, the walk's result
-    /// is the record's; otherwise unchanged instances expand from its table and
-    /// the rest walk their instance records, so a hit materialises nothing.
-    pub fn reachable_objects(
+
+    fn reachable_objects(
         &self,
         entry: &DefPath,
         options: &NativeOptions,
     ) -> io::Result<ReachedObjects<'_>> {
         self.reachable_rebuilding(entry, options, &BTreeSet::new(), false)
     }
-    /// [`Self::reachable_objects`], rebuilding the instances in `damaged`.
-    /// Plans, modules, and development object builds (Cranelift and LLVM)
-    /// decode compact bodies per instance.
-    pub fn reachable_rebuilding(
+
+    fn reachable_rebuilding(
         &self,
         entry: &DefPath,
         options: &NativeOptions,
@@ -269,6 +253,68 @@ impl CheckProduct {
             reached,
             native: inputs,
         })
+    }
+}
+
+impl ReachedSteps for CheckProduct {
+    fn walk_program_exports(
+        &self,
+        entry: &DefPath,
+        reached: &Reachable<'_>,
+        options: &NativeOptions,
+        mut visit: impl FnMut(&str, &ProgramExport, &Reachable<'_>) -> Result<(), NativeStop>,
+    ) -> Result<(), NativeStop> {
+        let instances = reached.require()?;
+        let selected_entry = self
+            .native_entry
+            .as_ref()
+            .is_some_and(|(path, _)| path == entry);
+        if !options.child_calls.is_empty() && !(selected_entry && self.serving_selection.is_some())
+        {
+            return Err(NativeStop::Entry(
+                "ChildCall requires a serving Place".into(),
+            ));
+        }
+        if !selected_entry {
+            return Ok(());
+        }
+        let registers_place = instances.iter().any(|identity| {
+            let definition = &identity.definition.0;
+            definition
+                .is_toolchain_registration(self.index.supplied_by_toolchain(&definition.package))
+        });
+        if registers_place && self.program_exports.is_none() {
+            return Err(NativeStop::Entry(
+                "a Place must use a hirsel.hcfg package manifest".into(),
+            ));
+        }
+        let may_replay = self.reaches_place(instances.iter());
+        let mut foreign = reached.foreign_functions().next().is_some();
+        let mut replay = false;
+        for (name, export) in self.program_exports.iter().flatten() {
+            if &export.path == entry {
+                return Err(NativeStop::Entry(
+                    "program.exports: the selected entry has role Serve".into(),
+                ));
+            }
+            if export.role == ProgramExportRole::Replay {
+                if !may_replay {
+                    continue;
+                }
+                replay = true;
+            }
+            let reach = self.reachable_recipe(&export.path, options)?;
+            reach.require()?;
+            foreign |= reach.foreign_functions().next().is_some();
+            visit(name, export, &reach)?;
+        }
+        if foreign && replay {
+            return Err(NativeStop::Entry(
+                "program.exports: a release reaching foreign code cannot declare a Replay export"
+                    .into(),
+            ));
+        }
+        Ok(())
     }
 }
 /// The selection: `hirsel.core-reach.v8` over the environment digest, the

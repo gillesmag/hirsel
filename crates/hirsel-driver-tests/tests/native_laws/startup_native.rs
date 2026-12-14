@@ -1,3 +1,4 @@
+use hirsel_core_driver::prelude::*;
 #[test]
 fn entry_parameter_names_survive_disk_reuse() {
     let dir = tempfile::tempdir().unwrap();

@@ -4,7 +4,6 @@ use hirsel_core_ids::ForeignThread;
 use hirsel_core_ir::release_recipe::ContainedImports;
 
 type Selected<'a> = BTreeMap<ContentHash, &'a ForeignArchiveCapture>;
-type ForeignModules = BTreeMap<String, ForeignLeaf>;
 
 /// FFI-7 applies to reached modules across the whole image.
 fn check_initial_thread<'a>(
@@ -56,16 +55,55 @@ pub(super) fn check_launch_foreign(
     check_initial_thread(entry, options.output_kind, recipe.foreign_modules.iter())
 }
 
-pub(super) struct ForeignRelease {
+pub(crate) struct ForeignRelease {
     pub(super) modules: Vec<ForeignLeaf>,
     pub(super) archives: Vec<ObjectRef>,
     pub(super) grants: Vec<GrantBinding>,
     pub(super) link_archives: LinkArchives,
 }
 
-impl CheckProduct {
+pub trait ReleaseRecipeForeignProduct {
     /// Whether a checked test can reach an interface that owns the initial thread.
-    pub fn test_reaches_initial_foreign(&self, test: &DefPath, options: &NativeOptions) -> bool {
+    fn test_reaches_initial_foreign(&self, test: &DefPath, options: &NativeOptions) -> bool;
+
+    /// Verify captured foreign inputs without assembling a native executable.
+    fn admit_test_foreign(
+        &self,
+        reached: &Reachable<'_>,
+        options: &NativeOptions,
+    ) -> Result<Vec<ContentHash>, NativeStop>;
+}
+
+pub(crate) trait ReleaseRecipeForeignSteps {
+    fn release_foreign(
+        &self,
+        entry: &DefPath,
+        functions: &BTreeSet<Identity>,
+        tables: &BTreeMap<String, ContainedImports>,
+        options: &NativeOptions,
+        decl: &EntryDecl,
+        store: &CodeStore,
+    ) -> Result<ForeignRelease, NativeStop>;
+
+    fn check_foreign_archives<'a>(
+        &'a self,
+        modules: &BTreeMap<String, ForeignLeaf>,
+        compiler: hirsel_core_ids::CompilerIdentity,
+        target: &str,
+        link: Option<contained::Link<'_>>,
+    ) -> Result<(Selected<'a>, LinkArchives), NativeStop>;
+
+    fn preflight_foreign_link(
+        &self,
+        reached: &Reachable<'_>,
+        entry: &DefPath,
+        options: &NativeOptions,
+        inputs: &crate::native::NativeInputs,
+    ) -> Result<(LinkArchives, ForeignModules), NativeStop>;
+}
+
+impl ReleaseRecipeForeignProduct for CheckProduct {
+    fn test_reaches_initial_foreign(&self, test: &DefPath, options: &NativeOptions) -> bool {
         let initial = self
             .foreign_inputs
             .values()
@@ -81,7 +119,63 @@ impl CheckProduct {
             })
     }
 
-    pub(super) fn release_foreign(
+    fn admit_test_foreign(
+        &self,
+        reached: &Reachable<'_>,
+        options: &NativeOptions,
+    ) -> Result<Vec<ContentHash>, NativeStop> {
+        for interface in &options.foreign_grants {
+            let mut owners = self
+                .foreign_headers
+                .iter()
+                .filter(|(_, (name, _))| name.to_string() == *interface);
+            let (first, _) = owners
+                .next()
+                .ok_or_else(|| NativeStop::Entry(format!("unknown grant Foreign={interface}")))?;
+            if owners.any(|(path, _)| {
+                path.0.package != first.0.package || path.0.modules != first.0.modules
+            }) {
+                return Err(NativeStop::Entry(format!(
+                    "FFI-4: two foreign modules name {interface}"
+                )));
+            }
+        }
+        let mut modules = Vec::new();
+        let mut sealed = LinkArchives::default();
+        for leaf in self
+            .foreign_modules(
+                &reached.materialized.foreign,
+                &reached.materialized.contained_imports,
+            )?
+            .values()
+        {
+            let function = &leaf.functions[0].identity.definition;
+            let (_, capture) = self.foreign_capture(function)?;
+            match &capture.code {
+                ForeignCode::Wasm { module, .. } => {
+                    contained::validate_module(leaf, module, &options.target)?;
+                    modules.push(ContentHash(module.pin.0));
+                }
+                ForeignCode::Native { archives, .. } => {
+                    let row = select(&leaf.module, archives, &options.target)?;
+                    sealed.admit(
+                        archive_ref(row),
+                        leaf,
+                        &options.target,
+                        Some(&row.path),
+                        &hirsel_core_ir::decode::DecodeBudget::listed(row.bytes.len()).debit(),
+                        || Ok(row.bytes.to_vec()),
+                    )?;
+                }
+            }
+        }
+        sealed.definitions(&sealed.listed_budget().debit())?;
+        Ok(modules)
+    }
+}
+
+impl ReleaseRecipeForeignSteps for CheckProduct {
+    fn release_foreign(
         &self,
         entry: &DefPath,
         functions: &BTreeSet<Identity>,
@@ -171,73 +265,6 @@ impl CheckProduct {
         })
     }
 
-    fn foreign_modules(
-        &self,
-        functions: &BTreeSet<Identity>,
-        tables: &BTreeMap<String, ContainedImports>,
-    ) -> Result<ForeignModules, NativeStop> {
-        let mut modules = BTreeMap::new();
-        for identity in functions {
-            let function = &identity.definition;
-            let (module, capture) = self.foreign_capture(function)?;
-            let (_, header) = self.foreign_headers.get(function).ok_or_else(|| {
-                NativeStop::Entry(format!("no checked foreign header for {function}"))
-            })?;
-            let key = module.definition_identity();
-            let leaf = modules.entry(key.clone()).or_insert_with(|| ForeignLeaf {
-                module,
-                symbols: capture.symbols.clone(),
-                code: recipe_code(capture, || tables.get(&key).cloned().unwrap_or_default()),
-                functions: Vec::new(),
-            });
-            leaf.functions.push(ForeignFunction {
-                identity: identity.clone(),
-                header: header.clone(),
-            });
-        }
-        Ok(modules)
-    }
-
-    /// FFI-16: each reached foreign function's address, after each contained
-    /// module's import table is made from its targets' addresses.
-    pub(crate) fn bind_foreign_addresses(
-        &self,
-        instances: &mut crate::instances::InstanceSet,
-        limit: crate::InstanceLimit,
-    ) -> io::Result<()> {
-        let mut modules = self
-            .foreign_modules(&instances.foreign, &BTreeMap::new())
-            .map_err(io::Error::other)?;
-        for (identity, leaf) in &mut modules {
-            let (_, capture) = self
-                .foreign_capture(&leaf.functions[0].identity.definition)
-                .map_err(io::Error::other)?;
-            if capture.wasm().is_some() {
-                let table = self
-                    .contained_table(leaf, capture, instances, limit)
-                    .map_err(io::Error::other)?;
-                if let hirsel_core_ir::release_recipe::ForeignCode::Wasm { imports, .. } =
-                    &mut leaf.code
-                {
-                    *imports = table.clone();
-                }
-                instances.contained_imports.insert(identity.clone(), table);
-            }
-        }
-        for leaf in modules.values() {
-            let (_, capture) = self
-                .foreign_capture(&leaf.functions[0].identity.definition)
-                .map_err(io::Error::other)?;
-            let address = contained::addresses(leaf, capture);
-            instances.foreign_addresses.extend(
-                leaf.functions
-                    .iter()
-                    .map(|function| (function.identity.clone(), address(function))),
-            );
-        }
-        Ok(())
-    }
-
     fn check_foreign_archives<'a>(
         &'a self,
         modules: &BTreeMap<String, ForeignLeaf>,
@@ -286,7 +313,7 @@ impl CheckProduct {
         Ok((selected, sealed))
     }
 
-    pub(in crate::native) fn preflight_foreign_link(
+    fn preflight_foreign_link(
         &self,
         reached: &Reachable<'_>,
         entry: &DefPath,
@@ -327,88 +354,6 @@ impl CheckProduct {
             sealed.require_place_p3(options.compiler, &inputs.recipe, inputs.toolchain.runtime)?;
         }
         Ok((sealed, modules))
-    }
-
-    /// Verify captured foreign inputs without assembling a native executable.
-    pub fn admit_test_foreign(
-        &self,
-        reached: &Reachable<'_>,
-        options: &NativeOptions,
-    ) -> Result<Vec<ContentHash>, NativeStop> {
-        for interface in &options.foreign_grants {
-            let mut owners = self
-                .foreign_headers
-                .iter()
-                .filter(|(_, (name, _))| name.to_string() == *interface);
-            let (first, _) = owners
-                .next()
-                .ok_or_else(|| NativeStop::Entry(format!("unknown grant Foreign={interface}")))?;
-            if owners.any(|(path, _)| {
-                path.0.package != first.0.package || path.0.modules != first.0.modules
-            }) {
-                return Err(NativeStop::Entry(format!(
-                    "FFI-4: two foreign modules name {interface}"
-                )));
-            }
-        }
-        let mut modules = Vec::new();
-        let mut sealed = LinkArchives::default();
-        for leaf in self
-            .foreign_modules(
-                &reached.materialized.foreign,
-                &reached.materialized.contained_imports,
-            )?
-            .values()
-        {
-            let function = &leaf.functions[0].identity.definition;
-            let (_, capture) = self.foreign_capture(function)?;
-            match &capture.code {
-                ForeignCode::Wasm { module, .. } => {
-                    contained::validate_module(leaf, module, &options.target)?;
-                    modules.push(ContentHash(module.pin.0));
-                }
-                ForeignCode::Native { archives, .. } => {
-                    let row = select(&leaf.module, archives, &options.target)?;
-                    sealed.admit(
-                        archive_ref(row),
-                        leaf,
-                        &options.target,
-                        Some(&row.path),
-                        &hirsel_core_ir::decode::DecodeBudget::listed(row.bytes.len()).debit(),
-                        || Ok(row.bytes.to_vec()),
-                    )?;
-                }
-            }
-        }
-        sealed.definitions(&sealed.listed_budget().debit())?;
-        Ok(modules)
-    }
-
-    pub(crate) fn is_contained(&self, function: &DefPath) -> bool {
-        self.foreign_capture(function)
-            .is_ok_and(|(_, capture)| capture.wasm().is_some())
-    }
-
-    pub(crate) fn foreign_capture(
-        &self,
-        function: &DefPath,
-    ) -> Result<(DefPath, &ForeignModuleCapture), NativeStop> {
-        let path = &function.0;
-        let capture = self
-            .foreign_inputs
-            .get(&path.package)
-            .and_then(|modules| modules.get(&path.modules));
-        let (Some(capture), Some((name, parent))) = (capture, path.modules.split_last()) else {
-            return Err(NativeStop::Entry(format!(
-                "no captured foreign table for {function}"
-            )));
-        };
-        let module = DefPath::from(hirsel_core_ids::ItemPath {
-            package: path.package.clone(),
-            modules: parent.to_vec(),
-            name: name.clone(),
-        });
-        Ok((module, capture))
     }
 }
 

@@ -1,5 +1,6 @@
 use super::laws::{LawCapture, Sites};
 use super::{CoverageCapture, InheritedSlots, LawReport, RunCoverage, TestOutcome};
+use hirsel_core_driver::prelude::*;
 use hirsel_core_ids::{DefPath, launch::TestSweep};
 use hirsel_core_ir::coverage::Fragment;
 use serde::{Deserialize, Serialize};

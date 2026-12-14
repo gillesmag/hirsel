@@ -1,3 +1,4 @@
+use hirsel_core_driver::prelude::*;
 enum Text {
     Lit(&'static str),
     Repo(&'static str, &'static str, &'static str),

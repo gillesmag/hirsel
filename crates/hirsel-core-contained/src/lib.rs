@@ -4,7 +4,6 @@
 // Keep both native target features in Wasmtime's cross-precompiler.
 #[cfg(feature = "compile")]
 use cranelift_codegen as _;
-use wasmtime::WasmFeatures;
 #[cfg(any(feature = "compile", feature = "load"))]
 use wasmtime::{Config, OperatorCost};
 
@@ -19,17 +18,12 @@ pub mod compute_run;
 pub mod load;
 pub use wasmtime;
 
-pub const ADMITTED_FEATURES: WasmFeatures = WasmFeatures::WASM2
-    .union(WasmFeatures::TAIL_CALL)
-    .union(WasmFeatures::EXTENDED_CONST)
-    .difference(WasmFeatures::GC_TYPES);
-
 #[cfg(any(feature = "compile", feature = "load"))]
 fn engine_config() -> Config {
     let mut config = Config::new();
     config
-        .wasm_features(WasmFeatures::all(), false)
-        .wasm_features(ADMITTED_FEATURES, true)
+        .wasm_features(wasmtime::WasmFeatures::all(), false)
+        .wasm_features(hirsel_contained_admission::ADMITTED_FEATURES, true)
         .consume_fuel(true)
         .operator_cost(OperatorCost::new())
         .epoch_interruption(false)

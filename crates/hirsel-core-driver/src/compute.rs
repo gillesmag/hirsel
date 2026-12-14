@@ -1,10 +1,10 @@
 //! Admission and compilation of closed compute exports.
-use crate::{CheckProduct, CheckRequest, ContentHash, CorpusManifest, DefPath, Driver, Meter};
+use crate::prelude::*;
+use crate::{CheckProduct, CheckRequest, ContentHash, DefPath, Driver, Meter};
 use hirsel_core_front::Program;
 use hirsel_core_ids::PackageId;
 use hirsel_core_ir::{Identity, release_recipe::GrantBinding};
 use hirsel_core_layout::BuildTarget;
-use hirsel_sdk::Schema;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
@@ -69,9 +69,129 @@ impl crate::checked::ProductProof for Selection<'_> {
     }
 }
 
-impl Driver {
+pub trait ComputeDriver {
     /// Prove the selected product against current checked bodies, including on a cache hit.
-    pub fn check_compute(
+    fn check_compute(
+        &mut self,
+        request: CheckRequest,
+        package: &PackageId,
+        roots: &[DefPath],
+        state: Option<&DefPath>,
+        grants: &[GrantBinding],
+        cached: Option<&ComputeDescriptor>,
+        meter: &mut Meter,
+    ) -> io::Result<ComputeDescriptor>;
+
+    /// The words boundary for in-process qualification of a freestanding
+    /// product: each entry takes its argument words as its wire input and
+    /// returns its result words. The public build and SDK target tables are
+    /// independent of this entry.
+    fn compile_compute(
+        &mut self,
+        request: CheckRequest,
+        package: &PackageId,
+        roots: &[DefPath],
+        kit: &ComputeKit,
+        profile: ComputeProfile,
+        meter: &mut Meter,
+    ) -> io::Result<(ComputeDescriptor, Vec<u8>)>;
+
+    /// The closed module a words-boundary compute build of `roots` lowers,
+    /// before any engine sees it. For the gate harnesses only.
+    fn compute_module(
+        &mut self,
+        request: CheckRequest,
+        package: &PackageId,
+        roots: &[DefPath],
+        profile: ComputeProfile,
+        meter: &mut Meter,
+    ) -> io::Result<(ComputeDescriptor, hirsel_core_ir::Module)>;
+
+    /// Link the checked entry set behind the compute ABI v2 call boundary.
+    /// `state` names the type an open leaves in the instance.
+    fn compile_compute_abi(
+        &mut self,
+        request: CheckRequest,
+        package: &PackageId,
+        roots: &[DefPath],
+        state: Option<&DefPath>,
+        kit: &ComputeKit,
+        profile: ComputeProfile,
+        goal: hirsel_core_ids::CodegenProfile,
+        input_bytes: u32,
+        meter: &mut Meter,
+    ) -> io::Result<(ComputeDescriptor, Vec<u8>)>;
+
+    /// Link the framed product and record the symbols retained by the final linker.
+    fn measure_compute_abi(
+        &mut self,
+        request: CheckRequest,
+        package: &PackageId,
+        roots: &[DefPath],
+        state: Option<&DefPath>,
+        kit: &ComputeKit,
+        profile: ComputeProfile,
+        goal: hirsel_core_ids::CodegenProfile,
+        input_bytes: u32,
+        meter: &mut Meter,
+    ) -> io::Result<(Vec<u8>, Vec<RetainedSymbol>)>;
+
+    /// Build the same framed exports for the native executable runner, returning
+    /// its linked source map for cause-site comparison.
+    fn compile_compute_native(
+        &mut self,
+        request: CheckRequest,
+        package: &PackageId,
+        exports: &[ComputeExport],
+        state: Option<&DefPath>,
+        options: &crate::native::NativeOptions,
+        meter: &mut Meter,
+    ) -> Result<(crate::BuildProduct, hirsel_core_ir::source::SourceMap), crate::NativeStop>;
+}
+
+pub(crate) trait ComputeSteps {
+    fn compute_frames(
+        &mut self,
+        request: &mut CheckRequest,
+        package: &PackageId,
+        roots: &[DefPath],
+        state: Option<&DefPath>,
+        grants: &[GrantBinding],
+        meter: &mut Meter,
+    ) -> io::Result<BTreeMap<DefPath, Identity>>;
+
+    fn compile_compute_boundary(
+        &mut self,
+        request: CheckRequest,
+        package: &PackageId,
+        roots: &[DefPath],
+        state: Option<&DefPath>,
+        kit: &ComputeKit,
+        profile: ComputeProfile,
+        goal: hirsel_core_ids::CodegenProfile,
+        input_bytes: Option<u32>,
+        symbols: Option<&mut Vec<RetainedSymbol>>,
+        meter: &mut Meter,
+    ) -> io::Result<(ComputeDescriptor, Vec<u8>)>;
+
+    fn compute_selection(
+        &mut self,
+        request: CheckRequest,
+        package: &PackageId,
+        roots: &[DefPath],
+        state: Option<&DefPath>,
+        grants: &[GrantBinding],
+        cached: Option<&ComputeDescriptor>,
+        meter: &mut Meter,
+        target: BuildTarget,
+        allow_packet_grants: bool,
+        units: Option<&mut Units>,
+        adapters: Option<&BTreeMap<DefPath, Identity>>,
+    ) -> io::Result<(ComputeDescriptor, bool)>;
+}
+
+impl ComputeDriver for Driver {
+    fn check_compute(
         &mut self,
         mut request: CheckRequest,
         package: &PackageId,
@@ -98,43 +218,7 @@ impl Driver {
         .map(|(descriptor, _)| descriptor)
     }
 
-    fn compute_frames(
-        &mut self,
-        request: &mut CheckRequest,
-        package: &PackageId,
-        roots: &[DefPath],
-        state: Option<&DefPath>,
-        grants: &[GrantBinding],
-        meter: &mut Meter,
-    ) -> io::Result<BTreeMap<DefPath, Identity>> {
-        request.capture_sources()?;
-        let (source, _) = self.compute_selection(
-            request.clone(),
-            package,
-            roots,
-            state,
-            grants,
-            None,
-            meter,
-            BuildTarget::Wasm32,
-            true,
-            None,
-            None,
-        )?;
-        Ok(frame::install(
-            &mut request.inputs,
-            package,
-            &source.exports,
-            state,
-            false,
-        ))
-    }
-
-    /// The words boundary for in-process qualification of a freestanding
-    /// product: each entry takes its argument words as its wire input and
-    /// returns its result words. The public build and SDK target tables are
-    /// independent of this entry.
-    pub fn compile_compute(
+    fn compile_compute(
         &mut self,
         request: CheckRequest,
         package: &PackageId,
@@ -157,10 +241,8 @@ impl Driver {
         )
     }
 
-    /// The closed module a words-boundary compute build of `roots` lowers,
-    /// before any engine sees it. For the gate harnesses only.
     #[doc(hidden)]
-    pub fn compute_module(
+    fn compute_module(
         &mut self,
         request: CheckRequest,
         package: &PackageId,
@@ -192,10 +274,8 @@ impl Driver {
         Ok((descriptor, module))
     }
 
-    /// Link the checked entry set behind the compute ABI v2 call boundary.
-    /// `state` names the type an open leaves in the instance.
     #[allow(clippy::too_many_arguments)]
-    pub fn compile_compute_abi(
+    fn compile_compute_abi(
         &mut self,
         request: CheckRequest,
         package: &PackageId,
@@ -221,9 +301,8 @@ impl Driver {
         )
     }
 
-    /// Link the framed product and record the symbols retained by the final linker.
     #[allow(clippy::too_many_arguments)]
-    pub fn measure_compute_abi(
+    fn measure_compute_abi(
         &mut self,
         request: CheckRequest,
         package: &PackageId,
@@ -249,6 +328,82 @@ impl Driver {
             meter,
         )?;
         Ok((wasm, symbols))
+    }
+
+    fn compile_compute_native(
+        &mut self,
+        mut request: CheckRequest,
+        package: &PackageId,
+        exports: &[ComputeExport],
+        state: Option<&DefPath>,
+        options: &crate::native::NativeOptions,
+        meter: &mut Meter,
+    ) -> Result<(crate::BuildProduct, hirsel_core_ir::source::SourceMap), crate::NativeStop> {
+        if exports.iter().any(|export| export.packet_grants) {
+            return Err(crate::NativeStop::Entry(
+                "compute parity does not supply browser traffic grants".into(),
+            ));
+        }
+        let adapters = frame::install(&mut request.inputs, package, exports, state, true);
+        let roots: Vec<_> = exports.iter().map(|e| e.definition.clone()).collect();
+        let target = hirsel_core_layout::Target::from_triple(&options.target).ok_or_else(|| {
+            crate::NativeStop::Entry(format!(
+                "unsupported native compute target {}",
+                options.target
+            ))
+        })?;
+        self.compute_selection(
+            request.clone(),
+            package,
+            &roots,
+            state,
+            &[],
+            None,
+            meter,
+            BuildTarget::Native(target),
+            false,
+            None,
+            Some(&adapters),
+        )?;
+        let mut entry = adapters[&roots[0]].definition.clone();
+        entry.item_mut().name = "main".into();
+        request.entry = Some(entry.clone());
+        let checked = self.check(request, meter)?;
+        checked.build_with_sources(&entry, options)
+    }
+}
+
+impl ComputeSteps for Driver {
+    fn compute_frames(
+        &mut self,
+        request: &mut CheckRequest,
+        package: &PackageId,
+        roots: &[DefPath],
+        state: Option<&DefPath>,
+        grants: &[GrantBinding],
+        meter: &mut Meter,
+    ) -> io::Result<BTreeMap<DefPath, Identity>> {
+        request.capture_sources()?;
+        let (source, _) = self.compute_selection(
+            request.clone(),
+            package,
+            roots,
+            state,
+            grants,
+            None,
+            meter,
+            BuildTarget::Wasm32,
+            true,
+            None,
+            None,
+        )?;
+        Ok(frame::install(
+            &mut request.inputs,
+            package,
+            &source.exports,
+            state,
+            false,
+        ))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -394,50 +549,6 @@ impl Driver {
         wasm.extend(section);
         store.put_keyed(key, &wasm)?;
         Ok((descriptor, wasm))
-    }
-
-    /// Build the same framed exports for the native executable runner, returning
-    /// its linked source map for cause-site comparison.
-    pub fn compile_compute_native(
-        &mut self,
-        mut request: CheckRequest,
-        package: &PackageId,
-        exports: &[ComputeExport],
-        state: Option<&DefPath>,
-        options: &crate::native::NativeOptions,
-        meter: &mut Meter,
-    ) -> Result<(crate::BuildProduct, hirsel_core_ir::source::SourceMap), crate::NativeStop> {
-        if exports.iter().any(|export| export.packet_grants) {
-            return Err(crate::NativeStop::Entry(
-                "compute parity does not supply browser traffic grants".into(),
-            ));
-        }
-        let adapters = frame::install(&mut request.inputs, package, exports, state, true);
-        let roots: Vec<_> = exports.iter().map(|e| e.definition.clone()).collect();
-        let target = hirsel_core_layout::Target::from_triple(&options.target).ok_or_else(|| {
-            crate::NativeStop::Entry(format!(
-                "unsupported native compute target {}",
-                options.target
-            ))
-        })?;
-        self.compute_selection(
-            request.clone(),
-            package,
-            &roots,
-            state,
-            &[],
-            None,
-            meter,
-            BuildTarget::Native(target),
-            false,
-            None,
-            Some(&adapters),
-        )?;
-        let mut entry = adapters[&roots[0]].definition.clone();
-        entry.item_mut().name = "main".into();
-        request.entry = Some(entry.clone());
-        let checked = self.check(request, meter)?;
-        checked.build_with_sources(&entry, options)
     }
 
     #[allow(clippy::too_many_arguments)]

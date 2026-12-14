@@ -1,3 +1,4 @@
+use hirsel_core_driver::prelude::*;
 #[test]
 fn staged_batch_rebuilds_an_object_whose_cleanup_definition_is_damaged() {
     const CLEANUP_SHAPE: &str = r#"

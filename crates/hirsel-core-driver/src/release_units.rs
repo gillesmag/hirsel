@@ -3,9 +3,23 @@
 
 use super::*;
 
-impl CheckProduct {
+pub(crate) trait ReleaseUnitsProduct {
+    fn release_instance_units<'a>(
+        &self,
+        roots: &[Identity],
+        instances: &'a [Identity],
+        materialized: &crate::instances::InstanceSet,
+        store: &CodeStore,
+        root_annex: Option<RootAnnex<'_>>,
+        index: Option<&Memos>,
+        preparation: UnitPreparation,
+        coverage: Option<&hirsel_core_ir::coverage::Scope>,
+    ) -> Result<Released<'a>, NativeStop>;
+}
+
+impl ReleaseUnitsProduct for CheckProduct {
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn release_instance_units<'a>(
+    fn release_instance_units<'a>(
         &self,
         roots: &[Identity],
         instances: &'a [Identity],

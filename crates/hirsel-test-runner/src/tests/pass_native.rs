@@ -1,3 +1,4 @@
+use hirsel_core_driver::prelude::*;
 #[test]
 fn simulation_runs_fresh_seeds_and_reproduces_one_failure() {
     let law = PackageLaw::new();

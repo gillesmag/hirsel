@@ -150,9 +150,22 @@ fn s1_assembly_cache_key_and_artifact_separation_law() {
 
     let exe_plain = b"fake-dedicated-elf-plain";
     let exe_rec = b"fake-dedicated-elf-recording";
-    let ded_plain =
-        AssemblyRecord::new(recipe, toolchain_a, link_a, decoded_limit, exe_plain, false);
-    let ded_rec = AssemblyRecord::new(recipe, toolchain_a, link_a, decoded_limit, exe_rec, true);
+    let ded_plain = hirsel_core_driver::native::recipe_build::assembly_record(
+        recipe,
+        toolchain_a,
+        link_a,
+        decoded_limit,
+        exe_plain,
+        false,
+    );
+    let ded_rec = hirsel_core_driver::native::recipe_build::assembly_record(
+        recipe,
+        toolchain_a,
+        link_a,
+        decoded_limit,
+        exe_rec,
+        true,
+    );
     assert!(!ded_plain.packed && !ded_plain.recording);
     assert!(!ded_rec.packed && ded_rec.recording);
     assert_ne!(ded_plain.identity, ded_rec.identity);

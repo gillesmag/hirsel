@@ -2,8 +2,8 @@
 use crate::code_admission::AdmissionError;
 use hirsel_core_ids::{ContentHash, DefPath};
 use hirsel_core_ir::decode::{Debit, DecodeBudget};
-use hirsel_core_ir::release_recipe::{ForeignCode, ForeignLeaf, ForeignTarget, ObjectRef};
-use hirsel_core_resolve::{ForeignArchiveCapture, ForeignModuleCapture};
+use hirsel_core_ir::release_recipe::{ForeignLeaf, ObjectRef};
+use hirsel_core_resolve::ForeignArchiveCapture;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -13,13 +13,6 @@ mod imports;
 pub mod late_load;
 #[cfg(test)]
 mod macho;
-
-pub(crate) fn archive_ref(row: &ForeignArchiveCapture) -> ObjectRef {
-    ObjectRef {
-        hash: ContentHash(row.pin.0),
-        len: row.bytes.len() as u64,
-    }
-}
 
 /// The recipe's `Foreign` bindings that carry FFI-1's launch rules: a
 /// binding whose pin is a contained module's gives no process authority, so
@@ -35,29 +28,7 @@ pub fn native_bindings(
     })
 }
 
-pub(crate) fn recipe_code(
-    capture: &ForeignModuleCapture,
-    imports: impl FnOnce() -> hirsel_core_ir::release_recipe::ContainedImports,
-) -> ForeignCode {
-    match &capture.code {
-        hirsel_core_resolve::ForeignCode::Native { thread, archives } => ForeignCode::Native {
-            thread: *thread,
-            targets: archives
-                .iter()
-                .map(|(target, row)| ForeignTarget {
-                    target: target.clone(),
-                    archive: archive_ref(row),
-                    system: row.system.clone(),
-                })
-                .collect(),
-        },
-        hirsel_core_resolve::ForeignCode::Wasm { module: row, .. } => ForeignCode::Wasm {
-            module: archive_ref(row),
-            imports: imports(),
-        },
-    }
-}
-
+/// FFI-3: a linked module's archive for `target`, of its `archives`.
 pub(crate) fn select<'a>(
     module: &DefPath,
     archives: &'a BTreeMap<String, ForeignArchiveCapture>,

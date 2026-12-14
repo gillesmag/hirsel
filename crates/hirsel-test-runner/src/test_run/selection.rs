@@ -1,5 +1,6 @@
 use super::SEED_ENV;
 use crate::property_corpus;
+use hirsel_core_driver::prelude::*;
 use hirsel_core_driver::{CheckProduct, NativeStop, native::NativeOptions};
 use hirsel_core_ids::{ContentHash, DefPath, PackageId};
 

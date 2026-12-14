@@ -2,6 +2,7 @@ use super::*;
 use crate::definition_path;
 use hirsel_config_schema::install_layout;
 use hirsel_core_driver::compute::{ComputeKit, ComputeProfile};
+use hirsel_core_driver::prelude::*;
 use hirsel_core_ids::DefPath;
 use hirsel_core_layout::BuildTarget;
 use hirsel_pkg::package_dir::{Grants, PackageDir};

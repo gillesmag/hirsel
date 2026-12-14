@@ -1,3 +1,4 @@
+use hirsel_core_driver::prelude::*;
 fn record_request(app: &str, core: &Path, dir: &Path, store: &str) -> CheckRequest {
     let mut request = source_request(app, dir);
     request.inputs.packages[1] = PackageManifest::directory(core, package("core"), true).unwrap();

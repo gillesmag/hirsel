@@ -649,11 +649,18 @@ pub(super) fn environment_key(
     Ok(ContentHash::of_parts(domain, [&bytes[..]]))
 }
 
-impl CheckProduct {
+pub(crate) trait OptionsProduct {
     /// The tripwires an observed executable of development units reports
     /// reach for: its units call the reach hook and its entry unit links
     /// their site words. No other build has either half.
-    pub(super) fn reach(
+    fn reach(
+        &self,
+        options: &NativeOptions,
+    ) -> Result<Option<&Arc<hirsel_core_ir::law::Tripwires>>, NativeStop>;
+}
+
+impl OptionsProduct for CheckProduct {
+    fn reach(
         &self,
         options: &NativeOptions,
     ) -> Result<Option<&Arc<hirsel_core_ir::law::Tripwires>>, NativeStop> {

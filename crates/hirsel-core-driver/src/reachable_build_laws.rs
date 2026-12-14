@@ -1,6 +1,7 @@
 //! A build's reachable set over refused, incomplete and declaration-only
 //! callees: what it refuses, censuses and reports first.
 use super::*;
+use crate::prelude::*;
 
 #[test]
 fn reachable_build_refuses_and_censuses_the_incomplete_callee() {

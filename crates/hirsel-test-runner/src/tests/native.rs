@@ -1,3 +1,4 @@
+use hirsel_core_driver::prelude::*;
 const PROG4_SOURCE: &str = r#"
 fn private_answer() -> u64 { 7u64 }
 fn deep() -> u64 { deep() + 1u64 }

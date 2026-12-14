@@ -85,8 +85,15 @@ pub(crate) fn accepts_place_links<'d>(
     definitions.into_iter().any(|d| d.is_core("places.accept"))
 }
 
-impl crate::CheckProduct {
-    pub(crate) fn reaches_place<'i>(
+pub(crate) trait NativeEntryProduct {
+    fn reaches_place<'i>(
+        &self,
+        instances: impl IntoIterator<Item = &'i hirsel_core_ir::Identity>,
+    ) -> bool;
+}
+
+impl NativeEntryProduct for crate::CheckProduct {
+    fn reaches_place<'i>(
         &self,
         instances: impl IntoIterator<Item = &'i hirsel_core_ir::Identity>,
     ) -> bool {

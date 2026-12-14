@@ -1346,6 +1346,7 @@ dependencies = [
 name = "hirsel-code-admission"
 version = "0.2.0-pre"
 dependencies = [
+ "hirsel-contained-admission",
  "hirsel-core-ids",
  "hirsel-core-ir",
  "hirsel-core-layout",
@@ -1403,6 +1404,7 @@ dependencies = [
 name = "hirsel-compute"
 version = "0.1.0"
 dependencies = [
+ "hirsel-contained-admission",
  "hirsel-core-contained",
  "hirsel-core-eval",
  "hirsel-core-front",
@@ -1445,14 +1447,66 @@ dependencies = [
 ]
 
 [[package]]
+name = "hirsel-contained-admission"
+version = "0.1.0"
+dependencies = [
+ "hirsel-core-layout",
+ "hirsel-guard",
+ "sha2 0.11.1",
+ "wasmparser",
+]
+
+[[package]]
+name = "hirsel-core-check"
+version = "0.2.0-pre"
+dependencies = [
+ "bytes",
+ "hirsel-bundled",
+ "hirsel-code-admission",
+ "hirsel-compiler-id",
+ "hirsel-config-schema",
+ "hirsel-core-diag",
+ "hirsel-core-eval",
+ "hirsel-core-front",
+ "hirsel-core-ids",
+ "hirsel-core-ir",
+ "hirsel-core-layout",
+ "hirsel-core-materialize",
+ "hirsel-core-net",
+ "hirsel-core-resolve",
+ "hirsel-core-syntax",
+ "hirsel-data",
+ "hirsel-driver-fixtures",
+ "hirsel-durable-publish",
+ "hirsel-envelope",
+ "hirsel-guard",
+ "hirsel-host-tools",
+ "hirsel-meter",
+ "hirsel-mod",
+ "hirsel-pkg",
+ "hirsel-pkg-registry",
+ "hirsel-rt-kernel",
+ "hirsel-sdk",
+ "hirsel-store",
+ "hirsel-test-platform",
+ "hirsel-zstd",
+ "libc",
+ "mimalloc",
+ "rustc-hash",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+]
+
+[[package]]
 name = "hirsel-core-contained"
 version = "0.1.0"
 dependencies = [
  "cranelift-codegen",
- "hirsel-core-layout",
+ "hirsel-contained-admission",
  "hirsel-guard",
  "rustix",
- "sha2 0.11.1",
  "wasmparser",
  "wasmtime",
  "wasmtime-internal-jit-icache-coherence",
@@ -1509,6 +1563,7 @@ dependencies = [
  "hirsel-compiler-id",
  "hirsel-compute",
  "hirsel-config-schema",
+ "hirsel-core-check",
  "hirsel-core-contained",
  "hirsel-core-diag",
  "hirsel-core-eval",
@@ -1546,7 +1601,6 @@ dependencies = [
  "hirsel-test-platform",
  "hirsel-zstd",
  "libc",
- "mimalloc",
  "object 0.40.0",
  "ring",
  "rustc-hash",

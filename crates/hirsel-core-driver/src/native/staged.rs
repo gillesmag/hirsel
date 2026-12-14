@@ -9,7 +9,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
 
 #[path = "staged_cranelift.rs"]
-mod cranelift;
+pub(crate) mod cranelift;
 
 pub(super) struct PreemittedRow {
     pub(super) instance: Identity,
@@ -41,7 +41,7 @@ type EmittedOutcome = Result<EmittedRow, (DefPath, String)>;
 pub struct StagedObjects(Arc<std::sync::RwLock<SharedRows>>);
 
 #[derive(Default)]
-struct SharedRows {
+pub(crate) struct SharedRows {
     materialized: crate::instances::InstanceSet,
     identities: Vec<Identity>,
     library: Vec<bool>,
@@ -549,12 +549,22 @@ impl StagedObjectBuild {
     }
 }
 
-impl CheckProduct {
+pub trait StagedProduct {
     /// Stage a non-record development object build (LLVM development) from its
     /// compact reach so the caller can drop `CheckProduct` before lowering and
     /// linking. Its bodies, source entries and revisions join `shared`, which
     /// the request's other staged builds may share.
-    pub fn stage_objects(
+    fn stage_objects(
+        &self,
+        entry: &DefPath,
+        reached: ReachedObjects<'_>,
+        options: &NativeOptions,
+        shared: &StagedObjects,
+    ) -> Result<StagedObjectBuild, NativeStop>;
+}
+
+impl StagedProduct for CheckProduct {
+    fn stage_objects(
         &self,
         entry: &DefPath,
         reached: ReachedObjects<'_>,

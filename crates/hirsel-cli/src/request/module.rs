@@ -1,4 +1,5 @@
 use super::{CheckRequest, Driver, Meter, NativeOptions, Outcome, conclude, output};
+use hirsel_core_driver::prelude::*;
 use hirsel_core_ids::module_build::{ExportSelection, ModuleBuild};
 use hirsel_core_layout::OutputKind;
 use std::io::{self, BufRead};

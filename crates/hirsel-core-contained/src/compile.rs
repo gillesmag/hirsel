@@ -4,14 +4,7 @@ pub use compute::{
     EngineStack, StackRefusal, StackStep, check_compute_abi, check_compute_exports,
     check_compute_packet_fixture_abi, compute_descriptor,
 };
-mod admission;
-mod imports;
-
-pub use admission::{CheckedModule, Export, admit};
-pub use hirsel_core_layout::abi_layout::contained_v3::Lane;
-pub use imports::{Bindings, ImportRow, Lanes};
-pub use wasmparser::{ExternalKind, ValType};
-
+use hirsel_contained_admission::CheckedModule;
 use wasmtime::{Engine, Result};
 
 /// Configure the precompiler for a target and its Cranelift ISA baseline.
@@ -33,5 +26,5 @@ pub unsafe fn engine(
 }
 
 pub fn precompile<T>(engine: &Engine, module: &CheckedModule<'_, T>) -> Result<Vec<u8>> {
-    engine.precompile_module(module.bytes)
+    engine.precompile_module(module.bytes())
 }

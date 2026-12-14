@@ -69,6 +69,7 @@ BUDGET_SITES = {
         'crates/hirsel-core-ir/src/normal/wire.rs': 'walks a module the decode just admitted',
     },
     'local_budget()': {path: LOCAL_BUDGET for path in (
+        'crates/hirsel-core-check/src/program_exports.rs',
         'crates/hirsel-core-driver/src/code_admission/reservation.rs',
         'crates/hirsel-core-driver/src/code_admission/types.rs',
         'crates/hirsel-core-driver/src/code_admission/verdict.rs',
@@ -78,7 +79,6 @@ BUDGET_SITES = {
         'crates/hirsel-core-driver/src/place_image/roots.rs',
         'crates/hirsel-core-driver/src/place_image/runtime.rs',
         'crates/hirsel-core-driver/src/place_members.rs',
-        'crates/hirsel-core-driver/src/program_exports.rs',
         'crates/hirsel-core-driver/src/recipe_unit.rs',
         'crates/hirsel-core-driver/src/release_publication.rs',
     )},

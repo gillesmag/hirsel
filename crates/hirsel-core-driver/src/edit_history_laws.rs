@@ -1,6 +1,7 @@
 //! Edit histories checked warm against an empty-store check at every revision.
 use super::*;
 use crate::tests::{modules_request, names, published};
+use std::collections::BTreeMap;
 
 /// One revision of a source history and what it must do, written from the
 /// sources alone: the refusals it reports (by module, rule and the byte range of the

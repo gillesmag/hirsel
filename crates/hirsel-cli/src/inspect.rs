@@ -1,6 +1,7 @@
 use hirsel_cli_args::{CompilerOption as Opt, Request};
 use hirsel_core_driver::CheckProduct;
 use hirsel_core_driver::diagnostics::interface::{Interface, interface};
+use hirsel_core_driver::prelude::*;
 use hirsel_core_ids::{DefPath, PackageId};
 use hirsel_core_resolve::{DefinitionId, DefinitionKind};
 use std::collections::{BTreeMap, BTreeSet};

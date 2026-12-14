@@ -1,4 +1,5 @@
 //! Diagnostic object builder for the external hot-loop C/Rust harness.
+use hirsel_core_driver::prelude::*;
 use hirsel_core_driver::{
     CheckRequest, Driver, LibraryInput, Meter, native::Backend, native::NativeOptions,
 };

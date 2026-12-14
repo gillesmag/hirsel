@@ -49,20 +49,26 @@ impl Prepared {
     }
 }
 
-impl CheckProduct {
+pub trait BundleProduct {
     /// The debug bundle of `entry` for the target of triple `target`.
-    pub fn debug_bundle(
+    fn debug_bundle(&self, entry: &DefPath, limit: usize, target: &str) -> io::Result<DebugBundle>;
+
+    /// Capture the source rows and units the join reads, releasing its references
+    /// to checked definitions before the caller starts linking.
+    fn prepare_debug_bundle(
         &self,
         entry: &DefPath,
         limit: usize,
         target: &str,
-    ) -> io::Result<DebugBundle> {
+    ) -> io::Result<Prepared>;
+}
+
+impl BundleProduct for CheckProduct {
+    fn debug_bundle(&self, entry: &DefPath, limit: usize, target: &str) -> io::Result<DebugBundle> {
         self.prepare_debug_bundle(entry, limit, target)?.finish()
     }
 
-    /// Capture the source rows and units the join reads, releasing its references
-    /// to checked definitions before the caller starts linking.
-    pub fn prepare_debug_bundle(
+    fn prepare_debug_bundle(
         &self,
         entry: &DefPath,
         limit: usize,

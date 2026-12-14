@@ -1,3 +1,4 @@
+use hirsel_core_driver::prelude::*;
 mod vectorization;
 
 #[test]

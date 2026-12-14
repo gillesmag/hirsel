@@ -3,8 +3,19 @@ use crate::native::recipe_build::PlaceLink;
 use std::io;
 use std::sync::Arc;
 
-impl Build<'_> {
-    pub fn installed_product(
+pub trait DevRetainedBuild {
+    fn installed_product(
+        &mut self,
+        install: &crate::installation::Installed,
+        compiler: hirsel_core_ids::CompilerIdentity,
+        name: &str,
+    ) -> io::Result<Option<Arc<crate::CoreImage>>>;
+
+    fn place_link(&mut self) -> &mut PlaceLink;
+}
+
+impl DevRetainedBuild for Build<'_> {
+    fn installed_product(
         &mut self,
         install: &crate::installation::Installed,
         compiler: hirsel_core_ids::CompilerIdentity,
@@ -15,7 +26,7 @@ impl Build<'_> {
         Ok(image)
     }
 
-    pub fn place_link(&mut self) -> &mut PlaceLink {
+    fn place_link(&mut self) -> &mut PlaceLink {
         let retained = self
             .session
             .retained

@@ -1,3 +1,4 @@
+use hirsel_core_driver::prelude::*;
 #[test]
 fn revision_cross_module_and_recursive_bindings() {
     let dir = tempfile::tempdir().unwrap();

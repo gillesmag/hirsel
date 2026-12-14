@@ -18,6 +18,7 @@ CRATES = (
     "hirsel-core-front",
     "hirsel-core-ir",
     "hirsel-core-layout",
+    "hirsel-core-check",
     "hirsel-core-driver",
     "hirsel-cranelift",
     "hirsel-llvm",

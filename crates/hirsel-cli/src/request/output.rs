@@ -2,6 +2,7 @@ use super::Opt;
 use super::flags::CompilerFlags;
 use super::{Meter, Outcome, PathBuf};
 use hirsel_core_driver::installation::{Flavour, Observation};
+use hirsel_core_driver::prelude::*;
 use hirsel_core_ids::launch::TestSweep;
 use hirsel_core_layout::OutputKind;
 
@@ -22,7 +23,7 @@ pub(super) fn build_request_key(
 ) -> Result<Option<RecordRequest>, Box<dyn std::error::Error>> {
     Ok(match prepared {
         Some(Ok(options)) if is_dev || recordable => {
-            RecordRequest::new(command, variant, Some(options)).ok()
+            hirsel_core_driver::native::record_request(command, variant, Some(options)).ok()
         }
         None if recordable => Some(RecordRequest::new(command, variant, None)?),
         _ => None,

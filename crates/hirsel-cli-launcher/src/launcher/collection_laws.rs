@@ -130,7 +130,7 @@ fn code_collection_keeps_reached_reserved_and_freshly_published_objects() {
     );
     let dropped = put(ObjectKind::Recipe, &recipe(vec![], vec![]).encode());
     let assemble = |recipe: hirsel_core_ir::release_recipe::ObjectRef, image: &[u8]| {
-        let record = hirsel_core_driver::AssemblyRecord::new(
+        let record = hirsel_core_driver::native::recipe_build::assembly_record(
             recipe,
             ContentHash([0; 32]),
             ContentHash::default(),

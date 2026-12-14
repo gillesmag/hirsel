@@ -1,14 +1,27 @@
 use super::NativeOptions;
+use crate::prelude::*;
 use crate::publication_proof::{Variant, VariantEvidence};
 use hirsel_core_ids::ContentHash;
 use hirsel_pkg::root_evidence::{Inputs, RootEvidence, Submission};
 use sha2::{Digest, Sha256};
 use std::io;
 
-impl Variant {
+pub trait VariantPublishVariant {
     /// Publish *this* product: neither a customer recipe nor a receipt from another
     /// source of the same recipe may supply the template hash.
-    pub fn publish(
+    fn publish(
+        &self,
+        gate: &VariantEvidence,
+        tree: &Submission<'_>,
+        options: &NativeOptions,
+        code: &crate::code_store::CodeStore,
+        n_place: u64,
+        approved: &[[u8; 32]],
+    ) -> io::Result<(ContentHash, RootEvidence)>;
+}
+
+impl VariantPublishVariant for Variant {
+    fn publish(
         &self,
         gate: &VariantEvidence,
         tree: &Submission<'_>,

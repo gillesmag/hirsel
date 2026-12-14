@@ -2,6 +2,7 @@
 use super::{
     CheckRequest, ComputeKit, ComputeProfile, DefPath, Driver, Error, Meter, PROFILE, Path, Raw,
 };
+use hirsel_core_driver::prelude::*;
 use hirsel_core_ir::{text, wf};
 use std::{collections::BTreeSet, fmt::Write, fs};
 

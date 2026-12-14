@@ -1,3 +1,4 @@
+use hirsel_core_driver::prelude::*;
 const STD_FAILS: (&str, &str) = (
     "fails",
     r#"pub fn main(out: Stdout) -> Result[(), Exit] {

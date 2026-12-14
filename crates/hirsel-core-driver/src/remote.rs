@@ -803,46 +803,47 @@ impl InstanceRemote for Remote {
     }
 }
 
-impl Records {
-    pub(crate) fn load(
-        &self,
-        location: Location,
-        key: ContentHash,
-    ) -> io::Result<Option<std::sync::Arc<Instance>>> {
-        if let Some(record) = crate::link_batch::get_instance(key) {
-            return Ok(Some(record));
-        }
-        let store = self.store(location);
-        if let Some(record) = native_object::load_instance(store, key)? {
+pub(crate) fn load_instance(
+    records: &Records,
+    location: Location,
+    key: ContentHash,
+) -> io::Result<Option<std::sync::Arc<Instance>>> {
+    if let Some(record) = crate::link_batch::get_instance(key) {
+        return Ok(Some(record));
+    }
+    let store = records.store(location);
+    if let Some(record) = native_object::load_instance(store, key)? {
+        let record = std::sync::Arc::new(record);
+        crate::link_batch::insert_instance(key, std::sync::Arc::clone(&record));
+        return Ok(Some(record));
+    }
+    let Some(remote) = &records.remote else {
+        return Ok(None);
+    };
+    Ok(remote
+        .instance_record(store, key)?
+        .and_then(|payload| native_object::instance(&payload))
+        .map(|record| {
             let record = std::sync::Arc::new(record);
             crate::link_batch::insert_instance(key, std::sync::Arc::clone(&record));
-            return Ok(Some(record));
-        }
-        let Some(remote) = &self.remote else {
-            return Ok(None);
-        };
-        Ok(remote
-            .instance_record(store, key)?
-            .and_then(|payload| native_object::instance(&payload))
-            .map(|record| {
-                let record = std::sync::Arc::new(record);
-                crate::link_batch::insert_instance(key, std::sync::Arc::clone(&record));
-                record
-            }))
+            record
+        }))
+}
+
+/// Publish an emitted instance ([`native_object::publish_instance`]) and
+/// offer it to the remote.
+pub(crate) fn offer_instance(
+    records: &Records,
+    store: &Store,
+    key: ContentHash,
+    object: &NativeObject,
+    record: Instance,
+) -> io::Result<(Bare, Option<Bare>)> {
+    let published = native_object::publish_instance(store, key, object, record)?;
+    if let Some(remote) = &records.remote {
+        remote.offer_instance(store, key);
     }
-    pub(crate) fn offer(
-        &self,
-        store: &Store,
-        key: ContentHash,
-        object: &NativeObject,
-        record: Instance,
-    ) -> io::Result<(Bare, Option<Bare>)> {
-        let published = native_object::publish_instance(store, key, object, record)?;
-        if let Some(remote) = &self.remote {
-            remote.offer_instance(store, key);
-        }
-        Ok(published)
-    }
+    Ok(published)
 }
 
 /// What `hirsel cache info --json` reports: the depot's form and, for a

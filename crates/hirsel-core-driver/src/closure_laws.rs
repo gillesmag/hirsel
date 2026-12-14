@@ -2,7 +2,7 @@
 //! type exactly when their closures are equal, wherever and in whatever order they
 //! were produced, and a closure imported into another module is the same type there.
 use super::*;
-use crate::InstanceLimit as Limit;
+use crate::{InstanceLimit as Limit, prelude::*};
 use hirsel_core_ir::{Identity, InstanceId, Module, Scalar, SigId, TypeId};
 use hirsel_core_layout::{Carried, FieldTy, Repr, TypeRef};
 use std::collections::BTreeMap;

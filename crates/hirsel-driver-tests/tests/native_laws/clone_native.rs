@@ -1,3 +1,4 @@
+use hirsel_core_driver::prelude::*;
 fn clone_request(source: &str, dir: &Path) -> CheckRequest {
     core_request(
         "pub fn main() -> Result[(), Exit] { let p = probe.Probe(value: \"kept\"); let q: probe.Probe[String] = clone(p); if q.value == \"kept\" { Ok(()) } else { Error(Exit(status: 7)) } }",

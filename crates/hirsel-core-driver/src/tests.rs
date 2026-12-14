@@ -1,8 +1,11 @@
 use super::{body::DiskCheck, *};
 use crate::InstanceLimit as Limit;
+use crate::prelude::*;
 use crate::store::kind::{HEAD, IR, RECORD, SELECTION};
+use hirsel_core_check::check_index;
 use hirsel_core_eval as eval;
 use hirsel_core_ir::FuncId;
+use std::collections::BTreeMap;
 
 #[path = "diagnostic_fixes.rs"]
 mod diagnostic_fixes;
@@ -16,31 +19,7 @@ mod reachable_build_laws;
 mod runner_launch_fixture;
 use runner_launch_fixture::{run_runner_launch, runner_launch_fixture};
 
-fn add_core_signature(req: &mut CheckRequest, library: PathBuf, module: &str) {
-    req.inputs.packages[0].dependencies.push(package("core"));
-    req.inputs.packages.push(PackageManifest {
-        comptime: Default::default(),
-        namespace: None,
-        package: package("core"),
-        sources: vec![hirsel_core_resolve::ModuleSource::disk(
-            library,
-            vec![module.into()],
-            true,
-        )],
-        dependencies: vec![],
-        toolchain: false,
-    });
-}
-
-pub(crate) fn request(source: &str, dir: &Path) -> CheckRequest {
-    CheckRequest {
-        manifest: None,
-        inputs: hirsel_driver_fixtures::request_inputs(source, dir),
-        store: dir.join("store"),
-        library: LibraryInput::Sources,
-        entry: None,
-    }
-}
+pub(crate) use hirsel_core_check::test_requests::{add_core_signature, library_request, request};
 
 #[test]
 fn private_runner_launch_hook_is_lowered_and_evaluated() {
@@ -353,12 +332,6 @@ fn native_ir_tables_round_trip_without_text_reconstruction() {
     );
 }
 
-pub(crate) fn library_request(source: &str, dir: &Path) -> CheckRequest {
-    let mut req = request(source, dir);
-    req.inputs.packages[0].package = package("core");
-    req.inputs.packages[0].sources[0].modules = vec!["lib".into()];
-    req
-}
 #[test]
 fn image_signature_use_skips_source_and_body_decoding() {
     let dir = tempfile::tempdir().unwrap();
@@ -585,7 +558,7 @@ fn a_damaged_section_page_refuses_the_request_and_names_the_image() {
     let store = Store::new(&dir.path().join("store")).unwrap();
     let root: crate::image::ImageRoot =
         decode(&store.get(image.identity).unwrap().unwrap()).unwrap();
-    let sections: crate::image_index::Sections =
+    let sections: hirsel_core_check::image_index::Sections =
         hirsel_core_ids::published::decode_row(&store.get(root.sections).unwrap().unwrap())
             .unwrap();
     for page in &sections.pages {
@@ -1265,11 +1238,11 @@ fn edit_kinds_publish_the_fresh_build() {
         let base = check(program_request("base", dir.path(), &incremental)).unwrap();
         let request = program_request(kind, dir.path(), &incremental);
         // The rename counter is thread-local, so keep every write on this thread.
-        let workers = crate::body_pool::WORKERS.replace(Some(1));
+        let workers = hirsel_core_check::body_pool::WORKERS.replace(Some(1));
         store::WRITES.take();
         let built = check(request);
         let writes = store::WRITES.take();
-        crate::body_pool::WORKERS.set(workers);
+        hirsel_core_check::body_pool::WORKERS.set(workers);
         let built = built.unwrap();
         let fresh = check(program_request(kind, dir.path(), &dir.path().join("fresh"))).unwrap();
         assert_eq!(

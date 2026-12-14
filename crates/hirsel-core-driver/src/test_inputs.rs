@@ -1,14 +1,9 @@
 //! Compiler inputs to native test planning and evidence.
 
-use crate::instances::CompactSites;
 use crate::{CheckProduct, NativeStop, Reachable, native::NativeOptions};
 use hirsel_core_ids::{ContentHash, DefPath};
-use hirsel_core_ir::{
-    Callee, Identity, Inst, Module, Param, PlaceTy, RtOp, Signature, normal::RetainedSites,
-};
-use hirsel_core_layout::law;
+use hirsel_core_ir::Identity;
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
 
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub struct TestLeaf {
@@ -223,37 +218,45 @@ pub fn retained_test_closure(
     Ok((leaves, outside))
 }
 
-impl CheckProduct {
+pub trait TestInputsProduct {
     /// Tests declared in this request's source modules. Published dependencies
     /// retain their reference restrictions but are not rediscovered as local tests.
-    pub fn tests(&self) -> impl Iterator<Item = &DefPath> {
+    fn tests(&self) -> impl Iterator<Item = &DefPath>;
+
+    /// The declaration-bound ABI for one discovered test.
+    fn test_entry(
+        &self,
+        test: &DefPath,
+    ) -> Option<&Result<crate::entry_binding::EntryDecl, String>>;
+
+    fn source_header(&self, path: &DefPath) -> Option<&crate::Header>;
+
+    fn source_header_id(&self, path: &DefPath) -> Option<hirsel_core_resolve::DefinitionId>;
+
+    fn source_header_row(&self, id: hirsel_core_resolve::DefinitionId) -> Option<&crate::Header>;
+}
+
+impl TestInputsProduct for CheckProduct {
+    fn tests(&self) -> impl Iterator<Item = &DefPath> {
         self.test_entries.keys()
     }
 
-    /// The declaration-bound ABI for one discovered test.
-    pub fn test_entry(
+    fn test_entry(
         &self,
         test: &DefPath,
     ) -> Option<&Result<crate::entry_binding::EntryDecl, String>> {
         self.test_entries.get(test)
     }
 
-    pub fn source_header(&self, path: &DefPath) -> Option<&crate::Header> {
+    fn source_header(&self, path: &DefPath) -> Option<&crate::Header> {
         self.headers.get(path)
     }
 
-    pub fn source_header_id(&self, path: &DefPath) -> Option<hirsel_core_resolve::DefinitionId> {
+    fn source_header_id(&self, path: &DefPath) -> Option<hirsel_core_resolve::DefinitionId> {
         self.headers.id(path)
     }
 
-    pub fn source_header_row(
-        &self,
-        id: hirsel_core_resolve::DefinitionId,
-    ) -> Option<&crate::Header> {
+    fn source_header_row(&self, id: hirsel_core_resolve::DefinitionId) -> Option<&crate::Header> {
         self.headers.row(id)
-    }
-
-    pub fn contains_foreign_module(&self, interface: &str) -> bool {
-        crate::foreign_archive::contained::names(self, interface)
     }
 }

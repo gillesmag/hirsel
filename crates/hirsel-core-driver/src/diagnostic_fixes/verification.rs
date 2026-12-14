@@ -1,4 +1,6 @@
 use super::*;
+use crate::prelude::*;
+use hirsel_core_check::check_index;
 
 #[test]
 fn rendered_edits_follow_the_current_index_on_warm_and_cold_checks() {

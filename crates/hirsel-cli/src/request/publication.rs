@@ -2,6 +2,7 @@ use super::packages::{self, PackageInput};
 use hirsel_core_driver::code_store::{
     CodeStore, PUBLISH_APPROVALS, PUBLISH_BODY, PUBLISH_EVIDENCE, PUBLISH_RECEIPT, PUBLISH_SUPPLIED,
 };
+use hirsel_core_driver::prelude::*;
 use hirsel_core_driver::{Driver, Meter, native::NativeOptions, publication_proof::Variant};
 use hirsel_core_ids::ContentHash;
 use hirsel_pkg::root_evidence::Submission;
@@ -68,7 +69,7 @@ impl Request {
         };
         let production = Resolution::resolve(workspace()?, self.store.clone(), true)?;
         let selected = packages::selected(&production.workspace, None)?;
-        hirsel_core_driver::request_record::Request::new(
+        hirsel_core_driver::native::record_request(
             "build",
             (false, false, false),
             Some(&mut options),

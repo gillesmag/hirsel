@@ -16,6 +16,7 @@ mod simd;
 #[path = "wasm_compute/steps.rs"]
 mod steps;
 use hirsel_core_contained::wasmtime::{Config, Engine};
+use hirsel_core_driver::prelude::*;
 use hirsel_core_driver::{
     CheckRequest, Driver, Meter,
     compute::{ComputeKit, ComputeProfile},

@@ -3,6 +3,7 @@ use hirsel_core_contained::{
     compute_run::{Guest, Outcome},
     wasmtime::{Engine, Module},
 };
+use hirsel_core_driver::prelude::*;
 use hirsel_core_eval::{Outcome as EvalOutcome, run_revisions};
 use hirsel_core_ids::hex;
 use hirsel_core_ir::Identity;

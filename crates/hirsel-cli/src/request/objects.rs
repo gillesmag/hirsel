@@ -1,5 +1,6 @@
 //! A development object build walks its reach with the native inputs the build then reads.
 use hirsel_core_driver::native::{NativeInputs, ReachedObjects};
+use hirsel_core_driver::prelude::*;
 use hirsel_core_driver::{
     BuildProduct, CheckProduct, NativeStop, Reachable, native::NativeOptions,
 };

@@ -204,7 +204,7 @@ fn desk_replays_retained_http_release() {
             .image_path(assembly.digest),
     )
     .unwrap();
-    let other = hirsel_core_driver::AssemblyRecord::new(
+    let other = hirsel_core_driver::native::recipe_build::assembly_record(
         hirsel_core_ir::release_recipe::ObjectRef {
             hash: assembly.recipe,
             len: assembly.recipe_len,

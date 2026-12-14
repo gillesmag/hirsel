@@ -1,6 +1,6 @@
 use super::LawReport;
 use hirsel_core_driver::CheckProduct;
-use hirsel_core_driver::native_sources::TripwireRow;
+use hirsel_core_driver::TripwireRow;
 use hirsel_core_ids::PackageId;
 use std::collections::BTreeMap;
 use std::fmt::Write;

@@ -3,6 +3,7 @@
 //! that would be absent from a single snapshot after initialization.
 use super::*;
 use crate::foreign_archive::LinkArchives;
+use crate::prelude::*;
 use hirsel_core_ir::decode::DecodeBudget;
 use hirsel_core_ir::release_recipe::{ForeignCode, ForeignLeaf, ObjectRef};
 use hirsel_core_layout::OutputKind;

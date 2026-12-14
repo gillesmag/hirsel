@@ -1,6 +1,7 @@
 //! Three-way execution oracle: Eval (hirsel-core-eval pure), Native x86_64 (Cranelift + core-rt),
 //! and Wasm32 compute (in-tree Wasmtime).
 use super::wasm::{Hc, run_eval_observed, run_wasm_module};
+use hirsel_core_driver::prelude::*;
 use hirsel_core_driver::{
     CheckRequest, DEFAULT_INSTANCE_LIMIT, Driver, Meter,
     compute::{ComputeKit, ComputeProfile, link_module},

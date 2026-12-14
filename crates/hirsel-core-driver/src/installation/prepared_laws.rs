@@ -3,6 +3,7 @@ use crate::code_admission::{
     AdmissionError, NativeSemantics, ObjectKey, ObjectKind, admit_local_installed,
 };
 use crate::code_store::CodeStore;
+use crate::prelude::*;
 use crate::test_fixtures::admission::{Fixture, TARGET, limits};
 use hirsel_compiler_id::IDENTITY as COMPILER;
 
@@ -487,7 +488,7 @@ fn prepared_selection_matches_sources_without_shipping_the_check_store() {
         driver
             .select_prepared_library(&install, TARGET, &mut request)
             .unwrap();
-        assert_eq!(driver.take_prepared_library(None), expected);
+        assert_eq!(driver.prepared_image.take(), expected);
     }
     std::fs::remove_dir_all(path).unwrap();
     let mut request = library_request(source, prefix.path());

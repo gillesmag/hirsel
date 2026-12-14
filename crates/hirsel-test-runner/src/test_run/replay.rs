@@ -1,5 +1,6 @@
 use super::launch::{LaunchSpec, Observe};
 use super::{Runner, TestOutcome, TestProduct, laws::Sites};
+use hirsel_core_driver::prelude::*;
 use hirsel_core_driver::{NativeStop, native::NativeOptions};
 use hirsel_core_ids::DefPath;
 use std::time::Duration;

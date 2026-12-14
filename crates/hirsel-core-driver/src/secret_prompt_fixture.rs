@@ -1,6 +1,7 @@
 //! The laws of `stdin.read_secret` (core/std/api/stdin.md, Secret input laws).
 //! Each runs a native program on the slave of a pty from `openpty` and
 //! compares the pty's modes after the run with the modes before it.
+use crate::prelude::*;
 use crate::{
     native::Backend,
     native::NativeOptions,

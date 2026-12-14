@@ -1,3 +1,4 @@
+use hirsel_core_driver::prelude::*;
 fn prebuild_std(dir: &Path) -> Arc<CoreImage> {
     PackageProduct::bundled_std(hirsel_compiler_id::IDENTITY, dir, &mut Meter::new(false))
         .unwrap()

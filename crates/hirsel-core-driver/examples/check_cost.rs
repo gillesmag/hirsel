@@ -5,7 +5,7 @@ use hirsel_intern::instructions::InstructionCounter;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 #[cfg(feature = "mimalloc")]
-hirsel_guard::install!(mimalloc::MiMalloc: mimalloc::MiMalloc);
+hirsel_guard::install!(hirsel_core_driver::working_sets::MiMalloc: hirsel_core_driver::working_sets::MiMalloc);
 #[cfg(not(feature = "mimalloc"))]
 hirsel_guard::install!();
 

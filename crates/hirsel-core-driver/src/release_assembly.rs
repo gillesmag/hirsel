@@ -347,7 +347,7 @@ use object_keys::{emitter, unit_object_key};
 mod dedicated_setup;
 use dedicated_setup::{DedicatedSetup, dedicated_setup};
 #[path = "release_prebuild.rs"]
-mod prebuild;
+pub(crate) mod prebuild;
 
 impl Publication {
     fn reaches_place(&self) -> bool {

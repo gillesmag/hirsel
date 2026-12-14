@@ -1,11 +1,10 @@
 //! Bounded admission of attested release recipes on a host's control socket.
 
 mod bundle;
-mod closure;
 mod dev_frames;
-pub use closure::{read_listed_recipe, read_stored_recipe};
 pub use dev_frames::DevFrames;
 pub(crate) use hirsel_code_admission::engine;
+pub use hirsel_core_check::recipe_store::{read_listed_recipe, read_stored_recipe};
 #[cfg(test)]
 pub(crate) mod code_store;
 mod exchange;

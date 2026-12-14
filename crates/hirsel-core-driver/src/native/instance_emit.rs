@@ -30,8 +30,33 @@ fn batches<'a>(misses: &'a [&'a Identity], workers: usize) -> Vec<&'a [&'a Ident
     misses.chunks(chunk).collect()
 }
 
-impl CheckProduct {
-    pub(super) fn emit_record_misses(
+pub(crate) trait InstanceEmitProduct {
+    /// Compile all missed development instances in worker batches and join
+    /// their products in instance order.
+    fn emit_record_misses(
+        &self,
+        misses: &[&Identity],
+        materialized: &crate::instances::InstanceSet,
+        records: &crate::instances::Records,
+        names: &[std::sync::OnceLock<String>],
+        options: &NativeOptions,
+    ) -> Result<std::vec::IntoIter<Emitted>, NativeStop>;
+
+    /// Compile a worker batch of missed instances of `materialized` and
+    /// publish each instance's record in the store `records` keeps it in.
+    fn emit_record_batch(
+        &self,
+        batch: &[&Identity],
+        materialized: &crate::instances::InstanceSet,
+        records: &crate::instances::Records,
+        names: &[std::sync::OnceLock<String>],
+        options: &NativeOptions,
+        reach: Option<&std::sync::Arc<hirsel_core_ir::law::Tripwires>>,
+    ) -> Result<Vec<Emitted>, NativeStop>;
+}
+
+impl InstanceEmitProduct for CheckProduct {
+    fn emit_record_misses(
         &self,
         misses: &[&Identity],
         materialized: &crate::instances::InstanceSet,
@@ -117,7 +142,8 @@ impl CheckProduct {
                 items: items.clone(),
                 closures: fields.closures.clone(),
             };
-            let (bare, debug) = records.offer(store, object_key, &object, record)?;
+            let (bare, debug) =
+                crate::remote::offer_instance(records, store, object_key, &object, record)?;
             let large = object.bytes.len() >= 1 << 18;
             drop(object);
             self.shared.recorded(instance);

@@ -1,6 +1,7 @@
 //! Module generation: the half of the module worker that emits native code.
 use super::{Failure, checked, prepare};
 use hirsel_compiler::grant::module::Submission;
+use hirsel_core_driver::prelude::*;
 use hirsel_core_driver::{
     Driver, Meter, NativeStop, native::Backend, native::Link, native::NativeOptions,
 };

@@ -309,19 +309,19 @@ impl Installed {
     }
 }
 
-impl Driver {
-    pub(crate) fn take_prepared_library(
-        &mut self,
-        image: Option<&CoreImage>,
-    ) -> Option<ContentHash> {
-        self.prepared_image
-            .take()
-            .or_else(|| image.map(|i| i.identity))
-    }
-
+pub trait ProfilesDriver {
     /// Prefer the largest registered input set matching this request's captured
     /// packages. The application checker retains its own sources and authority.
-    pub fn select_prepared_library(
+    fn select_prepared_library(
+        &mut self,
+        install: &Installed,
+        target: &str,
+        request: &mut CheckRequest,
+    ) -> io::Result<()>;
+}
+
+impl ProfilesDriver for Driver {
+    fn select_prepared_library(
         &mut self,
         install: &Installed,
         target: &str,

@@ -58,7 +58,7 @@ use finish::finish;
 #[path = "std_release/held.rs"]
 mod held;
 #[path = "std_release/image.rs"]
-mod image;
+pub(crate) mod image;
 #[path = "std_release/prebuild.rs"]
 mod prebuild;
 use prebuild::lower;
@@ -123,7 +123,7 @@ pub struct StdSide {
 }
 
 #[derive(Clone)]
-struct SideUnits<U> {
+pub(crate) struct SideUnits<U> {
     roots: Vec<Identity>,
     units: BTreeMap<Identity, U>,
     files: Vec<SourceRow>,
@@ -154,7 +154,7 @@ impl LowerUnit for StagedStdUnit {
 }
 
 #[derive(Clone, Default)]
-struct ModuleRoots {
+pub(crate) struct ModuleRoots {
     roots: Vec<Identity>,
     shared: Vec<Identity>,
     reached: BTreeSet<Identity>,
@@ -509,8 +509,27 @@ fn packed_closure_matches(
 pub use stored::PREBUILT;
 use stored::prebuilt_name;
 
-impl CheckProduct {
-    pub(crate) fn prebuilt_std(&self, target: &str) -> Result<PrebuiltStd, NativeStop> {
+pub(crate) trait StdReleaseProduct {
+    /// Prepare an installed std for `target`. The caller can drop the checked
+    /// image before [`PrebuiltStd::lower`] optimizes and publishes the parts.
+    fn prebuilt_std(&self, target: &str) -> Result<PrebuiltStd, NativeStop>;
+
+    fn prebuilt_std_into(
+        &self,
+        target: &str,
+        store: Store,
+        roots: Vec<Identity>,
+    ) -> Result<PrebuiltStd, NativeStop>;
+
+    fn prebuilt_packed_library(
+        &self,
+        target: hirsel_core_layout::Target,
+        directory: &Path,
+    ) -> Result<PrebuiltStd, NativeStop>;
+}
+
+impl StdReleaseProduct for CheckProduct {
+    fn prebuilt_std(&self, target: &str) -> Result<PrebuiltStd, NativeStop> {
         let image = self
             .image
             .as_ref()
@@ -522,7 +541,7 @@ impl CheckProduct {
         )
     }
 
-    pub(crate) fn prebuilt_std_into(
+    fn prebuilt_std_into(
         &self,
         target: &str,
         store: Store,
@@ -540,7 +559,7 @@ impl CheckProduct {
         })
     }
 
-    pub(crate) fn prebuilt_packed_library(
+    fn prebuilt_packed_library(
         &self,
         target: hirsel_core_layout::Target,
         directory: &Path,

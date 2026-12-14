@@ -1,3 +1,4 @@
+use hirsel_core_driver::prelude::*;
 const KNOWN_WAITS: &str = r#"
 type Job { tasks: Tasks, n: u64 }
 fn leaf(take n: u64) -> u64 { n + 10u64 }

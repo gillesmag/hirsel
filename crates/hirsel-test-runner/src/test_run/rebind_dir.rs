@@ -1,4 +1,5 @@
 use super::slots::InheritedSlots;
+use hirsel_core_driver::prelude::*;
 use hirsel_core_driver::{CheckProduct, entry_binding::EntryDecl};
 use hirsel_core_ids::{
     DefPath,

@@ -108,7 +108,7 @@ impl Unit {
 /// Private disk custody between walking a whole installation and optimizing
 /// individual modules. Only the module being lowered needs its source annexes.
 #[derive(Clone)]
-pub(in crate::native) struct StagedStdUnit {
+pub(crate) struct StagedStdUnit {
     body: super::super::object_product::LinkRange,
     annex: super::super::object_product::LinkRange,
     code: BodyRef,

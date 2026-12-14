@@ -1,4 +1,5 @@
 use super::*;
+use hirsel_core_driver::prelude::*;
 use hirsel_core_driver::{Driver, Meter, host::HOST_TARGET};
 use hirsel_pkg::package_content::{Content, Id, Source as PackageSource};
 use hirsel_pkg::package_workspace::Workspace;
@@ -127,12 +128,8 @@ fn publication_serving_receipt_is_identical_after_checked_body_reuse() {
     options.output_kind = hirsel_core_layout::OutputKind::Module;
     options.grant_mask = hirsel_core_ids::launch::GrantKind::Clock.bit();
     options.root_limit = 536870912;
-    hirsel_core_driver::request_record::Request::new(
-        "build",
-        (false, false, false),
-        Some(&mut options),
-    )
-    .unwrap();
+    hirsel_core_driver::native::record_request("build", (false, false, false), Some(&mut options))
+        .unwrap();
     let build = |warm| {
         let r = resolve();
         let approved: Vec<_> = hirsel_pkg_registry::package_lock::make_rows(&r)

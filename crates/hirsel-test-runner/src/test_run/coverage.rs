@@ -2,6 +2,7 @@ use crate::coverage::{
     Build, Function, Place, Profile, Report, RunCounts, Shape, Site, SiteMap, Targets,
 };
 use hirsel_core_driver::CheckProduct;
+use hirsel_core_driver::prelude::*;
 use hirsel_core_ids::{ContentHash, DefPath};
 use hirsel_core_ir::coverage::{Fragment, RECORD_HEADER, RECORD_MAGIC, Record, Scope, SiteRow};
 use hirsel_core_ir::source::SourcePositions;

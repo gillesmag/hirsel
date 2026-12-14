@@ -413,7 +413,7 @@ fn send_needed(
         let bytes = read_verified(file, ObjectKind::Group, group, budget)?;
         Ok(std::sync::Arc::new(Group::decode(&bytes, budget)?))
     })?;
-    let order = super::closure::send_order(&recipe, &groups, held)?;
+    let order = hirsel_code_admission::send_order(&recipe, &groups, held)?;
     for (&key, row) in &listing {
         if row.requested && key.kind != ObjectKind::Group {
             send_object(exchange, store, key, row.len)?;

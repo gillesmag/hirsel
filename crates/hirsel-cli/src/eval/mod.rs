@@ -17,6 +17,7 @@ use desk_host::{
     desk_package as build_desk_package, schema_module_source,
 };
 use hirsel_cli_args::{EvalOption as Opt, Request};
+use hirsel_core_driver::prelude::*;
 use hirsel_core_driver::validation::EvaluateRefused;
 use hirsel_core_driver::{
     CheckProduct, CheckRequest, CoreImage, Driver, LibraryInput, Meter, PackageProduct,

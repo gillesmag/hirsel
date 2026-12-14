@@ -10,10 +10,10 @@ pub mod callable_variants {
     pub use crate::callable_variants::{PREPARE_CALLS, Roots, prepare};
 }
 pub mod check_index {
-    pub use crate::check_index::{ProgramIndex, Row, SELECTION, forge_bodies};
+    pub use hirsel_core_check::check_index::{ProgramIndex, Row, SELECTION, forge_bodies};
 }
 pub mod layers {
-    pub use crate::layers::{Probe, SELECTION};
+    pub use hirsel_core_check::layers::{Probe, SELECTION};
 }
 pub mod native_object {
     pub use crate::native_object::{Instance, load, load_debug};
@@ -47,6 +47,7 @@ pub mod entry {
     pub use crate::native_entry::{Plan, launch_plan};
 }
 
+use crate::prelude::*;
 use crate::{
     CheckProduct, CoreImage, Driver, NativeStop, Reachable, native::NativeOptions,
     native::ObjectProduct, native::Publication,
