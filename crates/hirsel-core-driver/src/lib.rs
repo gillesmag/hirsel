@@ -979,6 +979,7 @@ impl Driver {
 #[cfg(test)]
 use hirsel_test_platform::openat2_required;
 pub mod dev_build;
+mod dev_retained;
 pub mod editor_cache;
 pub mod link_batch;
 pub mod working_sets;
