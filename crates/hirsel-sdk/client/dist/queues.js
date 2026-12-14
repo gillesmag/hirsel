@@ -1,4 +1,4 @@
-import { empty, Fifo } from './fifo.js';
+import { empty, Fifo, KeyTable } from './fifo.js';
 import { Deadlines } from './deadlines.js';
 /**
  * @import {Clock} from './browser.js'
@@ -164,9 +164,9 @@ export class Queues {
      */
     (new Map()));
     byIntent = (/**
-     * @type {Map<bigint, Item>}
+     * @type {KeyTable<Item>}
      */
-    (new Map()));
+    (new KeyTable()));
     hasSingleIntent = false;
     singleIntentKey = -1n;
     /**

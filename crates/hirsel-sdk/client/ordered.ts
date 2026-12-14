@@ -1,6 +1,6 @@
 import type {BatchFrame} from './image.js';
 import {WindowRefused} from './client-api.js';
-import {empty} from './fifo.js';
+import {empty, KeyTable} from './fifo.js';
 import {callHeader, callsMax, entryKey, OrderedFrameScratch, startCost, type SendWindow} from './credit.js';
 import {mintStream, unrecovered, type Binding} from './lanes.js';
 import {emptyStream, maxU64, sameCaller, streamHex, type Caller, type Installation, type InstallationRows, type MemoryIssueEntry,
@@ -36,6 +36,7 @@ interface Claim {
   queue: Queue; record: StreamRecord & {ordered: QueueHeader}; owned: boolean;
   authLedger?: MemoryLedger; authEpoch: number; authCaller?: Caller | null; authHistory?: StoreId; authBranch: number;
   handle?: bigint; blocked?: boolean; cursor?: bigint; reported?: bigint; retired?: boolean;
+  issueStamp: number; issueAllocated?: bigint;
   // The last item of the contiguous issued prefix. A retry reopens a hole.
   dispatched?: Item;
 }
@@ -47,22 +48,21 @@ const sequence = (value?: bigint) => (value ?? -1n) + 1n;
 const sameStore = (x: StoreId, y: StoreId) => x.hi === y.hi && x.lo === y.lo;
 const fixedId = (id: bigint) => Array.from(intentBytes(id)) as QueueBinding['token'];
 const makeClaim = (queue: Queue, record: StreamRecord & {ordered: QueueHeader}, reported?: bigint, retired?: boolean): Claim =>
-  ({queue, record, owned: false, authEpoch: -1, authBranch: -1, reported, retired});
+  ({queue, record, owned: false, authEpoch: -1, authBranch: -1, reported, retired, issueStamp: 0, issueAllocated: undefined});
 
 export class OrderedDispatch {
   private history?: StoreId; private branch = 0; private limits?: QueueLimits;
-  private readonly claimList: Claim[] = []; private readonly sends = new Map<bigint, Issued>();
+  private readonly claimList: Claim[] = []; private readonly sends = new KeyTable<Issued>();
   private hasSingleSend = false; private singleSendId = -1n; private singleSend?: Issued;
   private readonly entryKeys = new WeakMap<Binding, Uint8Array>(); private sentBytes = 0n;
   private claiming?: Claim; private opening = new Set<Queue>();
   private readonly stagedItems: Item[] = []; private stagedSingle?: Item; private stagedCount = 0;
-  private mismatch?: Issued; private adjacentStamp = 0;
+  private mismatch?: Issued; private adjacentStamp = 0; private issueStamp = 0;
   // Reusable scratch buffers strictly bounded to a single synchronous pump/settle/receipt turn.
   private readonly scratchQueues: Queue[] = []; private readonly scratchCandidates: Item[] = [];
   private readonly scratchBatchClaims: Claim[] = []; private readonly scratchBatchItems: Item[] = [];
   private readonly scratchBatchPrices: number[] = []; private readonly scratchIssueEntries: MemoryIssueEntry[] = [];
   private readonly frameScratch = new OrderedFrameScratch();
-  private readonly scratchAllocated = new Map<Claim, bigint | undefined>();
   private readonly scratchThrough = new Map<Claim, bigint>();
   private readonly scratchSendIds: bigint[] = []; private readonly scratchSends: Issued[] = [];
   private readonly scratchRows: Settlement[] = [];
@@ -454,22 +454,18 @@ export class OrderedDispatch {
     if (acquired !== undefined && acquired instanceof Promise) return acquired.then(() => this.host.fail().then(() => false));
     if (acquired) {
       const ledger = acquired, entries = this.scratchIssueEntries, fs = this.frameScratch;
-      const {handles, epochs, keys, positions, slots, deadlines, args, onces} = fs, allocatedMap = this.scratchAllocated;
+      const {handles, epochs, keys, positions, slots, deadlines, args, onces} = fs, stamp = ++this.issueStamp;
       let ok = true, physical = callHeader, positionInFrame = window.nextSend;
       const id = positionInFrame, defaultDeadline = this.host.deadline();
-      let singleClaim: Claim | undefined, singleAllocated: bigint | undefined, multiClaims = false, nowClock: number | undefined;
+      let nowClock: number | undefined;
       try {
         for (let i = 0; i < count; i++) {
           const claim = claims[i], item = items[i], name = claim.queue.stream!;
-          let allocated: bigint | undefined;
-          if (claim === singleClaim) allocated = singleAllocated;
-          else if (multiClaims && allocatedMap.has(claim)) allocated = allocatedMap.get(claim);
-          else {
+          if (claim.issueStamp !== stamp) {
             if (!this.authorityMemory(ledger, claim)) { ok = false; break; }
-            allocated = claim.record.ordered.allocated;
-            if (!singleClaim) { singleClaim = claim; singleAllocated = allocated; }
-            else { if (!multiClaims) { multiClaims = true; allocatedMap.set(singleClaim, singleAllocated); } allocatedMap.set(claim, allocated); }
+            claim.issueStamp = stamp; claim.issueAllocated = claim.record.ordered.allocated;
           }
+          const allocated = claim.issueAllocated;
           const r = item.record, once = unrecovered(r.want), position = once ? positionInFrame : r.position ?? sequence(allocated);
           positionInFrame++;
           if (position > maxU64) { ok = false; break; }
@@ -477,7 +473,7 @@ export class OrderedDispatch {
           if (!slot || slot.intent !== r.intent) { ok = false; break; }
           item.memorySlot = slot;
           const allocate = !once && r.position === undefined;
-          if (allocate) { if (multiClaims) allocatedMap.set(claim, position); else singleAllocated = position; }
+          if (allocate) claim.issueAllocated = position;
           if (i < entries.length) { const e = entries[i]; e.stream = name; e.slot = slot; e.position = position; e.once = once; e.allocate = allocate; }
           else entries.push({stream: name, slot, position, once, allocate});
           const key = this.key(item);
@@ -499,7 +495,6 @@ export class OrderedDispatch {
           this.host.queues.dispatched(items, count);
         }
       } finally {
-        if (multiClaims) allocatedMap.clear();
         for (let i = 0; i < count && i < entries.length; i++) entries[i].slot = undefined as unknown as MemorySlot;
         this.host.releaseLedger();
       }

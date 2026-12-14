@@ -1,4 +1,4 @@
-import { Fifo } from './fifo.js';
+import { Fifo, KeyTable } from './fifo.js';
 /**
  * @import {FindWant} from './bindings.js'
  */
@@ -77,9 +77,9 @@ function encodeIntentId(intent) {
 // middle intent settles and keep the external identity independent of its slot.
 class PendingTable {
     slots = (/**
-     * @type {Map<IntentKey, number>}
+     * @type {KeyTable<number>}
      */
-    (new Map()));
+    (new KeyTable()));
     /**
      * @type {PendingIntent[]}
      */

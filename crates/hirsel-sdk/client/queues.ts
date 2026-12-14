@@ -1,4 +1,4 @@
-import {empty, Fifo} from './fifo.js';
+import {empty, Fifo, KeyTable} from './fifo.js';
 import {Deadlines} from './deadlines.js';
 import {defaultClock, type Clock} from './browser.js';
 import {ClientError} from './client-api.js';
@@ -95,7 +95,7 @@ export class Queues {
   private active = 0;
   private defaultQueue?: Queue;
   private readonly byKey = new Map<string, Item>();
-  private readonly byIntent = new Map<bigint, Item>();
+  private readonly byIntent = new KeyTable<Item>();
   private hasSingleIntent = false;
   private singleIntentKey = -1n;
   private singleIntentItem?: Item;

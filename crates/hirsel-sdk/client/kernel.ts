@@ -1,4 +1,4 @@
-import {Fifo} from './fifo.js';
+import {Fifo, KeyTable} from './fifo.js';
 import {copyWant, indexWants, type FindWant} from './bindings.js';
 import {Frame, type StorePosition, type StreamId, type Want, type WindowWant} from './protocol/frame.js';
 import type {Option} from './protocol/codec.js';
@@ -47,7 +47,7 @@ type IntentKey = bigint | string;
 // Protocol identities can be restored in any order. Keep live rows dense when a
 // middle intent settles and keep the external identity independent of its slot.
 class PendingTable {
-  private readonly slots = new Map<IntentKey, number>();
+  private readonly slots = new KeyTable<number>();
   private readonly rows: PendingIntent[] = [];
   private readonly keys: IntentKey[] = [];
   private hasSingle = false;

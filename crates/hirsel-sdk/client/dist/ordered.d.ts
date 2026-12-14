@@ -56,6 +56,7 @@ export declare class OrderedDispatch {
     private stagedCount;
     private mismatch?;
     private adjacentStamp;
+    private issueStamp;
     private readonly scratchQueues;
     private readonly scratchCandidates;
     private readonly scratchBatchClaims;
@@ -63,7 +64,6 @@ export declare class OrderedDispatch {
     private readonly scratchBatchPrices;
     private readonly scratchIssueEntries;
     private readonly frameScratch;
-    private readonly scratchAllocated;
     private readonly scratchThrough;
     private readonly scratchSendIds;
     private readonly scratchSends;
