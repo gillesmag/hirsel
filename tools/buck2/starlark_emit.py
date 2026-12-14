@@ -296,14 +296,16 @@ def emit_core_and_tool_script_gates(out: list[str], std_schema_vectors: str, emi
     emit_distribution_gates()
     # The evaluator laws run as 8 shards (gate_evaluator.SHARDS); the compiler-worker laws stay one leaf.
     evaluator_leaves = [(f"core-evaluator-{shard}", ["--shard", f"{shard}/8"]) for shard in range(1, 9)]
+    emit(out, "hirsel_compiler_pair", name="hirsel-compiler-pair", hirsel="//:hirsel-cli-bin-hirsel",
+         worker="//:hirsel-worker-bin-hirsel-worker", visibility=["PUBLIC"])
     for name, selection in [*evaluator_leaves, ("core-evaluator-cgroup", ["--cgroup"])]:
         cgroup = name == "core-evaluator-cgroup"
         emit(out, "hirsel_script_test", name=name, host=cgroup,
              labels=["local-execution", "requires-cgroup"] if cgroup else [], script="core/tools/gate_evaluator.py",
              production=True, native_tools=True,
              bin_exes={"hirsel-core-contract-eval": "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval",
-                       "hirsel": "//:hirsel-cli-bin-hirsel",
-                       "hirsel-worker": "//:hirsel-worker-bin-hirsel-worker",
+                       "hirsel": "//:hirsel-compiler-pair[hirsel]",
+                       "hirsel-worker": "//:hirsel-compiler-pair[hirsel-worker]",
                        "node": "//tools/buck2:sdk-node[bin/node]"},
              args=["--evaluator", f"buck-out/tmp/cargo-bin-exe/{name}/hirsel-core-contract-eval",
                    "--compiler", f"buck-out/tmp/cargo-bin-exe/{name}/hirsel",

@@ -34,7 +34,15 @@ fn service(dir: &Path, script: &str, caps: Caps, workers: usize, queue: usize) -
     let worker = dir.join("worker");
     std::fs::write(&worker, format!("#!/bin/sh\n{script}\n")).unwrap();
     std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o755)).unwrap();
-    Service::new(worker, dir.join("scratch"), caps, workers, queue, u64::MAX)
+    Service::new(
+        worker.clone(),
+        dir.join("scratch"),
+        caps,
+        workers,
+        queue,
+        u64::MAX,
+    )
+    .with_engine_free(worker)
 }
 
 fn refusal(script: &str, caps: Caps) -> Refusal {
@@ -256,7 +264,8 @@ fn g22_check_library_boundary() {
     let dir = tempfile::tempdir().unwrap();
     let scratch = dir.path().join("scratch");
     let worker = real_worker_path();
-    let real_service = Service::new(worker, scratch.clone(), Caps::HOST, 1, 0, u64::MAX);
+    let real_service = Service::new(worker, scratch.clone(), Caps::HOST, 1, 0, u64::MAX)
+        .with_engine_free(engine_free_worker_path());
 
     fn req<'a>(
         root: ContentHash,
@@ -671,14 +680,9 @@ fn g22_check_library_boundary() {
     let run_worker_in =
         |fdir: &tempfile::TempDir, shebang: &str, body: &str, caps: CheckLibraryCaps| -> Refusal {
             let fscratch = fdir.path().join("scratch");
-            let svc = Service::new(
-                make_worker(fdir.path(), shebang, body),
-                fscratch.clone(),
-                Caps::HOST,
-                1,
-                0,
-                u64::MAX,
-            );
+            let worker = make_worker(fdir.path(), shebang, body);
+            let svc = Service::new(worker.clone(), fscratch.clone(), Caps::HOST, 1, 0, u64::MAX)
+                .with_engine_free(worker);
             let result = svc
                 .check_library_with_caps(&req(leaf_root, &leaf_bytes, &[], &[]), caps)
                 .unwrap_err();
@@ -911,13 +915,14 @@ sys.stderr.write('MEMORY_CAP_BYPASSED\\n'); sys.exit(1)";
         "import sys, time\ntime.sleep(0.5)\nsys.exit(1)",
     );
     let busy_service = Service::new(
-        busy_worker,
+        busy_worker.clone(),
         busy_scratch.clone(),
         Caps::HOST,
         1,
         0,
         u64::MAX,
-    );
+    )
+    .with_engine_free(busy_worker);
     let leaf_req = req(leaf_root, &leaf_bytes, &[], &[]);
     std::thread::scope(|scope| {
         let first = scope.spawn(|| busy_service.check_library_with_caps(&leaf_req, base_caps));

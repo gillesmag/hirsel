@@ -1,6 +1,7 @@
 use bytes::Bytes;
-use hirsel_core_driver::checked::RejectedCheck;
-use hirsel_core_driver::{CheckProduct, CheckRequest, Driver};
+use hirsel_core_check::checked::RejectedCheck;
+use hirsel_core_check::reachability::authority::card::project_card;
+use hirsel_core_check::{CheckProduct, CheckRequest, Driver, Meter};
 use hirsel_core_ids::ContentHash;
 use hirsel_pkg::package_content::{
     Binding, CHARGE, Content, Id, Library, PackageArchive, Root, check_library_closure,
@@ -13,7 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufReader, Write};
 use std::path::PathBuf;
 
-pub(crate) use hirsel_compiler::check_library::WORKER_ARG;
+use crate::{installation, worker_dir};
+
 use hirsel_compiler::check_library::wire::*;
 
 #[derive(Serialize)]
@@ -24,7 +26,7 @@ struct CheckedHeader<'a> {
     charge: &'a str,
 }
 
-pub(crate) fn run_worker(compiler: hirsel_core_ids::CompilerIdentity) -> i32 {
+pub fn run_worker(compiler: hirsel_core_ids::CompilerIdentity) -> i32 {
     if writeln!(
         hirsel_guard::output::stderr().lock(),
         "{ID_PREFIX}{}",
@@ -180,16 +182,16 @@ fn check_library(
             .map_err(|error| Failure::Unavailable(format!("load installed std image: {error}")))?;
         let mut checked = vec![installed.images()];
         checked.extend(std::env::var_os(IMAGES_ENV).map(PathBuf::from));
-        files = hirsel_core_driver::image::use_package_images(
+        files = hirsel_core_check::image::use_package_images(
             compiler,
             &mut check_request,
             Some(&head_id.compiler_id()),
-            &hirsel_core_driver::image::ImageStores {
+            &hirsel_core_check::image::ImageStores {
                 checked: &checked,
                 produced: &produced,
             },
             None,
-            &mut hirsel_core_driver::Meter::new(false),
+            &mut Meter::new(false),
         )
         .map_err(classify_driver_error)?
         .unwrap_or(0);
@@ -207,7 +209,7 @@ fn check_library(
     }
     files += product.files.len();
 
-    let interface = hirsel_core_driver::diagnostics::interface::unfiltered_interface(
+    let interface = hirsel_core_check::diagnostics::interface::unfiltered_interface(
         &product,
         head_id.compiler_id(),
     )
@@ -217,7 +219,7 @@ fn check_library(
         .get(&head_id.compiler_id())
         .cloned()
         .unwrap_or_default();
-    let authority = hirsel_cli_package::package_audit::project_card(&card);
+    let authority = project_card(&card);
 
     let bindings: Vec<Value> = head_bindings
         .iter()
@@ -380,43 +382,8 @@ fn parse_scoped_id(text: &str) -> Option<Id> {
     })
 }
 
-#[test]
-fn history_accepts_canonical_single_label_registry_origin() {
-    assert!(valid_origin("https://registry:8443"));
-    assert!(!valid_origin("https://registry:443"));
-}
-
 fn valid_origin(origin: &str) -> bool {
     hirsel_pkg::origin::Origin::parse(origin).is_ok_and(|parsed| parsed.to_string() == origin)
-}
-
-/// A directory the supervisor named for this worker; never the current directory.
-pub(super) fn worker_dir(name: &str) -> io::Result<PathBuf> {
-    std::env::var_os(name)
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .ok_or_else(|| io::Error::other(format!("{name} must name an absolute directory")))
-}
-
-/// The installation the supervisor found this worker in. A worker outside an
-/// installation has none.
-pub(super) fn installation() -> io::Result<Option<hirsel_core_driver::installation::Installed>> {
-    let Some(root) = std::env::var_os(TOOLCHAIN_ENV) else {
-        return Ok(None);
-    };
-    let root = PathBuf::from(root);
-    match hirsel_core_driver::installation::Installed::at(&root) {
-        Ok(Some(installed)) => Ok(Some(installed)),
-        Ok(None) => Err(io::Error::other(format!(
-            "no toolchain registration at {}",
-            root.display()
-        ))),
-        Err(error) if error.kind() == io::ErrorKind::Unsupported => Err(error),
-        Err(error) => Err(io::Error::other(format!(
-            "read installed toolchain {}: {error}",
-            root.display()
-        ))),
-    }
 }
 
 fn input_failure(error: io::Error) -> Failure {
@@ -428,7 +395,7 @@ fn input_failure(error: io::Error) -> Failure {
 }
 
 fn classify_archive_error(error: io::Error) -> Failure {
-    let message = crate::toolchain::diagnostic(&error);
+    let message = crate::diagnostic(&error);
     if error.kind() == io::ErrorKind::Unsupported {
         Failure::Unsupported(message)
     } else {

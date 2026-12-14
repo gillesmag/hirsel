@@ -29,8 +29,6 @@ use internal::compiler_worker;
 pub use internal::is_compiler_worker;
 use launch::dev::compiler;
 
-#[path = "../check_library.rs"]
-mod check_library;
 #[path = "../compile_module.rs"]
 mod compile_module;
 use hirsel_pkg_registry::package_sources::PackageSources;

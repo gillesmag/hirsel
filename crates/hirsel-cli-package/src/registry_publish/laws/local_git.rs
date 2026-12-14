@@ -73,11 +73,15 @@ pub(super) fn check_on_receiving_worker(head: &Library, children: &[(Root, Libra
             content: &library.encoded,
         })
         .collect();
-    let worker = std::env::var_os("HIRSEL_DEV_TEST_DRIVER").expect("the registry compiler worker");
-    let worker = hirsel_native_fixtures::workspace().join(worker);
+    let worker = std::env::var_os("HIRSEL_ENGINE_FREE_WORKER").expect("the registry check worker");
+    let worker = hirsel_native_fixtures::workspace()
+        .join(worker)
+        .canonicalize()
+        .unwrap();
     let service = ModulePolicy::resolve(None, &["host.compiler.workers=1"], 8 << 30)
         .unwrap()
-        .service(worker.canonicalize().unwrap(), jobs.clone());
+        .service(worker.clone(), jobs.clone())
+        .with_engine_free(worker);
     let check = |content: &[u8]| {
         let result = service.check_library(&CheckLibraryRequest {
             root: ContentHash(Root::of(content).0),

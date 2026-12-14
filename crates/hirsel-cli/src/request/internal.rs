@@ -1,4 +1,4 @@
-use super::{Outcome, check_library, compile_module};
+use super::{Outcome, compile_module};
 use crate::request::launch::dev::compiler;
 use std::path::Path;
 
@@ -12,10 +12,7 @@ pub fn is_compiler_worker(args: &[String]) -> bool {
         [arg, ..] if arg == hirsel_core_ids::module_build::WORKER => true,
         [arg] => matches!(
             arg.as_str(),
-            hirsel_compiler::grant::module::WORKER
-                | hirsel_compiler::grant::module::EVALUATE_WORKER
-                | check_library::WORKER_ARG
-                | hirsel_compiler::PUBLICATION_WORKER
+            hirsel_compiler::grant::module::WORKER | hirsel_compiler::PUBLICATION_WORKER
         ),
         _ => false,
     }
@@ -29,10 +26,6 @@ pub(super) fn compiler_worker(
     match arg.as_str() {
         compiler::WORKER => Some(compiler::run_worker(compiler)),
         hirsel_compiler::grant::module::WORKER => Some(compile_module::run_worker(compiler)),
-        hirsel_compiler::grant::module::EVALUATE_WORKER => {
-            Some(compile_module::run_evaluate_worker(compiler))
-        }
-        check_library::WORKER_ARG => Some(check_library::run_worker(compiler)),
         hirsel_compiler::PUBLICATION_WORKER => {
             Some(hirsel_core_driver::native::recipe_build::run_publication_worker(compiler))
         }

@@ -47,6 +47,7 @@ load(":toolchain_dist.bzl",
      _PRODUCT_MEMORY_LIMIT = "PRODUCT_MEMORY_LIMIT",
      _TAR_SH = "TAR_SH",
      _ToolchainPackageInfo = "ToolchainPackageInfo",
+     _hirsel_compiler_pair = "hirsel_compiler_pair",
      _hirsel_core_image = "hirsel_core_image",
      _hirsel_darwin_foreign_kit = "hirsel_darwin_foreign_kit",
      _hirsel_dev_fixture_cache = "hirsel_dev_fixture_cache",
@@ -81,6 +82,7 @@ cargo_platforms = _cargo_platforms
 dist_link_probe = _dist_link_probe
 hirsel_binary = _hirsel_binary
 hirsel_build_script = _hirsel_build_script
+hirsel_compiler_pair = _hirsel_compiler_pair
 hirsel_core_driver_native_test = _hirsel_core_driver_native_test
 hirsel_core_image = _hirsel_core_image
 hirsel_core_llvm_native_test = _hirsel_core_llvm_native_test

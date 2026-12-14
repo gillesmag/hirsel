@@ -1103,6 +1103,7 @@ dependencies = [
  "hirsel-test-platform",
  "hirsel-test-runner",
  "hirsel-tls",
+ "hirsel-worker",
  "hirsel-zstd",
  "httparse",
  "libc",
@@ -2485,10 +2486,19 @@ dependencies = [
 name = "hirsel-worker"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "hirsel-compiler",
+ "hirsel-compiler-id",
+ "hirsel-core-check",
+ "hirsel-core-eval",
+ "hirsel-core-ids",
+ "hirsel-core-syntax",
  "hirsel-guard",
  "hirsel-host-tools",
  "hirsel-pkg",
+ "mimalloc",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

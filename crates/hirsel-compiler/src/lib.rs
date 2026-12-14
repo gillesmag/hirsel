@@ -258,7 +258,7 @@ impl Service {
     }
 
     /// Run the workers that generate no code with the engine-free worker at `path`.
-    pub(crate) fn with_engine_free(mut self, path: PathBuf) -> Self {
+    pub fn with_engine_free(mut self, path: PathBuf) -> Self {
         self.engine_free = Some(path);
         self
     }
@@ -266,7 +266,9 @@ impl Service {
     /// The executable that serves the worker `arg`.
     pub(crate) fn executable(&self, arg: &str) -> Result<&Path, Refusal> {
         match arg {
-            read_source::WORKER_ARG => self.engine_free.as_deref().ok_or_else(|| {
+            read_source::WORKER_ARG
+            | check_library::WORKER_ARG
+            | grant::module::EVALUATE_WORKER => self.engine_free.as_deref().ok_or_else(|| {
                 unavailable(format!(
                     "{ENGINE_FREE_WORKER} is not installed beside hirsel"
                 ))

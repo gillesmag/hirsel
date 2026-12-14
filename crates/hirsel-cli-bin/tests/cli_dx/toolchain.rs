@@ -465,9 +465,7 @@ fn compiler_worker_skips_manager_home_lease_under_inaccessible_home() {
     );
 
     for worker_arg in [
-        "__check-library",
         "__compile-source-module",
-        "__evaluate-guest",
         "__restore-publication-module",
         "__build-module",
     ] {

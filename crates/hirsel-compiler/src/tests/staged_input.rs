@@ -133,7 +133,8 @@ fn staged_receiver_checks_real_worker_facts_and_terminal_framing() {
         1,
         0,
         u64::MAX,
-    );
+    )
+    .with_engine_free(engine_free_worker_path());
     let expected = service
         .check_library(&CheckLibraryRequest {
             root,

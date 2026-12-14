@@ -2,7 +2,7 @@ use hirsel_cli_args::{AuditOption, Request};
 use hirsel_pkg::package_content::{Id, Root};
 
 use hirsel_core_driver::reachability::authority::card::{
-    Card, Cards, Reached, carried_names, names,
+    Card, Cards, Reached, carried_names, names, project_card,
 };
 use hirsel_core_driver::{CheckRequest, Driver};
 use hirsel_pkg::package_lock::{Mode, Row};
@@ -287,68 +287,6 @@ fn bindings(
         }
     }
     rows
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct CarriedProjection {
-    pub takes: Vec<&'static str>,
-    pub returns: Vec<&'static str>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct ReachedProjection<'a> {
-    pub operations: &'a std::collections::BTreeSet<String>,
-    pub kinds: Vec<&'static str>,
-    pub provided: Vec<&'static str>,
-    pub contained: &'a std::collections::BTreeSet<String>,
-    pub unresolved: Option<&'a str>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct CardProjection<'a> {
-    pub carried: BTreeMap<&'a str, CarriedProjection>,
-    pub reached: BTreeMap<&'a str, ReachedProjection<'a>>,
-    pub verdict: hirsel_core_driver::reachability::authority::card::Verdict,
-}
-
-pub fn project_card(card: &Card) -> CardProjection<'_> {
-    let carried = card
-        .exports
-        .iter()
-        .filter_map(|(export, info)| {
-            let carried = info.carried;
-            (carried.takes | carried.returns != 0).then(|| {
-                (
-                    export.as_str(),
-                    CarriedProjection {
-                        takes: carried_names(carried.takes),
-                        returns: carried_names(carried.returns),
-                    },
-                )
-            })
-        })
-        .collect::<BTreeMap<_, _>>();
-    let reached = card
-        .exports
-        .iter()
-        .map(|(export, info)| {
-            (
-                export.as_str(),
-                ReachedProjection {
-                    kinds: names(info.reached.kinds),
-                    operations: &info.reached.operations,
-                    provided: names(info.reached.provided),
-                    contained: &info.reached.contained,
-                    unresolved: info.reached.unresolved.as_deref(),
-                },
-            )
-        })
-        .collect::<BTreeMap<_, _>>();
-    CardProjection {
-        carried,
-        reached,
-        verdict: card.verdict(),
-    }
 }
 
 fn witness_json(reached: &Reached) -> serde_json::Value {

@@ -192,34 +192,13 @@ impl Installed {
         name: &str,
         previous: Option<&std::sync::Arc<CoreImage>>,
     ) -> io::Result<Option<std::sync::Arc<CoreImage>>> {
-        let Some(path) = self.registration.products.get(name) else {
-            return Ok(None);
-        };
-        let directory = self.root.join(path);
-        let image = CoreImage::open(compiler, &directory)?.ok_or_else(|| {
-            io::Error::other(format!(
-                "installed {name} product is missing or damaged: {}",
-                directory.display()
-            ))
-        })?;
-        let image = previous
-            .filter(|prior| {
-                prior.identity == image.identity && prior.store_root() == image.store_root()
-            })
-            .cloned()
-            .unwrap_or(image);
-        let has_package = image
-            .directory()?
-            .inputs
-            .packages
-            .iter()
-            .any(|package| package.package == crate::package(name));
-        if !has_package {
-            return Err(io::Error::other(format!(
-                "installed {name} product has the wrong package identity"
-            )));
-        }
-        Ok(Some(image))
+        crate::install_info::installed_product(
+            &self.root,
+            &self.registration,
+            compiler,
+            name,
+            previous,
+        )
     }
 }
 /// Publish the produced image and optional runtime selection, not a second

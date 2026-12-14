@@ -55,3 +55,10 @@ impl fmt::Display for Origin {
         f.write_str(&self.0)
     }
 }
+
+#[test]
+fn a_single_label_origin_is_canonical_only_without_the_default_port() {
+    let canonical = |text: &str| Origin::parse(text).is_ok_and(|origin| origin.to_string() == text);
+    assert!(canonical("https://registry:8443"));
+    assert!(!canonical("https://registry:443"));
+}

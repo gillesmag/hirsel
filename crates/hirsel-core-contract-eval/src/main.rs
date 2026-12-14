@@ -305,12 +305,7 @@ fn main() {
     let compiler = hirsel_compiler_id::IDENTITY;
     let args: Vec<_> = std::env::args().skip(1).collect();
     if let [arg] = args.as_slice()
-        && matches!(
-            arg.as_str(),
-            hirsel_compiler::grant::module::WORKER
-                | hirsel_compiler::grant::module::EVALUATE_WORKER
-                | hirsel_compiler::check_library::WORKER_ARG
-        )
+        && arg == hirsel_compiler::grant::module::WORKER
     {
         hirsel_cli::request::main(compiler, args);
     }

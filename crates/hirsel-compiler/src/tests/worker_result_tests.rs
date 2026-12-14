@@ -366,6 +366,7 @@ fn file_limit_guest_cache_preserves_worker_output_cap() {
     };
     let scratch = dir.path().join("scratch");
     let compiler = Service::new(worker_path, scratch.clone(), bounds, 1, 0, u64::MAX)
+        .with_engine_free(engine_free_worker_path())
         .with_images(dir.path().join("images"), u64::MAX);
     let reply = worker::run_module(
         &compiler,
@@ -513,7 +514,8 @@ sys.stderr.write('confined\\n')",
         memory_bytes: 128 << 20,
         ..caps()
     };
-    let service = Service::new(worker, scratch.clone(), bounds, 1, 0, u64::MAX);
+    let service = Service::new(worker.clone(), scratch.clone(), bounds, 1, 0, u64::MAX)
+        .with_engine_free(worker);
     let evaluate = || {
         worker::run_module(
             &service,
@@ -558,16 +560,20 @@ sys.stderr.write('confined\\n')",
     }
 }
 
-/// The evaluate and source workers install their own seccomp filter before
-/// they read a request, so a confined worker drops the launch filter's exec
-/// and seccomp.
+/// Every engine-free worker installs its own seccomp filter before it reads
+/// a request, so a confined worker drops the launch filter's exec and seccomp.
 #[test]
 fn guest_evaluate_worker_seals_before_reading_a_request() {
     if super::host::seccomp_filters(std::process::id()).is_none() {
         return;
     }
-    worker_seals_before_reading_a_request(&real_worker_path(), grant::module::EVALUATE_WORKER);
-    worker_seals_before_reading_a_request(&engine_free_worker_path(), read_source::WORKER_ARG);
+    for arg in [
+        grant::module::EVALUATE_WORKER,
+        read_source::WORKER_ARG,
+        crate::check_library::WORKER_ARG,
+    ] {
+        worker_seals_before_reading_a_request(&engine_free_worker_path(), arg);
+    }
 }
 
 fn worker_seals_before_reading_a_request(executable: &std::path::Path, arg: &str) {

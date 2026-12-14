@@ -21,7 +21,8 @@ fn check_library_worker_reply_matches_strict_reader() {
         1,
         0,
         u64::MAX,
-    );
+    )
+    .with_engine_free(engine_free_worker_path());
     let leaf = |name| {
         encode_c_v7(
             name,
@@ -200,7 +201,7 @@ fn check_library_worker_without_a_named_store_refuses_before_writing() {
     use std::io::Write as _;
     use std::process::{Command, Stdio};
 
-    let mut command = Command::new(real_worker_path());
+    let mut command = Command::new(engine_free_worker_path());
     if !host::without_new_privs(&mut command) {
         return;
     }

@@ -263,6 +263,68 @@ pub fn held_capabilities(program: &Program<'_>, ty: TyId) -> u32 {
     held(program, ty, &mut BTreeSet::new()) & !FUNCTION
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct CarriedProjection {
+    pub takes: Vec<&'static str>,
+    pub returns: Vec<&'static str>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ReachedProjection<'a> {
+    pub operations: &'a BTreeSet<String>,
+    pub kinds: Vec<&'static str>,
+    pub provided: Vec<&'static str>,
+    pub contained: &'a BTreeSet<String>,
+    pub unresolved: Option<&'a str>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct CardProjection<'a> {
+    pub carried: BTreeMap<&'a str, CarriedProjection>,
+    pub reached: BTreeMap<&'a str, ReachedProjection<'a>>,
+    pub verdict: Verdict,
+}
+
+pub fn project_card(card: &Card) -> CardProjection<'_> {
+    let carried = card
+        .exports
+        .iter()
+        .filter_map(|(export, info)| {
+            let carried = info.carried;
+            (carried.takes | carried.returns != 0).then(|| {
+                (
+                    export.as_str(),
+                    CarriedProjection {
+                        takes: carried_names(carried.takes),
+                        returns: carried_names(carried.returns),
+                    },
+                )
+            })
+        })
+        .collect::<BTreeMap<_, _>>();
+    let reached = card
+        .exports
+        .iter()
+        .map(|(export, info)| {
+            (
+                export.as_str(),
+                ReachedProjection {
+                    kinds: names(info.reached.kinds),
+                    operations: &info.reached.operations,
+                    provided: names(info.reached.provided),
+                    contained: &info.reached.contained,
+                    unresolved: info.reached.unresolved.as_deref(),
+                },
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    CardProjection {
+        carried,
+        reached,
+        verdict: card.verdict(),
+    }
+}
+
 #[cfg(test)]
 #[path = "card_tests.rs"]
 mod tests;

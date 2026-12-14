@@ -230,6 +230,23 @@ def hirsel_dev_fixture_cache(name, hirsel, runtime, dedicated = False):
     _product_rule(_dev_fixture_cache, "dev_fixture_cache", name = name, hirsel = hirsel, runtime = runtime,
                   dedicated = dedicated, libraries = libraries, testdata = testdata, visibility = ["PUBLIC"])
 
+def _compiler_pair_impl(ctx):
+    # A Buck-built hirsel finds its engine-free worker beside its canonical
+    # path, as an installation holds them. Content-based paths would put each
+    # output in its own directory; configured paths keep both in one, at the
+    # depth of a binary's own output, where hirsel's $ORIGIN LLVM rpath resolves.
+    outputs = {}
+    for name, dep in [("hirsel", ctx.attrs.hirsel), ("hirsel-worker", ctx.attrs.worker)]:
+        out = ctx.actions.declare_output(name, has_content_based_path = False)
+        outputs[name] = ctx.actions.copy_file(out, dep[DefaultInfo].default_outputs[0])
+    return [DefaultInfo(default_output = outputs["hirsel"], other_outputs = [outputs["hirsel-worker"]],
+                        sub_targets = {name: [DefaultInfo(default_output = out)] for name, out in outputs.items()})]
+
+hirsel_compiler_pair = rule(
+    impl = _compiler_pair_impl,
+    attrs = {"hirsel": attrs.dep(), "worker": attrs.dep()},
+)
+
 def _place_test_install_impl(ctx):
     # The installation the place_starter laws copy: the test compiler, its std
     # product with the test runtime and link kit, the starter's toolchain

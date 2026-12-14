@@ -92,6 +92,7 @@ TEST_FILES_ENV = {
     "hirsel-cli-package-unittest": {
         "HIRSEL_PLACE_TEST_INSTALL": "//:place-test-install",
         "HIRSEL_DEV_TEST_DRIVER": "//:hirsel-cli-bin-hirsel",
+        "HIRSEL_ENGINE_FREE_WORKER": "//:hirsel-worker-bin-hirsel-worker",
         "HIRSEL_PACKAGE_FAULT_COMPILER": "//:hirsel-cli-fault-laws",
         "HIRSEL_REQUEST_TEST_HARNESS": "//:hirsel-cli-unittest-harness",
         "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
@@ -146,8 +147,8 @@ TEST_FILES_ENV = {
     },
     "hirsel-compiler-unittest": {
         "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
-        "HIRSEL_COMPILER_WORKER": "//:hirsel-cli-bin-hirsel",
-        "HIRSEL_ENGINE_FREE_WORKER": "//:hirsel-worker-bin-hirsel-worker",
+        "HIRSEL_COMPILER_WORKER": "//:hirsel-compiler-pair[hirsel]",
+        "HIRSEL_ENGINE_FREE_WORKER": "//:hirsel-compiler-pair[hirsel-worker]",
     },
     "hirsel-cli-test-sdk_manifest": {
         "HIRSEL_PLACE_TEST_INSTALL": "//:place-test-install",
