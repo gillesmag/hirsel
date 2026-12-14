@@ -119,7 +119,7 @@ def inputs(kit, locked):
 def stack(recipes, *, laws=False):
     """The Hub caller and the callee Template its two classes pin: `near` births share the
     caller's tenant pool, `apart` births run in their own process."""
-    package = ('name: "local/cross_place", version: "1.0.0", min_hirsel: "0.5.0", charge: ChargeV1, '
+    package = ('name: "local/cross_place", version: "1.0.0", min_hirsel: "0.6.0", charge: ChargeV1, '
                'sources: [("place.hirsel", "place"), ("probe.hirsel", "probe"), ("workload.hirsel", "workload"), ("link_laws.hirsel", "workload")], '
                'dependencies: [("std", Toolchain(package: "std", major: 1, authority: [])), '
                '("store", Toolchain(package: "store", major: 1, authority: [])), '
