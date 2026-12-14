@@ -188,16 +188,17 @@ impl SourcePlan {
     }
 }
 
-impl hirsel_native_link::native_debug::SourceBindings for SourcePlan {
-    fn files(&self) -> &[SourceFile] {
+/// The plan as the source bindings a debug map reads.
+impl SourcePlan {
+    pub(crate) fn files(&self) -> &[SourceFile] {
         &self.files
     }
 
-    fn points(&self, file: &str) -> Option<&[(u32, u32)]> {
+    pub(crate) fn points(&self, file: &str) -> Option<&[(u32, u32)]> {
         self.points.get(file).map(Vec::as_slice)
     }
 
-    fn item(&self, item: &DefPath) -> Option<ItemSource> {
+    pub(crate) fn item(&self, item: &DefPath) -> Option<ItemSource> {
         let item = &item.0;
         if item.package.name != "source" || item.package.version != "1" {
             return None;

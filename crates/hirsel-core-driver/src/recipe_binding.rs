@@ -8,7 +8,7 @@ use hirsel_core_ir::{
     Identity, ItemId,
     normal::{Annex, Site},
     release_recipe::SourceRow,
-    source::SourceMap,
+    source::{ItemSource, SourceFile, SourceMap},
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -189,7 +189,7 @@ pub(in crate::native) fn bind_annexes(
         (Sources::Ready(sources), made)
     } else {
         (
-            Sources::Pending(prepare()?),
+            Sources::Pending(PlanBindings(prepare()?)),
             crate::source_delta::Made::Full,
         )
     };
@@ -259,7 +259,22 @@ pub(in crate::native) struct Bindings {
 
 pub(in crate::native) enum Sources {
     Ready(Arc<SourceMap>),
-    Pending(crate::source_delta::SourcePlan),
+    Pending(PlanBindings),
+}
+
+/// A pending source plan, bound as the debug map's source bindings.
+pub(crate) struct PlanBindings(crate::source_delta::SourcePlan);
+
+impl hirsel_native_link::native_debug::SourceBindings for PlanBindings {
+    fn files(&self) -> &[SourceFile] {
+        self.0.files()
+    }
+    fn points(&self, file: &str) -> Option<&[(u32, u32)]> {
+        self.0.points(file)
+    }
+    fn item(&self, item: &DefPath) -> Option<ItemSource> {
+        self.0.item(item)
+    }
 }
 
 impl Sources {
@@ -281,7 +296,7 @@ impl Sources {
                 crate::native_entry::runtime_sources_checked(map, key, members, read)
             }
             Self::Pending(plan) => {
-                crate::native_entry::runtime_sources_planned(plan, key, members, read)
+                crate::native_entry::runtime_sources_planned(&plan.0, key, members, read)
             }
         }
     }
@@ -289,7 +304,7 @@ impl Sources {
     pub(in crate::native) fn finish(self) -> Arc<SourceMap> {
         match self {
             Self::Ready(sources) => sources,
-            Self::Pending(plan) => Arc::new(plan.finish()),
+            Self::Pending(plan) => Arc::new(plan.0.finish()),
         }
     }
 }
