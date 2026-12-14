@@ -803,7 +803,7 @@ def supplied_id_never_rotates():
                 assert payload[8:12] == u32(0), payload
                 assert payload[16:44] == u64(t) + u64(n) + u64(0) + u32(0), payload
                 done = u64(t) + u64(n) + u64(0) + u32(2) + u32(7)
-                s.sendall(frame(2, u32(6) + u64(0) + u32(0) + u64(0) + u32(0) + u32(1) + done + u32(0) + u32(0) + u32(0), masked=False))
+                s.sendall(frame(2, u32(6) + u64(0) + u32(0) + u64(0) + u32(0) + u32(1) + done + u32(0) + u32(0) + u32(0) + u32(0), masked=False))
                 assert read_frame(s, masked=True)[0] == 8
             out, err = process.communicate(timeout=10)
             assert process.returncode == 1 and json.loads(out) == {

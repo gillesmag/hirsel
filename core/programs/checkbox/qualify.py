@@ -124,7 +124,7 @@ def scratch_libraries(work, case, mutant):
         changed["runner_subscriptions"] = replace(
             text, "            old,\n        ),\n    }\n}\n\nfn projection_error(",
             "            old,\n        ),\n    }\n"
-            "    if let Covered(_) = answer {\n"
+            "    if let Imaged(_) = answer {\n"
             "        log.append(rows, Row(slot: 0u16, key: list.new(), value: None))\n"
             "    }\n"
             "    take answer\n}\n\nfn projection_error(")
