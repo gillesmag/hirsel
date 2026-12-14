@@ -427,8 +427,13 @@ impl Machine<'_> {
         let (calls, _, _, _, vocab) = cell.port();
         let call = calls.get_mut(&id).unwrap();
         call.held = false;
-        let (op, caller, dialed, listener) =
-            (call.words[0], call.caller, call.words[4], call.words[1]);
+        let (op, caller, dialed, listener, option_flags) = (
+            call.words[0],
+            call.caller,
+            call.words[4],
+            call.words[1],
+            call.words[6],
+        );
         if is_notice(vocab, op) {
             cell.prune(id);
             return if a[2] == 0 {
@@ -477,7 +482,7 @@ impl Machine<'_> {
                     call.detached = None;
                 }
                 cell.prune(id);
-                self.shared_complete_detached(owner, row, Vec::new());
+                self.shared_complete_detached(owner, row, Vec::new(), None);
             } else {
                 k.into_iter().for_each(|k| self.ready_provider(k));
             }
@@ -504,7 +509,11 @@ impl Machine<'_> {
             *used += HANDLE_ROOM;
             let mut handle = PortHandle::new(kind);
             handle.client_socket = vocab == Vocab::Net && matches!(op, 0 | NET_CONNECT_WITH);
+            if vocab == Vocab::Net && matches!(op, NET_CONNECT_WITH | NET_LISTEN_WITH) {
+                handle.stamp_flags = hirsel_core_net::tcp_options::served_stamp_flags(option_flags);
+            }
             if vocab == Vocab::Net && op == 3 {
+                handle.stamp_flags = handles.get(&listener).map_or(0, |l| l.stamp_flags);
                 let local = self
                     .host
                     .world
@@ -585,24 +594,24 @@ impl Machine<'_> {
                 .expect("validated client name");
             self.host.world.verified_names.insert(call.caller, name);
         }
+        let rx_stamp = if (vocab, a[2]) == (Vocab::Net, 20) && a[4] == 1 {
+            Some(hirsel_core_net::tcp_options::RxStamp {
+                domain: hirsel_core_net::tcp_options::TimestampDomain::from_tag(a[5] as u8)
+                    .expect("checked domain"),
+                quality: hirsel_core_net::tcp_options::StampQuality::from_tag(a[6] as u8)
+                    .expect("checked quality"),
+                ns: a[7],
+            })
+        } else {
+            None
+        };
         let (calls, ..) = self.host.world.cells[c].port();
         let call = &calls[&id];
         if let Some(out_raw) = call.out_raw
             && answer[1] == 0
         {
             if (vocab, a[2]) == (Vocab::Net, 20) {
-                let stamp = if a[4] == 1 {
-                    Some(hirsel_core_net::tcp_options::RxStamp {
-                        domain: hirsel_core_net::tcp_options::TimestampDomain::from_tag(a[5] as u8)
-                            .expect("checked domain"),
-                        quality: hirsel_core_net::tcp_options::StampQuality::from_tag(a[6] as u8)
-                            .expect("checked quality"),
-                        ns: a[7],
-                    })
-                } else {
-                    None
-                };
-                let abi = hirsel_core_net::tcp_options::RxStampAbi::encode(stamp);
+                let abi = hirsel_core_net::tcp_options::RxStampAbi::encode(rx_stamp);
                 self.store(out_raw, 8, abi.words[0]);
                 self.store(out_raw + 8, 8, abi.words[1]);
             } else if (vocab, op) == (Vocab::Net, NET_TCP_OPTIONS)
@@ -671,7 +680,7 @@ impl Machine<'_> {
                 call.detached = None;
             }
             cell.prune(id);
-            self.shared_complete_detached(owner, row, staged);
+            self.shared_complete_detached(owner, row, staged, rx_stamp);
         } else {
             k.into_iter().for_each(|k| self.ready_provider(k));
         }

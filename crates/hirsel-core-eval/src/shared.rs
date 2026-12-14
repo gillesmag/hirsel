@@ -1,10 +1,17 @@
 use super::*;
+mod transfer;
+
+use hirsel_core_net::tcp_options::{
+    OPTION_UNSUPPORTED, RxStamp, RxStampAbi, TCP_INFO_WIRE_BYTES, TimestampDomain, TxStage,
+    TxStamp, TxStampAbi,
+};
 
 /// Disjoint from `PORT_KEYS` and OS socket keys.
 const TAG: u64 = 1 << 62;
 const TAG_MASK: u64 = 7 << 61;
 
 const ROOM: usize = 64 * 1024;
+const TX_STAMP_QUEUE_CAP: usize = 256;
 
 const ERR_DENIED: u64 = 1;
 const ERR_RESET: u64 = 5;
@@ -30,7 +37,7 @@ enum Read {
     Waiting(u64),
     Readable,
     Receiving { call_id: u64, room: u64 },
-    Holding(Vec<u8>, usize),
+    Holding(Vec<u8>, usize, Option<RxStamp>),
     Ended,
     Failed(u64, u64),
     Done,
@@ -42,6 +49,7 @@ struct Member {
     server_id: u64,
     done: Option<(u64, u64)>,
     credit: Option<u64>,
+    rx_stamped: bool,
     state: Read,
 }
 
@@ -51,6 +59,9 @@ struct Writer {
     server_id: u64,
     blocked: bool,
     pending: Option<u64>,
+    stamped: bool,
+    tx_stamped: bool,
+    tx_hw: bool,
     failed: Option<(u64, u64)>,
 }
 
@@ -96,12 +107,17 @@ struct Set {
     writers: BTreeMap<u64, Writer>,
     readable: VecDeque<u64>,
     woken: VecDeque<(u64, u64)>,
+    tx_stamps: VecDeque<TxStamp>,
+    tx_stamps_dropped: u64,
     local: Local,
 }
 
 impl Set {
     fn pending(&self) -> bool {
-        !self.readable.is_empty() || !self.woken.is_empty() || !self.local.woken.is_empty()
+        !self.readable.is_empty()
+            || !self.woken.is_empty()
+            || !self.tx_stamps.is_empty()
+            || !self.local.woken.is_empty()
     }
 }
 
@@ -147,6 +163,26 @@ impl Machine<'_> {
             return unix;
         }
         original.or(unix)
+    }
+
+    fn served_stamps(&self, key: u64) -> u8 {
+        let Some(&(c, id, _)) = self.host.world.port_keys.get(&(key & !3)) else {
+            return 0;
+        };
+        let VirtualCell::Port { handles, .. } = &self.host.world.cells[c] else {
+            return 0;
+        };
+        handles.get(&id).map_or(0, |h| h.stamp_flags)
+    }
+
+    fn served_unix(&self, key: u64) -> bool {
+        let Some(&(c, id, _)) = self.host.world.port_keys.get(&(key & !3)) else {
+            return false;
+        };
+        let VirtualCell::Port { handles, .. } = &self.host.world.cells[c] else {
+            return false;
+        };
+        handles.get(&id).is_some_and(|h| h.kind == PORT_UNIX_SOCKET)
     }
 
     fn issue_detached(
@@ -212,6 +248,7 @@ impl Machine<'_> {
         owner: DetachedOwner,
         row: Vec<u64>,
         staged: Vec<u8>,
+        rx_stamp: Option<RxStamp>,
     ) {
         let Some(set) = self.host.world.shared.live.get_mut(&owner.set_id) else {
             return;
@@ -227,12 +264,31 @@ impl Machine<'_> {
                 return;
             }
             writer.pending = None;
+            let stamped = std::mem::take(&mut writer.stamped);
             let committed = if ok {
                 row.first().copied().unwrap_or(0)
             } else {
                 writer.failed = Some((err_tag, err_code));
                 0
             };
+            if stamped && committed > 0 {
+                let (stage, domain) = if writer.tx_hw {
+                    (TxStage::Hardware, TimestampDomain::Hardware)
+                } else {
+                    (TxStage::Software, TimestampDomain::Software)
+                };
+                if set.tx_stamps.len() >= TX_STAMP_QUEUE_CAP {
+                    set.tx_stamps_dropped = set.tx_stamps_dropped.saturating_add(1);
+                } else {
+                    set.tx_stamps.push_back(TxStamp {
+                        key: owner.name,
+                        seq: row.get(3).copied().unwrap_or(0) as u32,
+                        stage,
+                        domain,
+                        ns: 0,
+                    });
+                }
+            }
             set.woken.push_back((owner.name, committed));
             return;
         }
@@ -261,7 +317,7 @@ impl Machine<'_> {
                 } else if staged.is_empty() {
                     Read::Ended
                 } else {
-                    Read::Holding(staged, 0)
+                    Read::Holding(staged, 0, rx_stamp)
                 }
             }
             other => other,
@@ -366,6 +422,8 @@ impl Machine<'_> {
                         writers: BTreeMap::new(),
                         readable: VecDeque::new(),
                         woken: VecDeque::new(),
+                        tx_stamps: VecDeque::new(),
+                        tx_stamps_dropped: 0,
                         local: Local::default(),
                     },
                 );
@@ -391,6 +449,7 @@ impl Machine<'_> {
                     self.socket_drop(half);
                     return err_errno(EINVAL);
                 }
+                let rx_stamped = self.served_stamps(half) & 1 != 0;
                 let mut words = [0; 9];
                 words[0] = NET_READY;
                 words[1] = server_id;
@@ -405,6 +464,7 @@ impl Machine<'_> {
                                 server_id,
                                 done: None,
                                 credit,
+                                rx_stamped,
                                 state: Read::Waiting(call_id),
                             },
                         );
@@ -481,196 +541,14 @@ impl Machine<'_> {
                     _ => vec![0, 0, 0, 0],
                 }
             }
-            HostOp::SharedTake => {
-                let set_id = Self::shared_id(a[0]);
-                let buf = a[1];
-                let (_, data, len, cap) = self.carrier(buf);
-                let room = cap.saturating_sub(len);
-                if room == 0 {
-                    return err_errno(ENOBUFS);
+            HostOp::SharedTake => self.shared_take(Self::shared_id(a[0]), a[1]).0,
+            HostOp::SharedTakeStamped => {
+                self.store_rx_stamp(a[2], None);
+                let (row, stamp) = self.shared_take(Self::shared_id(a[0]), a[1]);
+                if row[1] == 0 {
+                    self.store_rx_stamp(a[2], stamp);
                 }
-                loop {
-                    let next_name = {
-                        let Some(set) = self.host.world.shared.live.get_mut(&set_id) else {
-                            return err_signal(ERR_WOULD_BLOCK);
-                        };
-                        set.readable.pop_front()
-                    };
-                    let Some(name) = next_name else {
-                        if let Some(set) = self.host.world.shared.live.get_mut(&set_id) {
-                            set.armed = true;
-                        }
-                        return err_signal(ERR_WOULD_BLOCK);
-                    };
-                    enum Action {
-                        IssueRecv {
-                            port: usize,
-                            server_id: u64,
-                            carrier: u64,
-                            take_room: u64,
-                        },
-                        TakeBytes {
-                            bytes: Vec<u8>,
-                            need_ready: Option<(usize, u64, u64)>,
-                        },
-                        End(u64, u64),
-                        Skip,
-                    }
-                    let action = {
-                        let set = self.host.world.shared.live.get_mut(&set_id).unwrap();
-                        let Some(member) = set.members.get_mut(&name) else {
-                            continue;
-                        };
-                        let take_room = room.min(member.credit.unwrap_or(u64::MAX));
-                        if take_room == 0 {
-                            continue;
-                        }
-                        match std::mem::replace(&mut member.state, Read::Done) {
-                            Read::Readable => Action::IssueRecv {
-                                port: member.port,
-                                server_id: member.server_id,
-                                carrier: member.carrier,
-                                take_room: take_room.min(ROOM as u64),
-                            },
-                            Read::Holding(bytes, at) => {
-                                let n = (bytes.len() - at).min(take_room as usize);
-                                let chunk = bytes[at..at + n].to_vec();
-                                if let Some(credit) = &mut member.credit {
-                                    *credit -= n as u64;
-                                }
-                                let need_ready = if at + n < bytes.len() {
-                                    member.state = Read::Holding(bytes, at + n);
-                                    if member.credit != Some(0) {
-                                        set.readable.push_front(name);
-                                    }
-                                    None
-                                } else {
-                                    Some((member.port, member.server_id, member.carrier))
-                                };
-                                Action::TakeBytes {
-                                    bytes: chunk,
-                                    need_ready,
-                                }
-                            }
-                            Read::Ended => {
-                                member.done = Some((0, 0));
-                                Action::End(0, 0)
-                            }
-                            Read::Failed(tag, code) => {
-                                member.done = Some((tag, code));
-                                Action::End(tag, code)
-                            }
-                            other => {
-                                member.state = other;
-                                Action::Skip
-                            }
-                        }
-                    };
-                    match action {
-                        Action::IssueRecv {
-                            port,
-                            server_id,
-                            carrier,
-                            take_room,
-                        } => {
-                            let live = self
-                                .served_stream_half(carrier, 1)
-                                .is_some_and(|(_, _, l)| l);
-                            let mut words = [0; 9];
-                            words[0] = 4;
-                            words[1] = server_id;
-                            words[2] = take_room;
-                            words[3] = take_room;
-                            match self.issue_detached(
-                                port,
-                                live,
-                                words,
-                                Vec::new(),
-                                set_id,
-                                false,
-                                name,
-                            ) {
-                                Ok(call_id) => {
-                                    if let Some(member) = self
-                                        .host
-                                        .world
-                                        .shared
-                                        .live
-                                        .get_mut(&set_id)
-                                        .and_then(|s| s.members.get_mut(&name))
-                                    {
-                                        member.state = Read::Receiving {
-                                            call_id,
-                                            room: take_room,
-                                        };
-                                    }
-                                }
-                                Err((tag, code)) => {
-                                    if let Some(member) = self
-                                        .host
-                                        .world
-                                        .shared
-                                        .live
-                                        .get_mut(&set_id)
-                                        .and_then(|s| s.members.get_mut(&name))
-                                    {
-                                        member.done = Some((tag, code));
-                                    }
-                                    return vec![name, 0, 0, 0];
-                                }
-                            }
-                        }
-                        Action::TakeBytes { bytes, need_ready } => {
-                            let n = bytes.len() as u64;
-                            self.put(data + len, &bytes);
-                            self.store(buf + 8, 8, len + n);
-                            if let Some((port, server_id, carrier)) = need_ready {
-                                let live = self
-                                    .served_stream_half(carrier, 1)
-                                    .is_some_and(|(_, _, l)| l);
-                                let mut words = [0; 9];
-                                words[0] = NET_READY;
-                                words[1] = server_id;
-                                match self.issue_detached(
-                                    port,
-                                    live,
-                                    words,
-                                    Vec::new(),
-                                    set_id,
-                                    false,
-                                    name,
-                                ) {
-                                    Ok(call_id) => {
-                                        if let Some(member) = self
-                                            .host
-                                            .world
-                                            .shared
-                                            .live
-                                            .get_mut(&set_id)
-                                            .and_then(|s| s.members.get_mut(&name))
-                                        {
-                                            member.state = Read::Waiting(call_id);
-                                        }
-                                    }
-                                    Err((tag, code)) => {
-                                        if let Some(set) =
-                                            self.host.world.shared.live.get_mut(&set_id)
-                                            && let Some(member) = set.members.get_mut(&name)
-                                        {
-                                            member.state = Read::Failed(tag, code);
-                                            if member.credit != Some(0) {
-                                                set.readable.push_back(name);
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            return vec![name, 0, 0, n];
-                        }
-                        Action::End(_, _) => return vec![name, 0, 0, 0],
-                        Action::Skip => {}
-                    }
-                }
+                row
             }
             HostOp::SharedAddWriter => {
                 let set_id = Self::shared_id(a[0]);
@@ -680,6 +558,7 @@ impl Machine<'_> {
                     self.socket_drop(half);
                     return err_errno(EINVAL);
                 };
+                let flags = self.served_stamps(half);
                 let Some(set) = self.host.world.shared.live.get_mut(&set_id) else {
                     self.socket_drop(half);
                     return err_errno(EINVAL);
@@ -696,6 +575,9 @@ impl Machine<'_> {
                         server_id,
                         blocked: false,
                         pending: None,
+                        stamped: false,
+                        tx_stamped: flags & 2 != 0,
+                        tx_hw: flags & 4 != 0,
                         failed: None,
                     },
                 );
@@ -712,6 +594,7 @@ impl Machine<'_> {
                         return err_errno(ENOENT);
                     };
                     set.woken.retain(|&(k, _)| k != name);
+                    set.tx_stamps.retain(|stamp| stamp.key != name);
                     writer
                 };
                 if let Some(call_id) = writer.pending {
@@ -720,80 +603,30 @@ impl Machine<'_> {
                 self.socket_drop(writer.carrier);
                 vec![0, 0, 0, 0]
             }
-            HostOp::SharedSend | HostOp::SharedCommit => {
+            HostOp::SharedSend | HostOp::SharedCommit => self.shared_send(
+                Self::shared_id(a[0]),
+                a[1],
+                op == HostOp::SharedCommit,
+                5,
+                a[2],
+                a[3],
+            ),
+            HostOp::SharedSendStamped => {
                 let set_id = Self::shared_id(a[0]);
-                let name = a[1];
-                let whole = op == HostOp::SharedCommit;
-                let (port, server_id, carrier) = {
-                    let Some(set) = self.host.world.shared.live.get(&set_id) else {
-                        return err_errno(ENOENT);
-                    };
-                    let Some(writer) = set.writers.get(&name) else {
-                        return err_errno(ENOENT);
-                    };
-                    if whole {
-                        return err_errno(EINVAL);
-                    }
-                    if let Some((tag, code)) = writer.failed {
-                        return vec![0, tag, code, 0];
-                    }
-                    if writer.blocked && writer.pending.is_none() {
-                        return err_signal(ERR_WOULD_BLOCK);
-                    }
-                    (writer.port, writer.server_id, writer.carrier)
+                let Some(writer) = self
+                    .host
+                    .world
+                    .shared
+                    .live
+                    .get(&set_id)
+                    .and_then(|set| set.writers.get(&a[1]))
+                else {
+                    return err_errno(ENOENT);
                 };
-                let withdrawn = {
-                    let set = self.host.world.shared.live.get_mut(&set_id).unwrap();
-                    let writer = set.writers.get_mut(&name).unwrap();
-                    writer.blocked = false;
-                    writer.pending.take()
-                };
-                if let Some(call_id) = withdrawn {
-                    self.withdraw_detached(port, call_id);
+                if !writer.tx_stamped {
+                    return err_errno(EINVAL);
                 }
-                let prefix = self.carrier_bytes(a[2]);
-                let tail = self.carrier_bytes(a[3]);
-                if prefix.is_empty() && tail.is_empty() {
-                    return vec![0, 0, 0, 0];
-                }
-                let mut bytes = Vec::with_capacity((prefix.len() + tail.len()).min(ROOM));
-                bytes.extend_from_slice(&prefix[..prefix.len().min(ROOM)]);
-                let tail_take = tail.len().min(ROOM - bytes.len());
-                bytes.extend_from_slice(&tail[..tail_take]);
-                let live = self
-                    .served_stream_half(carrier, 2)
-                    .is_some_and(|(_, _, l)| l);
-                let mut words = [0; 9];
-                words[0] = 5;
-                words[1] = server_id;
-                words[2] = bytes.len() as u64;
-                words[3] = 0;
-                match self.issue_detached(
-                    port,
-                    live,
-                    words,
-                    vec![Vec::new(), bytes, Vec::new()],
-                    set_id,
-                    true,
-                    name,
-                ) {
-                    Ok(call_id) => {
-                        let writer = self
-                            .host
-                            .world
-                            .shared
-                            .live
-                            .get_mut(&set_id)
-                            .unwrap()
-                            .writers
-                            .get_mut(&name)
-                            .unwrap();
-                        writer.pending = Some(call_id);
-                        writer.blocked = true;
-                        err_signal(ERR_WOULD_BLOCK)
-                    }
-                    Err((tag, code)) => vec![0, tag, code, 0],
-                }
+                self.shared_send(set_id, a[1], false, NET_SEND_STAMPED, a[2], a[3])
             }
             HostOp::SharedWritable => {
                 let set_id = Self::shared_id(a[0]);
@@ -861,20 +694,30 @@ impl Machine<'_> {
                 }
                 vec![0, 0, 0, 0]
             }
-            HostOp::SharedTakeStamped => {
-                let none = hirsel_core_net::tcp_options::RxStampAbi::encode(None);
-                self.store(a[2], 8, none.words[0]);
-                self.store(a[2] + 8, 8, none.words[1]);
-                err_errno(u64::from(hirsel_core_net::tcp_options::OPTION_UNSUPPORTED))
+            HostOp::SharedTxStamp => {
+                let Some(set) = self.host.world.shared.live.get_mut(&Self::shared_id(a[0])) else {
+                    return err_signal(ERR_WOULD_BLOCK);
+                };
+                let Some(stamp) = set.tx_stamps.pop_front() else {
+                    set.armed = true;
+                    return err_signal(ERR_WOULD_BLOCK);
+                };
+                for (i, word) in TxStampAbi::encode(stamp).words.into_iter().enumerate() {
+                    self.store(a[1] + 8 * i as u64, 8, word);
+                }
+                vec![0, 0, 0, 0]
             }
-            HostOp::SharedSendStamped
-            | HostOp::SharedTxStamp
-            | HostOp::SharedInfo
-            | HostOp::SharedDetachReader
-            | HostOp::SharedDetachWriter => {
-                err_errno(u64::from(hirsel_core_net::tcp_options::OPTION_UNSUPPORTED))
+            HostOp::SharedTxStampsDropped => {
+                let dropped = self
+                    .host
+                    .world
+                    .shared
+                    .live
+                    .get(&Self::shared_id(a[0]))
+                    .map_or(0, |set| set.tx_stamps_dropped);
+                vec![dropped, 0, 0, 0]
             }
-            HostOp::SharedTxStampsDropped => vec![0, 0, 0, 0],
+            HostOp::SharedDetachWriter => self.shared_detach_writer(Self::shared_id(a[0]), a[1]),
             _ => unreachable!("a shared receive operation"),
         }
     }

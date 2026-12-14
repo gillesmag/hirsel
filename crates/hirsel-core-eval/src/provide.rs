@@ -376,7 +376,7 @@ impl Machine<'_> {
                     self.finish_udp_retirements(cell);
                     self.host.world.retire_port(cell);
                     for owner in detached {
-                        self.shared_complete_detached(owner, vec![0, 5, 0, 0], Vec::new());
+                        self.shared_complete_detached(owner, vec![0, 5, 0, 0], Vec::new(), None);
                     }
                 }
             }

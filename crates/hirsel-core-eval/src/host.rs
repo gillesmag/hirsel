@@ -154,6 +154,7 @@ impl Machine<'_> {
                 | HostOp::SharedAddCredit
                 | HostOp::SharedCredit
                 | HostOp::SharedRemove
+                | HostOp::SharedDetachReader
                 | HostOp::SharedTake
                 | HostOp::SharedAddWriter
                 | HostOp::SharedRemoveWriter
@@ -194,6 +195,9 @@ impl Machine<'_> {
             | HostOp::ReadInfo
             | HostOp::WriteInfo
             | HostOp::RecvStamped => return self.tcp_p3_host(t, op, a),
+            HostOp::SharedInfo | HostOp::SharedDetachReader => {
+                return self.shared_task_host(t, op, a);
+            }
             HostOp::TlsConnect
             | HostOp::TlsConnectPresenting
             | HostOp::TlsHello
@@ -451,7 +455,6 @@ impl Machine<'_> {
             HostOp::SharedReceive
             | HostOp::SharedAdd
             | HostOp::SharedRemove
-            | HostOp::SharedDetachReader
             | HostOp::SharedTake
             | HostOp::SharedTakeStamped
             | HostOp::SharedAddWriter
@@ -467,8 +470,7 @@ impl Machine<'_> {
             | HostOp::SharedCommit
             | HostOp::SharedWritable
             | HostOp::SharedTxStamp
-            | HostOp::SharedTxStampsDropped
-            | HostOp::SharedInfo => self.shared_host(op, a),
+            | HostOp::SharedTxStampsDropped => self.shared_host(op, a),
             HostOp::NetDenials => {
                 let provider = self.host.world.port_grants.get(&a[0]).copied();
                 let (count, last) = self

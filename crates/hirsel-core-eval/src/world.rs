@@ -138,6 +138,7 @@ pub(super) struct PortHandle {
     pub(super) accepted: Option<u16>,
     pub(super) file_mode: u8,
     pub(super) termination: Option<u64>,
+    pub(super) stamp_flags: u8,
 }
 impl PortHandle {
     pub(super) fn new(kind: u8) -> Self {
@@ -150,6 +151,7 @@ impl PortHandle {
             accepted: None,
             file_mode: 0,
             termination: None,
+            stamp_flags: 0,
         }
     }
     pub(super) fn done(&self) -> bool {

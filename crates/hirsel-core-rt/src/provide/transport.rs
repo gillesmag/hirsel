@@ -392,20 +392,8 @@ unsafe fn reply_live(
         if p.vocab == Vocab::Net {
             let call_words = p.calls[&id].words;
             if matches!(call_words[0], NET_CONNECT_WITH | NET_LISTEN_WITH) {
-                let flags = call_words[6];
-                if flags & 8 != 0 {
-                    let mut sf = 8u8;
-                    if flags & 32 != 0 {
-                        sf |= 1;
-                    }
-                    if flags & (64 | 128 | 256 | 512) != 0 {
-                        sf |= 2;
-                    }
-                    if flags & 16 != 0 {
-                        sf |= 4;
-                    }
-                    handle.stamp_flags = sf;
-                }
+                handle.stamp_flags =
+                    hirsel_core_net::tcp_options::served_stamp_flags(call_words[6]);
             } else if call_words[0] == NET_ACCEPT {
                 handle.stamp_flags = p
                     .handles

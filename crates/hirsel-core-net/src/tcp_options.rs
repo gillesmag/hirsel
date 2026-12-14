@@ -46,6 +46,25 @@ const FLAG_ALL_KNOWN: u64 = FLAG_NODELAY
     | FLAG_STAMP_HARDWARE
     | FLAG_MASK_BITS;
 
+/// A served socket's stamp state from its `ConnectWith`/`ListenWith` flags word:
+/// `8` stamped, `1` RX, `2` TX, `4` hardware domain; `0` when unstamped.
+pub const fn served_stamp_flags(flags: u64) -> u8 {
+    if flags & FLAG_HAS_STAMPS == 0 {
+        return 0;
+    }
+    let mut out = 8;
+    if flags & (1 << FLAG_MASK_SHIFT) != 0 {
+        out |= 1;
+    }
+    if flags & (0xf << (FLAG_MASK_SHIFT + 1)) != 0 {
+        out |= 2;
+    }
+    if flags & FLAG_STAMP_HARDWARE != 0 {
+        out |= 4;
+    }
+    out
+}
+
 const INFO_HAS_MIN_RTT: u64 = 1 << 8;
 const INFO_HAS_REORDERING: u64 = 1 << 9;
 const INFO_HAS_LOST_PACKETS: u64 = 1 << 10;

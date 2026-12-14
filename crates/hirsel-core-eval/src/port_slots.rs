@@ -510,7 +510,7 @@ impl Machine<'_> {
             self.ready_provider(k);
         }
         for (owner, row) in detached_settled {
-            self.shared_complete_detached(owner, row, Vec::new());
+            self.shared_complete_detached(owner, row, Vec::new(), None);
         }
     }
 }
