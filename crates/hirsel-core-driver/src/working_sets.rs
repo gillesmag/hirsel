@@ -239,18 +239,15 @@ fn relieve() {
     sets.fit_pressure(pressure);
 }
 
-/// The tiers a memo's [`Memo::shed`] names.
 pub(crate) struct Shed;
 
 impl Shed {
     pub(crate) const MATERIALISATION: u8 = 1 << ShedTier::Materialisation as u8;
     pub(crate) const HEAVY_BUILD: u8 = 1 << ShedTier::HeavyBuild as u8;
     pub(crate) const FRONTEND_AND_RECIPES: u8 = 1 << ShedTier::FrontendAndRecipes as u8;
-    /// Cleared when a [`share_batch_links`] batch returns.
     pub(crate) const LINK_BATCH: u8 = 1 << 3;
 }
 
-/// Every memo that holds or held an entry, with its [`Shed`] tiers.
 static JOINED: Mutex<Vec<(u8, &'static dyn Release)>> = Mutex::new(Vec::new());
 
 fn release_joined(tiers: Option<u8>, drop: &dyn Fn(SetId, u64) -> bool) {
@@ -435,9 +432,7 @@ pub(crate) struct Memo<K, V> {
     cap: usize,
     keep_in_dev: bool,
     keep_in_link_batch: bool,
-    /// The tiers ([`Shed`]) that release it besides a whole-set release.
     shed: u8,
-    /// Whether [`release`] reaches it: a memo joins at its first entry.
     joined: std::sync::Once,
     entries: LazyLock<Mutex<HashMap<K, Value<V>>>>,
     making: LazyLock<(Mutex<std::collections::HashSet<K>>, std::sync::Condvar)>,
@@ -610,7 +605,6 @@ impl<K: std::hash::Hash + Eq + Clone + Send + 'static, V: Clone + Send + 'static
         }
     }
 
-    /// Join the memos [`release`] reaches.
     fn join(&'static self) {
         self.joined.call_once(|| {
             JOINED
@@ -674,7 +668,6 @@ impl<K: std::hash::Hash + Eq + Clone + Send + 'static, V: Clone + Send + 'static
         Self(Memo::for_dev().capped(entries))
     }
 
-    /// The same memo, also released by each of the `tiers` ([`Shed`]).
     pub(crate) const fn shed(mut self, tiers: u8) -> Self {
         self.0.shed = tiers;
         self
@@ -691,7 +684,6 @@ impl<K: std::hash::Hash + Eq + Clone + Send + 'static, V: Clone + Send + 'static
 }
 
 impl<T: Default + Send + 'static> WorkingMemo<(), Arc<Mutex<T>>> {
-    /// Forget the least recently used values until their `bytes` fit `allowance`.
     pub(crate) fn trim(&self, allowance: u64, bytes: impl Fn(&T) -> u128) {
         let Some(entries) = LazyLock::get(&self.0.entries) else {
             return;
