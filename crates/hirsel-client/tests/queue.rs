@@ -216,6 +216,7 @@ impl Runner {
             Vec::new(),
             rows,
             None,
+            None,
         );
         self.receive(frame);
     }

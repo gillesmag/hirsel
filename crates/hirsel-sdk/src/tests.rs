@@ -573,13 +573,11 @@ fn sdk_event_entry_contract() {
     write_with_frame_as(&extended, frame, &browser_place, TsOutput::BrowserOnly).unwrap();
     assert!(write_with_frame_as(&extended, frame, &place, TsOutput::BrowserOnly).is_err());
     let mut expected = contents(first.path());
-    for name in [
-        "place/package.json",
-        "client/package.json",
-        "client/node.js",
-        "client/node.d.ts",
-    ] {
-        assert!(expected.remove(Path::new(name)).is_some(), "{name}");
+    let node = ["node.js", "node.d.ts", "node-kept.js", "node-kept.d.ts"];
+    let node = node.map(|file| format!("client/{file}"));
+    let shared: [String; 2] = ["place/package.json".into(), "client/package.json".into()];
+    for name in node.into_iter().chain(shared) {
+        assert!(expected.remove(Path::new(&name)).is_some(), "{name}");
     }
     assert_eq!(contents(browser.path()), expected);
     let mut watch_key = feed.identity.clone();

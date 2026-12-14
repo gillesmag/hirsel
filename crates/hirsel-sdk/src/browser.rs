@@ -21,6 +21,8 @@ browser_sources!(
     "browser.d.ts",
     "client-api.js",
     "client-api.d.ts",
+    "cover.js",
+    "cover.d.ts",
     "credit.js",
     "credit.d.ts",
     "deadlines.js",
@@ -37,6 +39,8 @@ browser_sources!(
     "image.d.ts",
     "inbox.js",
     "inbox.d.ts",
+    "kept.js",
+    "kept.d.ts",
     "kernel.js",
     "kernel.d.ts",
     "lanes.js",
@@ -47,6 +51,8 @@ browser_sources!(
     "memory.d.ts",
     "node.js",
     "node.d.ts",
+    "node-kept.js",
+    "node-kept.d.ts",
     "outcome.js",
     "outcome.d.ts",
     "persistence.js",
@@ -99,7 +105,13 @@ pub(super) fn write_client(parent: &Path, format: crate::TsOutput) -> Result<(),
     let browser = format == crate::TsOutput::BrowserOnly;
     let mut files: BTreeMap<String, String> = SOURCES
         .iter()
-        .filter(|(name, _)| !browser || !matches!(*name, "node.js" | "node.d.ts"))
+        .filter(|(name, _)| {
+            !browser
+                || !matches!(
+                    *name,
+                    "node.js" | "node.d.ts" | "node-kept.js" | "node-kept.d.ts"
+                )
+        })
         .map(|&(name, source)| (name.into(), source.into()))
         .collect();
     for (name, source) in crate::protocol::files(include_bytes!(
@@ -116,7 +128,7 @@ pub(super) fn write_client(parent: &Path, format: crate::TsOutput) -> Result<(),
         files
             .keys()
             .map(String::as_str)
-            .filter(|name| *name != "node.js"),
+            .filter(|name| !matches!(*name, "node.js" | "node-kept.js")),
     )?;
     files.insert("modules.json".into(), modules);
     if !client.try_exists()? {
@@ -134,7 +146,16 @@ pub(super) fn write_client(parent: &Path, format: crate::TsOutput) -> Result<(),
         }
     }
     if browser {
-        crate::require_browser_output(&client, &["package.json", "node.js", "node.d.ts"])?;
+        crate::require_browser_output(
+            &client,
+            &[
+                "package.json",
+                "node.js",
+                "node.d.ts",
+                "node-kept.js",
+                "node-kept.d.ts",
+            ],
+        )?;
     }
     for (name, expected) in files {
         let path = client.join(name);
