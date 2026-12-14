@@ -445,7 +445,20 @@ type WireServiceSeat: send {
     // §3 "Repair": this join's taken register, which holds the count last published,
     // and the `complete`s taken for this join.
     taken: Option[Latest[Taken]],
-    completes: u64
+    completes: u64,
+    // The client's queue progress by handle; `sent` is false until a Round after the last Reset
+    // carries the terminal.
+    queue_progress: List[WireQueueProgress],
+    // Progress on a claim this session has not installed yet, newest last.
+    queue_parked: List[QueueAdvance],
+    // The newest publisher version this session staged, where a parked Round may follow.
+    progress_at: u64
+}
+
+type WireQueueProgress: send {
+    handle: u64,
+    terminal: Option[u64],
+    sent: bool
 }
 
 type WireCallState[G: send]: send {
@@ -1559,6 +1572,7 @@ fn wire_step_input[G: send](
             }
             if let Some(take ready) = replace(mut work.state.requests.queue_ready, None) {
                 frame = Some(box.unbox(take ready))
+                wire_unpark_progress(mut s, mut work)?
                 return Ok(())
             }
             // A Pong goes ahead of credit and content, so its delay is the link's.

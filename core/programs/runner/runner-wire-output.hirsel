@@ -258,6 +258,7 @@ fn wire_reset_ordered[G: send](
     take before: (List[Done], List[LocalDone], List[WireMark]),
     take after: (List[Done], List[LocalDone], List[WireMark]),
 ) -> Result[(), u16] {
+    wire_progress_unsent(mut s)
     let (take older_done, take older_local, take older_marks) = take before
     let mut done = take older_done
     let mut local = take older_local
@@ -436,7 +437,15 @@ fn wire_superseded(take output: WireOutput, replacing: List[(u32, u64)]) -> Opti
     if list.len(gone) == 0u64 {
         return Some(take next)
     }
-    filter_output_groups(take next, gone, false)
+    let mut kept = filter_output_groups(take next, gone, false)
+    if let Some(mut output) = kept {
+        if let Batch(_, _, _, _, _, _, _, _, Some(mut round)) = output.frame {
+            for (sub, _) in gone {
+                list.push(mut round.due, sub)
+            }
+        }
+    }
+    take kept
 }
 
 fn wire_prune_output[G: send](
@@ -865,6 +874,7 @@ fn wire_update[G: send](
     let mut held_local: List[LocalDone] = list.new()
     let mut held_marks: List[WireMark] = list.new()
     let mut adjusted = take upd
+    wire_resolve_progress(work.state.retained, mut adjusted)
     if option.is_some(work.state.writes.reader_named) {
         let is_reader_reset = match view adjusted.content {
             Some(Owe(body: Reset(reason), ..)) => option.is_some(reason.reader_age_ms),
@@ -1030,6 +1040,8 @@ fn wire_stage_update_with_held[G: send](
     let mut generations: List[(u32, u64)] = list.new()
     let mut source: OutputSource = Managed
     let mut computed = 0u64
+    let mut due: List[u32] = list.new()
+    let mut rounds = false
     if current {
         let Owe(session: _, version: content_version, body: take body) = option.unwrap(take content)
         computed = content_version
@@ -1060,8 +1072,14 @@ fn wire_stage_update_with_held[G: send](
                     generations: take stamps,
                     groups: take groups,
                     ended: take stopped,
+                    progress: take advances,
+                    due: take round_due,
                     ..,
                 ) = take owed
+                wire_note_progress(mut s, take advances)
+                s.seat.progress_at = order.max(s.seat.progress_at, version)
+                due = take round_due
+                rounds = true
                 generations = take stamps
                 let retired = wire_drop_stale(mut generations, s.seat.subs)
                 if retired && source == EventRound {
@@ -1134,12 +1152,19 @@ fn wire_stage_update_with_held[G: send](
         }
         wire_supersede(mut output, replacing)
     }
+    let round = if rounds {
+        wire_take_round(mut s, take due)
+    } else {
+        None
+    }
     if list.len(live_groups) != 0u64
         || list.len(extra_groups) != 0u64
         || list.len(done) != 0u64
         || list.len(packed_rows) != 0u64
-        || list.len(local) != 0u64 {
+        || list.len(local) != 0u64
+        || option.is_some(round) {
         let charge = BATCH_HEADER_BYTES
+            + wire_round_bytes(round)
             + cached_charge(live_groups)
             + (
                 if list.len(marks) != 0u64 {
@@ -1183,7 +1208,7 @@ fn wire_stage_update_with_held[G: send](
             take local,
             list.new(),
             None,
-            None,
+            take round,
         )
         list.push(
             mut output,
@@ -1205,6 +1230,148 @@ fn wire_stage_update_with_held[G: send](
         }
     }
     Ok(())
+}
+
+const QUEUE_PARKED_MAX: u64 = 8u64
+
+fn wire_progress_handle(retained: WireRetainedProgress, advance: QueueAdvance) -> Option[u64] {
+    if let Some(owner) = view advance.owner {
+        for (_, queue) in retained.queue_handles {
+            if queue.owner == owner {
+                return Some(queue.handle)
+            }
+        }
+        return None
+    }
+    let Some(id) = advance.queue else {
+        return None
+    }
+    for (handle, queue) in retained.cross_queue_ids {
+        if queue == id {
+            return Some(handle)
+        }
+    }
+    None
+}
+
+fn wire_resolve_progress(retained: WireRetainedProgress, mut upd: Update) {
+    if let Some(mut owe) = upd.content {
+        if let Content(mut content) = owe.body {
+            for i in 0 .. list.len(content.progress) {
+                content.progress[i].handle = wire_progress_handle(retained, content.progress[i])
+            }
+        }
+    }
+}
+
+fn wire_same_queue(a: QueueAdvance, b: QueueAdvance) -> bool {
+    match (view a.owner, view b.owner) {
+        (Some(x), Some(y)) => x == y,
+        (None, None) => a.queue == b.queue,
+        _ => false,
+    }
+}
+
+// Progress for a claim the session has not installed yet waits for its QueueReady; past the
+// bound the oldest is dropped and that queue stays unattested until its next decision.
+fn wire_note_progress[G: send](mut s: WireSession[G], take advances: List[QueueAdvance]) {
+    for take advance in advances {
+        let Some(handle) = advance.handle else {
+            let mut found = false
+            for i in 0 .. list.len(s.seat.queue_parked) {
+                if wire_same_queue(s.seat.queue_parked[i], advance) {
+                    found = true
+                    if terminal_after(advance.terminal, s.seat.queue_parked[i].terminal) {
+                        s.seat.queue_parked[i].terminal = advance.terminal
+                    }
+                }
+            }
+            if !found {
+                if list.len(s.seat.queue_parked) >= QUEUE_PARKED_MAX {
+                    let _ = list.remove(mut s.seat.queue_parked, 0u64)
+                }
+                list.push(mut s.seat.queue_parked, take advance)
+            }
+            continue
+        }
+        let mut found = false
+        for i in 0 .. list.len(s.seat.queue_progress) {
+            if s.seat.queue_progress[i].handle == handle {
+                found = true
+                if terminal_after(advance.terminal, s.seat.queue_progress[i].terminal) {
+                    s.seat.queue_progress[i].terminal = advance.terminal
+                    s.seat.queue_progress[i].sent = false
+                }
+            }
+        }
+        if !found {
+            list.push(
+                mut s.seat.queue_progress,
+                WireQueueProgress(handle: handle, terminal: advance.terminal, sent: false),
+            )
+        }
+    }
+}
+
+// Once a claim installs, its parked progress follows its QueueReady in a Round at the newest
+// staged version, whose images already include the parked terminal.
+fn wire_unpark_progress[G: send](mut s: WireSession[G], mut work: WireWork) -> Result[(), u16] {
+    if list.len(s.seat.queue_parked) == 0u64 {
+        return Ok(())
+    }
+    let mut ready: List[QueueAdvance] = list.new()
+    let mut kept: List[QueueAdvance] = list.new()
+    for take advance in replace(mut s.seat.queue_parked, list.new()) {
+        let mut placed = take advance
+        placed.handle = wire_progress_handle(work.state.retained, placed)
+        if option.is_some(placed.handle) {
+            list.push(mut ready, take placed)
+        } else {
+            list.push(mut kept, take placed)
+        }
+    }
+    s.seat.queue_parked = take kept
+    if list.len(ready) == 0u64 {
+        return Ok(())
+    }
+    let mut content = empty_owe_content()
+    content.progress = take ready
+    let at = s.seat.progress_at
+    wire_update(
+        mut s,
+        mut work,
+        Update(
+            version: at,
+            content: Some(Owe(session: 0u64, version: at, body: Content(take content))),
+            outcomes: list.new(),
+            exact: false,
+            reader_age: None,
+            slot: None,
+        ),
+    )
+}
+
+fn wire_take_round[G: send](mut s: WireSession[G], take due: List[u32]) -> Option[Round] {
+    let mut advances: List[(u64, Option[u64])] = list.new()
+    for i in 0 .. list.len(s.seat.queue_progress) {
+        if !s.seat.queue_progress[i].sent {
+            s.seat.queue_progress[i].sent = true
+            list.push(
+                mut advances,
+                (s.seat.queue_progress[i].handle, s.seat.queue_progress[i].terminal),
+            )
+        }
+    }
+    if list.len(advances) == 0u64 {
+        return None
+    }
+    Some(Round(advances: take advances, due: take due))
+}
+
+fn wire_progress_unsent[G: send](mut s: WireSession[G]) {
+    for i in 0 .. list.len(s.seat.queue_progress) {
+        s.seat.queue_progress[i].sent = false
+    }
 }
 
 fn wire_answer[G: send](

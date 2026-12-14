@@ -20,6 +20,7 @@ fn group_answers(
                     outcomes: list.new(),
                     relay: list.new(),
                     queued: take deliveries,
+                    progress: list.new(),
                 )
             },
             Some(take only) => {
@@ -43,6 +44,7 @@ fn group_answers_slow(
         outcomes: list.with_capacity(group_recipients(busy, group)),
         relay: list.new(),
         queued: list.new(),
+        progress: list.new(),
     )
     for take answer in group {
         let stream = match take answer {

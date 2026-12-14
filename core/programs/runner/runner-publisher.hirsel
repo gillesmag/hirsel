@@ -381,14 +381,26 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](
             },
             Released(take rel) => {
                 let Release(version: v, snapshot: take snap, owed: take answers) = take rel
-                collect_queue_answers(mut queued, mut waiting, mut relay, take answers)
+                collect_queue_answers(
+                    mut queued,
+                    mut waiting,
+                    mut relay,
+                    mut b.subs.progress,
+                    take answers,
+                )
                 let mut newest = take snap
                 let mut newest_at = v
                 loop {
                     match channel.try_receive(from) {
                         Ok(Command(Released(take more))) => {
                             let Release(version: mv, snapshot: take ms, owed: take ma) = take more
-                            collect_queue_answers(mut queued, mut waiting, mut relay, take ma)
+                            collect_queue_answers(
+                                mut queued,
+                                mut waiting,
+                                mut relay,
+                                mut b.subs.progress,
+                                take ma,
+                            )
                             if let Some(_) = mv {
                                 newest = take ms
                                 newest_at = mv
@@ -785,7 +797,7 @@ fn publish_event_boundary[G: send, H: shareable + inert + send](
     ) = box.unbox(take boxed)
     let at = store.version(committed)
     let mut queued: List[QueueDelivery] = list.new()
-    collect_queue_answers(mut queued, mut waiting, mut relay, take answers)
+    collect_queue_answers(mut queued, mut waiting, mut relay, mut b.subs.progress, take answers)
     b.newest = Some(take committed)
     let mut fenced = Fenced(sessions: map.new())
     let mut owes = round(mut b, mut fenced)
@@ -834,6 +846,7 @@ fn collect_answers(
         outcomes: take outcomes,
         relay: take done,
         queued: take rows,
+        ..,
     ) = take owed
     keep_owed(mut waiting, take spans, take outcomes)
     for take answer in done {
@@ -862,13 +875,27 @@ fn collect_answers(
     take rows
 }
 
+// A delivery's issued position is its queue's terminal in the round that carries it.
 fn collect_queue_answers(
     mut queued: List[QueueDelivery],
     mut waiting: List[Replies],
     mut relay: List[Option[RelayTell]],
+    mut progress: QueueBook,
     take answers: Owed,
 ) {
-    for take row in collect_answers(mut waiting, mut relay, take answers) {
+    let mut owed = take answers
+    for take note in replace(mut owed.progress, list.new()) {
+        progress_note(mut progress, take note)
+    }
+    for take row in collect_answers(mut waiting, mut relay, take owed) {
+        if let Numbered(issue) = row.position {
+            let (owner, position) = store.queue_issue_position(issue)
+            let queue = match view row.cross {
+                Some(meta) => Some(meta.queue_id),
+                None => None,
+            }
+            progress_advance(mut progress, take owner, Some(position), queue)
+        }
         list.push(mut queued, take row)
     }
 }
@@ -1222,7 +1249,28 @@ fn settle_retiring_cross(
             take empty
         }
         let old = take_joiner_ends(mut joined[i])
+        let mut sent: List[QueueAdvance] = list.new()
+        let served = cross_port_row(joined[i].to)
+        let number = progress_number(
+            subs.progress,
+            match joined[i].identity {
+                Some(id) => Some(latest.read(id).number),
+                None => None,
+            },
+            served,
+        )
+        if number != 0u64 {
+            if let Content(mut content) = next.body {
+                let untaken = progress_untaken(subs.progress, number, who, option.is_some(served))
+                if list.len(untaken) != 0u64 {
+                    content.progress = clone(untaken)
+                    content.due = due_subs(subs, who)
+                    sent = take untaken
+                }
+            }
+        }
         if joiner_is_reset(joined[i]) || owe_is_reset(next) || !owe_frame_fits(next) {
+            sent = list.new()
             let failed = owe_read_failed(next) || joiner_read_failed(joined[i])
             let gap = gap_owe(next) || gap_waiting(joined[i])
             let mut reset = reset_with(gap, failed, rejoined_over(next, joined[i]))
@@ -1253,7 +1301,8 @@ fn settle_retiring_cross(
             ) => (
                 list.len(content.rows) > 0u64
                     || list.len(content.groups) > 0u64
-                    || list.len(content.ended) > 0u64,
+                    || list.len(content.ended) > 0u64
+                    || list.len(content.progress) > 0u64,
                 list.len(owe_completes(content)),
             ),
         }
@@ -1298,6 +1347,9 @@ fn settle_retiring_cross(
         }
         match take offered {
             Took => {
+                if list.len(sent) != 0u64 {
+                    progress_taken(mut subs.progress, number, who, sent)
+                }
                 if terminal {
                     leaving(subs, who)
                     forget(mut subs, mut joined, who)

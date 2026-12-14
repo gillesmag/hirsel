@@ -153,7 +153,9 @@ type Subscriptions {
     views: SeatTable[Arc[ViewKey], u64],
     indexed: SeatTable[u64, Box[SharedView]],
     root: Option[Box[Route]],
-    serial: u64
+    serial: u64,
+    // Queue progress by session, kept while the session is not joined.
+    progress: QueueBook
 }
 
 fn subscriptions() -> Subscriptions {
@@ -163,6 +165,7 @@ fn subscriptions() -> Subscriptions {
         indexed: seat_table(),
         root: None,
         serial: 0u64,
+        progress: queue_book(),
     )
 }
 
@@ -1333,7 +1336,8 @@ fn append_round_group(
 fn owe_frame_fits(out: Owe) -> bool {
     match out.body {
         Content(content) => {
-            int.saturating_add(BATCH_HEADER_BYTES, content.group_bytes) <= content.frame_limit
+            int.saturating_add(BATCH_HEADER_BYTES + owe_round_bytes(content), content.group_bytes)
+                <= content.frame_limit
         },
         Reset(_) => true,
     }

@@ -907,6 +907,8 @@ fn retired_session(c: Clock, r: Random, tasks: Tasks, end: u64) -> bool waits {
                 ended: list.new(),
                 group_bytes: 0u64,
                 frame_limit: 18446744073709551615u64,
+                progress: list.new(),
+                due: list.new(),
             )),
         )
         if let Error(

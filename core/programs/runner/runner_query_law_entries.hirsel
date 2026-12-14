@@ -9,6 +9,8 @@ fn owe_content_view(o: Owe) -> OweContent {
             ended: clone(content.ended),
             group_bytes: content.group_bytes,
             frame_limit: content.frame_limit,
+            progress: clone(content.progress),
+            due: clone(content.due),
         ),
         Reset(_) => empty_owe_content(),
     }

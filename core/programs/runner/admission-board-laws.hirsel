@@ -54,6 +54,8 @@ pub fn law_repair_coalesced(tasks: Tasks, c: Clock, r: Random) -> bool {
                 ended: list.new(),
                 group_bytes: 0u64,
                 frame_limit: 18446744073709551615u64,
+                progress: list.new(),
+                due: list.new(),
             )),
         )
         if let Error(

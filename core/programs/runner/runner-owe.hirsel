@@ -17,7 +17,186 @@ type OweContent: send {
     groups: List[OwedGroup],
     ended: List[TerminalUpdate],
     group_bytes: u64,
-    frame_limit: u64
+    frame_limit: u64,
+    progress: List[QueueAdvance],
+    due: List[u32]
+}
+
+// One queue's highest terminal position in the round's images. A local session names the
+// queue by its owner, a served one by its queue id; the session names its handle.
+type QueueAdvance: send {
+    owner: Option[store.QueueOwner],
+    queue: Option[u64],
+    handle: Option[u64],
+    terminal: Option[u64]
+}
+
+// A session's progress on one owned queue; `taken_by` is the joiner that last took it.
+type QueueMark: send {
+    owner: store.QueueOwner,
+    queue: Option[u64],
+    terminal: Option[u64],
+    taken_by: u64
+}
+
+// Each session's queue marks by owner number, and the owner number of each served row.
+type QueueBook: send {
+    marks: Map[u64, List[QueueMark]],
+    rows: Map[u64, u64]
+}
+
+fn queue_book() -> QueueBook {
+    QueueBook(marks: map.new(), rows: map.new())
+}
+
+fn round_bytes(advances: u64, terminals: u64, due: u64) -> u64 {
+    ROUND_HEADER_BYTES
+        + ROUND_ADVANCE_BYTES * advances
+        + ROUND_TERMINAL_BYTES * terminals
+        + ROUND_DUE_BYTES * due
+}
+
+fn owe_round_bytes(content: OweContent) -> u64 {
+    if list.len(content.progress) == 0u64 {
+        return 0u64
+    }
+    let mut terminals = 0u64
+    for advance in content.progress {
+        if option.is_some(advance.terminal) {
+            terminals += 1u64
+        }
+    }
+    round_bytes(list.len(content.progress), terminals, list.len(content.due))
+}
+
+fn terminal_after(next: Option[u64], held: Option[u64]) -> bool {
+    match (next, held) {
+        (Some(n), Some(h)) => n > h,
+        (Some(_), None) => true,
+        _ => false,
+    }
+}
+
+fn progress_note(mut book: QueueBook, take note: QueueProgress) {
+    match take note {
+        Seed(take owner, terminal, cross) => {
+            let queue = match cross {
+                Some((row, queue)) => {
+                    map.insert(mut book.rows, row, store.queue_owner_claim(owner))
+                    Some(queue)
+                },
+                None => None,
+            }
+            progress_advance(mut book, take owner, terminal, queue)
+        },
+        Forget(owner) => {
+            let number = store.queue_owner_claim(owner)
+            let Some(take held) = map.remove(mut book.marks, number) else {
+                return
+            }
+            let mut marks = take held
+            list.retain(
+                mut marks,
+                scoped fn(mark: QueueMark) -> bool {
+                    mark.owner != owner
+                },
+            )
+            if list.len(marks) != 0u64 {
+                map.insert(mut book.marks, number, take marks)
+                return
+            }
+            let mut rows: List[u64] = list.new()
+            for (row, of) in book.rows {
+                if of == number {
+                    list.push(mut rows, row)
+                }
+            }
+            for row in rows {
+                let _ = map.remove(mut book.rows, row)
+            }
+        },
+    }
+}
+
+fn progress_advance(
+    mut book: QueueBook,
+    take owner: store.QueueOwner,
+    terminal: Option[u64],
+    queue: Option[u64],
+) {
+    let number = store.queue_owner_claim(owner)
+    let mut marks = match map.remove(mut book.marks, number) {
+        Some(take held) => take held,
+        None => list.with_capacity(1u64),
+    }
+    let mut found = false
+    for i in 0 .. list.len(marks) {
+        if marks[i].owner == owner {
+            found = true
+            if option.is_some(queue) {
+                marks[i].queue = queue
+            }
+            if terminal_after(terminal, marks[i].terminal) {
+                marks[i].terminal = terminal
+                marks[i].taken_by = 0u64
+            }
+        }
+    }
+    if !found {
+        list.push(
+            mut marks,
+            QueueMark(owner: take owner, queue: queue, terminal: terminal, taken_by: 0u64),
+        )
+    }
+    map.insert(mut book.marks, number, take marks)
+}
+
+// A served session knows its queues by id, so a mark it cannot name yet waits for its seed.
+fn progress_untaken(book: QueueBook, number: u64, who: u64, served: bool) -> List[QueueAdvance] {
+    let mut out: List[QueueAdvance] = list.new()
+    if let Some(marks) = map.get(book.marks, number) {
+        for mark in marks {
+            if mark.taken_by != who && (!served || option.is_some(mark.queue)) {
+                list.push(
+                    mut out,
+                    QueueAdvance(
+                        owner: Some(clone(mark.owner)),
+                        queue: mark.queue,
+                        handle: None,
+                        terminal: mark.terminal,
+                    ),
+                )
+            }
+        }
+    }
+    take out
+}
+
+fn progress_taken(mut book: QueueBook, number: u64, who: u64, sent: List[QueueAdvance]) {
+    let Some(take held) = map.remove(mut book.marks, number) else {
+        return
+    }
+    let mut marks = take held
+    for i in 0 .. list.len(marks) {
+        for advance in sent {
+            let same = match view advance.owner {
+                Some(owner) => owner == marks[i].owner,
+                None => false,
+            }
+            if same && advance.terminal == marks[i].terminal {
+                marks[i].taken_by = who
+            }
+        }
+    }
+    map.insert(mut book.marks, number, take marks)
+}
+
+fn progress_number(book: QueueBook, identity: Option[u64], row: Option[u64]) -> u64 {
+    match (identity, row) {
+        (Some(number), _) => number,
+        (None, Some(row)) => option.unwrap_or(option.copied(map.get(book.rows, row)), 0u64),
+        _ => 0u64,
+    }
 }
 
 type OweReset: send {
@@ -72,6 +251,8 @@ fn empty_owe_content() -> OweContent {
         ended: list.new(),
         group_bytes: 0u64,
         frame_limit: 18446744073709551615u64,
+        progress: list.new(),
+        due: list.new(),
     )
 }
 
@@ -239,6 +420,8 @@ fn merge_owe(mut into: Owe, take from: Owe) {
                     ended: take add_ended,
                     group_bytes: add_group_bytes,
                     frame_limit: add_frame_limit,
+                    progress: take add_progress,
+                    due: take add_due,
                 ) = take add0
                 let has_content = list.len(add_rows) != 0u64 || list.len(add_groups) != 0u64
                 let already_has_content = list.len(content.rows) != 0u64
@@ -261,6 +444,12 @@ fn merge_owe(mut into: Owe, take from: Owe) {
                 }
                 for take e in take add_ended {
                     list.push(mut content.ended, take e)
+                }
+                for take advance in take add_progress {
+                    list.push(mut content.progress, take advance)
+                }
+                for sub in add_due {
+                    list.push(mut content.due, sub)
                 }
                 Content(take content)
             },

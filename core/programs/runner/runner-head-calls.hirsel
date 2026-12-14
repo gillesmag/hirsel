@@ -656,6 +656,11 @@ fn publish_release[G: send, H: shareable + inert + send](
     if list.len(ready.owed.queued) != 0u64 {
         let _ = pre_issue_queue_deliveries(mut hd.db, mut hd.ports, mut ready.owed.queued)
     }
+    if list.len(hd.held) == 0u64 {
+        for take owner in replace(mut hd.ports.forgotten, list.new()) {
+            list.push(mut ready.owed.progress, Forget(take owner))
+        }
+    }
     if let Error(_) = send_input(hd.out, Released(take ready)) {
         hd.cut = true
     } else if let Some(at) = version {

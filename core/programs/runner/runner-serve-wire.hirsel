@@ -1241,6 +1241,9 @@ fn wire_take_updates[C: send](mut st: WireRow[C], mut updates: List[Update]) {
         mut updates,
         mut st.turn.deferred.held,
     )
+    for i in 0 .. list.len(updates) {
+        wire_resolve_progress(st.work.state.retained, mut updates[i])
+    }
     if wakes != 0u64 {
         let _ = wire_owner_step(mut st, WDrained)
     }
@@ -1526,6 +1529,9 @@ fn wire_service_in_generation[G: send](
         progress: None,
         taken: None,
         completes: 0u64,
+        queue_progress: list.new(),
+        queue_parked: list.new(),
+        progress_at: 0u64,
     )
     let context = WireSession(
         room_link: None,

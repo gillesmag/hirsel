@@ -135,6 +135,10 @@ pub fn queue_owner_epoch(owner: QueueOwner) -> u64 {
     owner.epoch
 }
 
+pub fn queue_owner_claim(owner: QueueOwner) -> u64 {
+    owner.claim
+}
+
 fn queue_owner(
     db: Db,
     stream: Bytes,

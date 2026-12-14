@@ -46,6 +46,7 @@ type HeadPorts: send {
     cross_queues: Map[u64, (u64, store.QueueOwner)],
     cross_issues: Map[(u64, u64), store.QueueIssue],
     settle_for_fork: Option[SettleForkFn],
+    forgotten: List[store.QueueOwner],
 }
 
 fn head_ports() -> HeadPorts {
@@ -64,6 +65,7 @@ fn head_ports() -> HeadPorts {
         cross_queues: map.new(),
         cross_issues: map.new(),
         settle_for_fork: None,
+        forgotten: list.new(),
     )
 }
 
@@ -111,11 +113,24 @@ type Owed: send {
     spans: List[Span],
     outcomes: List[DeliveryRow],
     relay: List[RelayDone],
-    queued: List[QueueDelivery]
+    queued: List[QueueDelivery],
+    progress: List[QueueProgress]
 }
 
+// A claim's terminal prefix, released at or after the claim's cut, or a departed owner. A
+// served claim also names its row and its queue id there.
+type QueueProgress: send =
+    Seed(store.QueueOwner, Option[u64], Option[(u64, u64)])
+    | Forget(store.QueueOwner)
+
 fn no_owed() -> Owed {
-    Owed(spans: list.new(), outcomes: list.new(), relay: list.new(), queued: list.new())
+    Owed(
+        spans: list.new(),
+        outcomes: list.new(),
+        relay: list.new(),
+        queued: list.new(),
+        progress: list.new(),
+    )
 }
 
 fn owed_rows(owed: Owed) -> u64 {
@@ -520,6 +535,7 @@ fn reclaim_queue_claims_with_ports(
     }
     for name in departed {
         let retired = option.unwrap(map.remove(mut ports.queue_claims, name))
+        list.push(mut ports.forgotten, clone(retired.owner))
         latest.publish(retired.watch, arc.new(false))
         let _ = port_try(retired.wake, wire_event(CreditWake))
         if let Some((row_id, queue_id, to_serve)) = view retired.cross {
@@ -704,6 +720,7 @@ fn claim_cross_ordered_queue[G: send, H: shareable + inert + send](
         if let Some(take previous) = map.remove(mut hd.ports.queue_claims, key) {
             if previous.owner != owner {
                 fenced_previous = true
+                list.push(mut hd.ports.forgotten, clone(previous.owner))
                 latest.publish(previous.watch, arc.new(false))
                 let _ = port_try(previous.wake, wire_event(CreditWake))
                 let fence_epoch = match hd.ports.posted_watermark {
@@ -747,7 +764,14 @@ fn claim_cross_ordered_queue[G: send, H: shareable + inert + send](
             ),
         )
     }
+    let seed = match view ready {
+        QueueReady(owner, _, q) => Some(Seed(clone(owner), q, Some((row_id, queue_id)))),
+        _ => None,
+    }
     let _ = conn.send(to_serve, CrossQueueClaimed(row_id, stream, epoch, queue_id, take ready))
+    if let Some(take first) = take seed {
+        seed_queue_progress(mut hd, take first)?
+    }
     Ok(())
 }
 
@@ -847,6 +871,7 @@ fn claim_ordered_queue[G: send, H: shareable + inert + send](
         let key = result.unwrap(store.stream_key_bytes(claim.name))
         if let Some(take previous) = map.remove(mut hd.ports.queue_claims, key) {
             if previous.owner != owner {
+                list.push(mut hd.ports.forgotten, clone(previous.owner))
                 latest.publish(previous.watch, arc.new(false))
                 let _ = port_try(previous.wake, wire_event(CreditWake))
                 if let Some(mut w) = hd.ports.posted_watermark {
@@ -875,8 +900,33 @@ fn claim_ordered_queue[G: send, H: shareable + inert + send](
             ),
         )
     }
+    let seed = match view ready {
+        QueueReady(owner, _, q) => Some(Seed(clone(owner), q, None)),
+        _ => None,
+    }
     // try_send-drop-ok: each resume has a fresh reply slot; lease cleanup runs on departure
     let _ = channel.try_send(claim.to, take ready)
+    if let Some(take first) = take seed {
+        seed_queue_progress(mut hd, take first)?
+    }
+    Ok(())
+}
+
+// The seed rides a release at the current base, behind every held release, so the image it
+// reaches includes each decision in the claim's prefix.
+fn seed_queue_progress[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    take seed: QueueProgress,
+) -> Result[(), store.Error] waits {
+    fund_publisher(mut hd)?
+    let mut owed = no_owed()
+    list.push(mut owed.progress, take seed)
+    let release = durable_release(publisher_base(hd.db, hd.publish_images), take owed)
+    if list.len(hd.held) != 0u64 {
+        list.push(mut hd.held, Loose(take release))
+    } else {
+        publish_release(mut hd, take release)
+    }
     Ok(())
 }
 

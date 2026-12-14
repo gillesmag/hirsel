@@ -553,6 +553,13 @@ type CrossOweContentPayload: codec + send {
     ended: List[CrossTerminalPayload],
     group_bytes: u64,
     frame_limit: u64,
+    progress: List[CrossQueueAdvance],
+    due: List[u32],
+}
+
+type CrossQueueAdvance: codec + send {
+    queue: u64,
+    terminal: Option[u64],
 }
 
 type CrossOweResetPayload: codec + send {
@@ -903,7 +910,18 @@ fn encode_cross_owe(take o: Owe) -> CrossOwePayload {
                 ended: take ended,
                 group_bytes,
                 frame_limit,
+                progress: take progress,
+                due: take due,
             ) = take c
+            let mut out_progress: List[CrossQueueAdvance] = list.with_capacity(list.len(progress))
+            for advance in progress {
+                if let Some(queue) = advance.queue {
+                    list.push(
+                        mut out_progress,
+                        CrossQueueAdvance(queue, terminal: advance.terminal),
+                    )
+                }
+            }
             let mut out_gens: List[CrossGenPair] = list.with_capacity(list.len(generations))
             for (sub, generation) in generations {
                 list.push(mut out_gens, CrossGenPair(sub, generation))
@@ -938,6 +956,8 @@ fn encode_cross_owe(take o: Owe) -> CrossOwePayload {
                 ended: take out_ended,
                 group_bytes,
                 frame_limit,
+                progress: take out_progress,
+                due: take due,
             ))
         },
         Reset(OweReset(reasons, over, reader_age_ms)) => {
@@ -962,7 +982,21 @@ fn decode_cross_owe(take o: CrossOwePayload) -> Owe {
                 ended: take ended,
                 group_bytes,
                 frame_limit,
+                progress: take progress,
+                due: take due,
             ) = take c
+            let mut out_progress: List[QueueAdvance] = list.with_capacity(list.len(progress))
+            for advance in progress {
+                list.push(
+                    mut out_progress,
+                    QueueAdvance(
+                        owner: None,
+                        queue: Some(advance.queue),
+                        handle: None,
+                        terminal: advance.terminal,
+                    ),
+                )
+            }
             let mut out_gens: List[(u32, u64)] = list.with_capacity(list.len(generations))
             for gp in generations {
                 list.push(mut out_gens, (gp.sub, gp.generation))
@@ -997,6 +1031,8 @@ fn decode_cross_owe(take o: CrossOwePayload) -> Owe {
                 ended: take out_ended,
                 group_bytes,
                 frame_limit,
+                progress: take out_progress,
+                due: take due,
             ))
         },
         CrossReset(CrossOweResetPayload(reasons, over, reader_age_ms)) => {

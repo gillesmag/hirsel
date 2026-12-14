@@ -487,6 +487,8 @@ fn terminal_room_capacity(
             ended: take ended,
             group_bytes: 0u64,
             frame_limit: 18446744073709551615u64,
+            progress: list.new(),
+            due: list.new(),
         )),
     )
     let _ = result
