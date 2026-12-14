@@ -637,6 +637,23 @@ fn wire_cross_queue_checked(
     Ok(None)
 }
 
+// Rows arrive sorted by position. A queue's replies leave in position order, so once one of
+// its rows is held for the Head's check, every later row of that queue in the take waits too.
+// Without this, a row stamped under an older fence epoch falls back while its successor
+// leaves, and the client sees `Decided` for a position past its settled successor.
+fn cross_fast_gate(mut held: List[u64], handle: Option[u64], raw: u8) -> u8 {
+    let Some(h) = handle else {
+        return raw
+    }
+    if list.contains(held, h) {
+        return 0u8
+    }
+    if raw != 1u8 {
+        list.push(mut held, h)
+    }
+    raw
+}
+
 fn wire_ordered_handoff[G: send](
     s: WireSession[G],
     mut work: WireWork,
@@ -687,11 +704,12 @@ fn wire_ordered_handoff[G: send](
         }
         let mut checked: List[QueueHandoff] = list.new()
         let mut fallback: List[QueueStaged] = list.new()
+        let mut held: List[u64] = list.new()
         for take row in rows {
             let send_id = row.credit.sequence
             let pre = option.copied(map.get(wire.cross_pre, send_id))
             let handle_opt = option.copied(map.get(wire.handles, send_id))
-            let fast = match (pre, handle_opt) {
+            let raw = match (pre, handle_opt) {
                 (
                     Some((qid, status, fence_ep)),
                     Some(h),
@@ -707,6 +725,7 @@ fn wire_ordered_handoff[G: send](
                 (Some((_, status, _)), _) if status == CROSS_PRE_REVOKED => 2u8,
                 _ => 0u8,
             }
+            let fast = cross_fast_gate(mut held, handle_opt, raw)
             if fast == 1u8 {
                 if let Some(h) = handle_opt {
                     if let Some((_, pos)) = queue_port_get(wire.port, send_id) {

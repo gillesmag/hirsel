@@ -516,3 +516,40 @@ fn w3_1_cross_batch_preserves_call_session(
     }
     Ok(())
 }
+
+// Fast-path replies of one queue leave as a prefix of its rows in the take: a row held for
+// the Head's check (fence epoch moved, not yet issued, revoked) holds every later row of its
+// queue. Every raw classification of six rows over two interleaved queues is tried.
+@test
+fn cross_fast_rows_leave_as_a_queue_prefix() -> Result[(), String] {
+    let handles = [5u64, 9u64, 5u64, 5u64, 9u64, 5u64]
+    let mut code = 0u64
+    while code < 729u64 {
+        let mut held: List[u64] = list.new()
+        let mut stopped: List[u64] = list.new()
+        let mut digits = code
+        for i in 0u64 .. 6u64 {
+            let raw: u8 = int.narrow(digits % 3u64)
+            digits = digits / 3u64
+            let h = handles[i]
+            let fast = cross_fast_gate(mut held, Some(h), raw)
+            let after_hold = list.contains(stopped, h)
+            if fast == 1u8 && after_hold {
+                return Error("a queue reply left past a held predecessor")
+            }
+            if fast != raw && !after_hold {
+                return Error("a reply was held with no held predecessor")
+            }
+            if fast != 1u8 && !after_hold {
+                list.push(mut stopped, h)
+            }
+        }
+        code += 1u64
+    }
+    // A row stamped under the previous fence epoch falls back; its successor must wait.
+    let mut held: List[u64] = list.new()
+    assert(cross_fast_gate(mut held, Some(5u64), 0u8) == 0u8)
+    assert(cross_fast_gate(mut held, Some(5u64), 1u8) == 0u8)
+    assert(cross_fast_gate(mut held, Some(9u64), 1u8) == 1u8)
+    Ok(())
+}
