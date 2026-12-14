@@ -16,6 +16,8 @@
 //! unit operations and helper replay are not built.
 #[path = "unit_memory.rs"]
 pub mod memory;
+#[path = "units_note.rs"]
+mod note;
 #[cfg(feature = "testing")]
 #[path = "units_observe.rs"]
 pub(crate) mod observe;
@@ -761,8 +763,7 @@ fn enqueue(p: &Pool, u: &Unit) {
         crate::unit::wake_key(u.key());
         return;
     }
-    #[cfg(feature = "testing")]
-    observe::queued(u);
+    note::queued(u);
     if let Some(shard_ix) = u.dedicated_slot(p) {
         p.enqueue_dedicated(shard_ix, UnitPointer(u));
         return;
@@ -859,6 +860,7 @@ unsafe fn run_unit(p: &Pool, ix: usize, up: UnitPointer<Unit>, host: &mut *mut u
             std::process::abort();
         }
         u.record_worker(ix);
+        note::running(u);
         let (stack, job, stackful) = match u.take_dispatch() {
             Dispatch::Suspended(stack) => (stack, None, true),
             dispatch => match start_turn(p, ix, u) {
@@ -916,6 +918,7 @@ unsafe fn run_unit(p: &Pool, ix: usize, up: UnitPointer<Unit>, host: &mut *mut u
             After::Run if u.execution().is_ended() => After::Done(0),
             other => other,
         };
+        note::left(u, &after);
         if matches!(after, After::Done(_) | After::Vacate(_))
             && let Some(call) = u.take_charged_call()
         {
@@ -952,8 +955,7 @@ unsafe fn run_unit(p: &Pool, ix: usize, up: UnitPointer<Unit>, host: &mut *mut u
                 retire(p, up);
             }
             After::Yield => {
-                #[cfg(feature = "testing")]
-                observe::queued(u);
+                note::queued(u);
                 u.state().swap(QUEUED, Ordering::SeqCst);
                 let _ = push_unit(p, None, up);
             }
@@ -967,8 +969,7 @@ unsafe fn run_unit(p: &Pool, ix: usize, up: UnitPointer<Unit>, host: &mut *mut u
                 {
                     // Woken while it ran: run it again.
                     bump_host(S_NOTIFIED_REQUEUE);
-                    #[cfg(feature = "testing")]
-                    observe::queued(u);
+                    note::queued(u);
                     u.state().swap(QUEUED, Ordering::SeqCst);
                     let _ = push_unit(p, Some(ix), up);
                 }

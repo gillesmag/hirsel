@@ -1,5 +1,5 @@
 PRAGMA application_id = 0x48505246;
-PRAGMA user_version = 6;
+PRAGMA user_version = 7;
 
 CREATE TABLE run_meta (
     key TEXT PRIMARY KEY,
@@ -350,3 +350,138 @@ UNION ALL
 SELECT id, task_id, id, 0, task_id, state, wait_reason, object_id, source_task_id,
        start_ns, NULL, boundary
 FROM episodes WHERE end_ns IS NULL;
+
+CREATE TABLE stage_interval (
+    id INTEGER PRIMARY KEY,
+    stage TEXT NOT NULL,
+    entity_kind TEXT NOT NULL,
+    entity_id ANY NOT NULL,
+    begin_tid INTEGER,
+    end_tid INTEGER,
+    start_ns ANY,
+    end_ns ANY,
+    duration_ns ANY,
+    width ANY NOT NULL,
+    bytes ANY NOT NULL,
+    reason TEXT CHECK (reason IN ('commit', 'rollback', 'refused', 'abandoned')),
+    boundary TEXT CHECK (boundary IN ('open', 'reopened', 'missing_begin')),
+    CHECK ((boundary IS NULL) = (duration_ns IS NOT NULL))
+) STRICT;
+CREATE INDEX stage_interval_by_entity ON stage_interval(entity_kind, entity_id, stage);
+
+CREATE TABLE entity_link (
+    member_kind TEXT NOT NULL,
+    member_id ANY NOT NULL,
+    container_kind TEXT NOT NULL,
+    container_id ANY NOT NULL,
+    ts_ns ANY NOT NULL,
+    PRIMARY KEY (member_kind, member_id, container_kind, container_id)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX entity_link_by_container ON entity_link(container_kind, container_id);
+
+CREATE TABLE unit_state_slice (
+    id INTEGER PRIMARY KEY,
+    unit_id ANY NOT NULL,
+    tid INTEGER NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('running', 'runnable', 'blocked', 'idle')),
+    cause TEXT,
+    pending ANY NOT NULL,
+    start_ns ANY NOT NULL,
+    end_ns ANY,
+    duration_ns ANY
+) STRICT;
+
+CREATE TABLE runtime_counter (
+    id INTEGER PRIMARY KEY,
+    tid INTEGER NOT NULL,
+    ts_ns ANY NOT NULL,
+    counter TEXT NOT NULL,
+    entity_kind TEXT NOT NULL,
+    entity_id ANY NOT NULL,
+    value ANY NOT NULL
+) STRICT;
+
+CREATE TABLE runtime_gap (
+    id INTEGER PRIMARY KEY,
+    tid INTEGER NOT NULL,
+    cause TEXT NOT NULL CHECK (cause IN ('lost', 'omitted')),
+    count ANY NOT NULL,
+    first_ns ANY NOT NULL,
+    last_ns ANY NOT NULL
+) STRICT;
+
+CREATE TABLE stage_busy (
+    stage TEXT PRIMARY KEY,
+    busy_ns ANY NOT NULL,
+    intervals INTEGER NOT NULL,
+    items ANY NOT NULL,
+    bytes ANY NOT NULL
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE request_stage_span (
+    id INTEGER PRIMARY KEY,
+    request_id ANY NOT NULL,
+    stage TEXT NOT NULL,
+    interval_id INTEGER REFERENCES stage_interval,
+    start_ns ANY NOT NULL,
+    end_ns ANY NOT NULL,
+    duration_ns ANY NOT NULL
+) STRICT;
+
+CREATE VIEW stage_limit AS
+SELECT stage, busy_ns, intervals, items, bytes,
+       busy_ns * 1.0 / nullif((SELECT value FROM run_meta WHERE key = 'join_window_ns'), 0) AS occupancy,
+       busy_ns * 1.0 / nullif(items, 0) AS per_item_ns,
+       busy_ns * 1.0 / intervals AS per_interval_ns,
+       row_number() OVER (ORDER BY busy_ns DESC, stage) AS rank
+FROM stage_busy WHERE stage <> 'request';
+
+CREATE VIEW request_latency AS
+SELECT entity_id AS request_id, start_ns, end_ns, duration_ns,
+       row_number() OVER (ORDER BY duration_ns, entity_id) AS rank,
+       count(*) OVER () AS requests
+FROM stage_interval
+WHERE stage = 'request' AND entity_kind = 'request' AND boundary IS NULL;
+
+CREATE VIEW tail_stage AS
+WITH threshold AS (
+    SELECT duration_ns FROM request_latency WHERE rank = (99 * requests + 99) / 100
+), tail AS (
+    SELECT request_id FROM request_latency WHERE duration_ns >= (SELECT duration_ns FROM threshold)
+)
+SELECT s.stage, sum(s.duration_ns) AS ns,
+       sum(s.duration_ns) * 1.0 / (SELECT sum(duration_ns) FROM request_stage_span
+                                   WHERE request_id IN (SELECT request_id FROM tail)) AS share,
+       (SELECT count(*) FROM tail) AS requests,
+       row_number() OVER (ORDER BY sum(s.duration_ns) DESC, s.stage) AS rank
+FROM request_stage_span s WHERE s.request_id IN (SELECT request_id FROM tail)
+GROUP BY s.stage;
+
+CREATE VIEW unit_state_breakdown AS
+SELECT unit_id, state, cause, count(*) AS slices, sum(duration_ns) AS ns,
+       sum(CASE WHEN pending > 0 THEN duration_ns ELSE 0 END) AS pending_ns,
+       sum(end_ns IS NULL) AS open_slices
+FROM unit_state_slice GROUP BY unit_id, state, cause;
+
+CREATE VIEW counter_rate AS
+SELECT counter, sum(value) AS total,
+       sum(value) * 1e9 / nullif((SELECT value FROM run_meta WHERE key = 'join_window_ns'), 0) AS per_s,
+       sum(value) * 1.0 / nullif((SELECT count(*) FROM request_latency), 0) AS per_request
+FROM runtime_counter GROUP BY counter;
+
+CREATE VIEW loss_ledger AS
+SELECT 'writer' AS source, cause, tid, sum(count) AS count, min(first_ns) AS first_ns, max(last_ns) AS last_ns
+FROM runtime_gap GROUP BY cause, tid
+UNION ALL
+SELECT 'interval', boundary, coalesce(begin_tid, end_tid), count(*),
+       min(coalesce(start_ns, end_ns)), max(coalesce(end_ns, start_ns))
+FROM stage_interval WHERE boundary IS NOT NULL GROUP BY boundary, coalesce(begin_tid, end_tid)
+UNION ALL
+SELECT 'unit', 'open', tid, count(*), min(start_ns), max(start_ns)
+FROM unit_state_slice WHERE end_ns IS NULL GROUP BY tid
+UNION ALL
+SELECT 'footer', 'unlocated', NULL,
+       (SELECT coalesce(sum(lost), 0) FROM runtime_loss_footer)
+         - (SELECT coalesce(sum(count), 0) FROM runtime_gap), NULL, NULL
+WHERE (SELECT coalesce(sum(lost), 0) FROM runtime_loss_footer)
+         > (SELECT coalesce(sum(count), 0) FROM runtime_gap);

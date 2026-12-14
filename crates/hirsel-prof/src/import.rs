@@ -875,9 +875,9 @@ mod tests {
     fn runtime_observation_refuses_unassigned_kind() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("runtime.observations");
-        let mut wire = b"HIRSOBS3".to_vec();
-        // Both frames have no words or bytes. Kind 24 is unassigned; 65,534 is END.
-        for kind in [24u16, 65_534] {
+        let mut wire = b"HIRSOBS4".to_vec();
+        // Both frames have no words or bytes. Kind 29 is unassigned; 65,534 is END.
+        for kind in [29u16, 65_534] {
             let mut header = [0; 20];
             header[12..14].copy_from_slice(&kind.to_le_bytes());
             wire.extend_from_slice(&header);
@@ -889,7 +889,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             error.to_string(),
-            "unassigned runtime observation kind 24 in HIRSOBS3"
+            "unassigned runtime observation kind 29 in HIRSOBS4"
         );
     }
 
@@ -897,7 +897,7 @@ mod tests {
     fn runtime_observation_preserves_received_loss_footers() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("runtime.observations");
-        let mut wire = b"HIRSOBS3".to_vec();
+        let mut wire = b"HIRSOBS4".to_vec();
         let mut record = |ts: u64, tid: u32, kind: u16, words: &[u64]| {
             wire.extend_from_slice(&ts.to_le_bytes());
             wire.extend_from_slice(&tid.to_le_bytes());

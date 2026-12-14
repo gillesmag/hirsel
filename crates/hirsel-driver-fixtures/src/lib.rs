@@ -420,7 +420,7 @@ pub fn observed_tape_run(program: &Path, args: &[&str]) -> (Option<i32>, String,
     if output.status.success() {
         let data = std::fs::read(raw.path()).unwrap();
         assert!(
-            data.starts_with(b"HIRSOBS3") && data.len() > 8,
+            data.starts_with(b"HIRSOBS4") && data.len() > 8,
             "{program:?}: runtime observations"
         );
     }

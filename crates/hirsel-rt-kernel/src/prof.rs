@@ -1,6 +1,6 @@
 //! Bounded per-thread chunks for passive runtime observation.
 pub(crate) use hirsel_observation_format::Kind;
-use hirsel_observation_format::{HEADER_BYTES, MAGIC, RECORD_BYTES, payload_bytes};
+use hirsel_observation_format::{GapCause, HEADER_BYTES, MAGIC, RECORD_BYTES, payload_bytes};
 use std::{
     cell::{RefCell, UnsafeCell},
     fs::File,
@@ -92,6 +92,8 @@ pub struct Writer {
     tasks: bool,
     lost: u64,
     memory_emitted: u64,
+    /// Drops not yet stored as a `Gap`, by cause: count, first and last time.
+    gaps: [[u64; 3]; 2],
 }
 
 impl Writer {
@@ -104,6 +106,7 @@ impl Writer {
             tasks,
             lost: 0,
             memory_emitted: 0,
+            gaps: [[0; 3]; 2],
         }
     }
 
@@ -117,45 +120,84 @@ impl Writer {
     }
 
     pub fn append(&mut self, kind: Kind, words: &[u64], bytes: &[u8]) {
-        self.memory_emitted += u64::from(kind as u16 >= Kind::Alloc as u16);
-        if let (Ok(words_len), Ok(bytes_len), Some(payload)) = (
-            u16::try_from(words.len()),
-            u32::try_from(bytes.len()),
-            payload_bytes(words.len(), bytes.len()),
-        ) {
-            let needed = HEADER_BYTES + payload;
-            if needed <= self.capacity.min(RECORD_BYTES) {
-                if needed > self.capacity - self.used {
-                    self.seal();
-                }
-                let chunk = &self.thread.chunks[self.index];
-                if self.used != 0 || chunk.len.load(Ordering::Acquire) == 0 {
-                    // SAFETY: this writer is the only producer and owns this
-                    // chunk until seal gives custody to the drain thread.
-                    let data = unsafe { &mut *chunk.data.get() };
-                    let dst = &mut data[self.used..self.used + needed];
-                    dst[..HEADER_BYTES].write_copy_of_slice(&header(
-                        now_ns(),
-                        self.thread.tid,
-                        kind as u16,
-                        words_len,
-                        bytes_len,
-                    ));
-                    for (dst, word) in dst[HEADER_BYTES..].chunks_exact_mut(8).zip(words) {
-                        dst.write_copy_of_slice(&word.to_le_bytes());
-                    }
-                    dst[HEADER_BYTES + words.len() * 8..].write_copy_of_slice(bytes);
-                    self.used += needed;
-                    return;
+        self.append_at(now_ns(), kind, words, bytes);
+    }
+
+    pub fn append_at(&mut self, now: u64, kind: Kind, words: &[u64], bytes: &[u8]) {
+        self.memory_emitted += u64::from(kind.is_memory());
+        let cause = if self.flush_gaps(now) {
+            match self.write(now, kind, words, bytes) {
+                Ok(()) => return,
+                Err(cause) => cause,
+            }
+        } else {
+            GapCause::Lost
+        };
+        let gap = &mut self.gaps[cause as usize - 1];
+        if gap[0] == 0 {
+            gap[1] = now;
+        }
+        gap[0] += 1;
+        gap[2] = now;
+        self.lost = self.lost.saturating_add(1);
+    }
+
+    /// False when a pending gap could not be stored ahead of the next record.
+    fn flush_gaps(&mut self, now: u64) -> bool {
+        for cause in [GapCause::Lost, GapCause::Omitted] {
+            let [count, first, last] = self.gaps[cause as usize - 1];
+            if count != 0 {
+                match self.write(now, Kind::Gap, &[cause as u64, count, first, last], &[]) {
+                    Ok(()) | Err(GapCause::Omitted) => self.gaps[cause as usize - 1] = [0; 3],
+                    Err(GapCause::Lost) => return false,
                 }
             }
         }
-        self.lost = self.lost.saturating_add(1);
+        true
+    }
+
+    fn write(&mut self, ts: u64, kind: Kind, words: &[u64], bytes: &[u8]) -> Result<(), GapCause> {
+        let (Ok(words_len), Ok(bytes_len), Some(payload)) = (
+            u16::try_from(words.len()),
+            u32::try_from(bytes.len()),
+            payload_bytes(words.len(), bytes.len()),
+        ) else {
+            return Err(GapCause::Omitted);
+        };
+        let needed = HEADER_BYTES + payload;
+        if needed > self.capacity.min(RECORD_BYTES) {
+            return Err(GapCause::Omitted);
+        }
+        if needed > self.capacity - self.used {
+            self.seal();
+        }
+        let chunk = &self.thread.chunks[self.index];
+        if self.used == 0 && chunk.len.load(Ordering::Acquire) != 0 {
+            return Err(GapCause::Lost);
+        }
+        // SAFETY: this writer is the only producer and owns this
+        // chunk until seal gives custody to the drain thread.
+        let data = unsafe { &mut *chunk.data.get() };
+        let dst = &mut data[self.used..self.used + needed];
+        dst[..HEADER_BYTES].write_copy_of_slice(&header(
+            ts,
+            self.thread.tid,
+            kind as u16,
+            words_len,
+            bytes_len,
+        ));
+        for (dst, word) in dst[HEADER_BYTES..].chunks_exact_mut(8).zip(words) {
+            dst.write_copy_of_slice(&word.to_le_bytes());
+        }
+        dst[HEADER_BYTES + words.len() * 8..].write_copy_of_slice(bytes);
+        self.used += needed;
+        Ok(())
     }
 }
 
 impl Drop for Writer {
     fn drop(&mut self) {
+        self.flush_gaps(now_ns());
         self.seal();
         self.thread.lost.store(self.lost, Ordering::Relaxed);
         self.thread
@@ -186,9 +228,7 @@ pub(crate) fn now_ns() -> u64 {
 pub(crate) fn append(kind: Kind, words: &[u64], bytes: &[u8]) {
     WRITER.with(|slot| {
         if let Some(writer) = slot.borrow_mut().as_mut()
-            && (writer.tasks
-                || matches!(kind, Kind::CpuSample | Kind::CodeFrames)
-                || kind as u16 >= 16)
+            && (writer.tasks || kind.is_untimed())
         {
             writer.append(kind, words, bytes);
         }
@@ -510,9 +550,7 @@ fn drain(shared: &Shared, mut output: impl Write, rss_ns: u64) -> io::Result<()>
                 *next ^= 1;
             }
             if dead {
-                output.write_all(&header(now_ns(), worker.tid, Kind::Loss as u16, 2, 0))?;
-                output.write_all(&worker.lost.load(Ordering::Relaxed).to_le_bytes())?;
-                output.write_all(&worker.memory_emitted.load(Ordering::Relaxed).to_le_bytes())?;
+                loss_footer(&mut output, worker)?;
                 threads.swap_remove(index);
             } else {
                 index += 1;
@@ -543,6 +581,12 @@ fn drain(shared: &Shared, mut output: impl Write, rss_ns: u64) -> io::Result<()>
         let pass = crate::tasks::clock::monotonic_ns().saturating_add(1_000_000);
         shared.drain.park(Some(pass));
     }
+}
+
+fn loss_footer(output: &mut impl Write, worker: &Thread) -> io::Result<()> {
+    output.write_all(&header(now_ns(), worker.tid, Kind::Loss as u16, 2, 0))?;
+    output.write_all(&worker.lost.load(Ordering::Relaxed).to_le_bytes())?;
+    output.write_all(&worker.memory_emitted.load(Ordering::Relaxed).to_le_bytes())
 }
 
 fn write_residency(
@@ -681,6 +725,71 @@ pub(crate) fn pending(token: u64, start: u64) {
 #[cfg(feature = "testing")]
 pub mod testing {
     use super::*;
+
+    /// A runtime stream built by the production chunk writer: one writer per
+    /// worker TID, drained in the order the test chooses, then LOSS footers
+    /// and END as the drain thread writes them.
+    pub struct Stream {
+        chunk_bytes: usize,
+        workers: Vec<(Arc<Thread>, Option<Writer>)>,
+        bytes: Vec<u8>,
+    }
+
+    impl Stream {
+        pub fn new(chunk_bytes: usize) -> Self {
+            Self {
+                chunk_bytes,
+                workers: Vec::new(),
+                bytes: MAGIC.to_vec(),
+            }
+        }
+
+        #[expect(clippy::unwrap_used, reason = "test helper: failure fails the test")]
+        fn writer(&mut self, tid: u32) -> &mut Writer {
+            let index = match self
+                .workers
+                .iter()
+                .position(|(thread, _)| thread.tid == tid)
+            {
+                Some(index) => index,
+                None => {
+                    let thread = Arc::new(Thread::new(tid, self.chunk_bytes).unwrap());
+                    let writer = Writer::new(thread.clone(), self.chunk_bytes, true);
+                    self.workers.push((thread, Some(writer)));
+                    self.workers.len() - 1
+                }
+            };
+            self.workers[index].1.as_mut().unwrap()
+        }
+
+        pub fn record(&mut self, tid: u32, ts: u64, kind: Kind, words: &[u64]) {
+            self.writer(tid).append_at(ts, kind, words, &[]);
+        }
+
+        /// Copy each sealed chunk of every worker, as one drain pass does.
+        #[expect(clippy::unwrap_used, reason = "test helper: failure fails the test")]
+        pub fn drain(&mut self) {
+            for (thread, _) in &self.workers {
+                for chunk in &thread.chunks {
+                    chunk.drain(&mut self.bytes).unwrap();
+                }
+            }
+        }
+
+        #[expect(clippy::unwrap_used, reason = "test helper: failure fails the test")]
+        pub fn finish(mut self) -> Vec<u8> {
+            for (_, writer) in &mut self.workers {
+                drop(writer.take());
+            }
+            self.drain();
+            for (thread, _) in &self.workers {
+                loss_footer(&mut self.bytes, thread).unwrap();
+            }
+            self.bytes
+                .extend_from_slice(&header(now_ns(), 0, Kind::End as u16, 0, 0));
+            self.bytes
+        }
+    }
 
     /// Write mapping records through the production chunk writer, then end the
     /// stream cleanly. Cross-crate format tests use this to exercise the same

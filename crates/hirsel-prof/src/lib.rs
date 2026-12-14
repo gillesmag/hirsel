@@ -5,6 +5,7 @@
 mod compact;
 mod image;
 mod import;
+mod joins;
 mod memory;
 mod observation;
 mod panic_trace;

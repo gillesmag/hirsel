@@ -376,7 +376,7 @@ pub(super) unsafe fn prof_dispatch(task: *mut Task, entering: bool) {
     if task.is_null() {
         return;
     }
-    let index = 0u64;
+    let index = crate::worker_tls::unit_turn_snapshot().0 as u64;
     // SAFETY: the dispatch pins the task.
     let [unit, id] = unsafe { prof_key(task) };
     let kind = if entering {

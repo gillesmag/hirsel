@@ -82,7 +82,7 @@ the mapping and relative PC when neither source is available.
 The default path is `profile.hprof`.
 
 A `.hprof` is a self-contained SQLite database with `application_id =
-0x48505246` and `user_version = 6`. Readers open the current version
+0x48505246` and `user_version = 7`. Readers open the current version
 read-only and refuse other versions. A `cpu_sample` row's `cpu` is NULL when
 the host does not report which CPU ran the sampled thread.
 Source snippets and symbol names are recorded in the database so it can travel
@@ -456,7 +456,7 @@ producer attempts, `mem_records` counts received records, and
 `mem_records_emitted` and reports the received footer drop total as
 `mem_records_lost`. Observations take no scheduler turn and add no tape event.
 
-The runtime stream starts with the magic `HIRSOBS3`. Its assigned record
+The runtime stream starts with the magic `HIRSOBS4`. Its assigned record
 kinds are one table, `Kind` in `hirsel-observation-format`, which both the
 runtime writer and import use:
 
@@ -468,6 +468,7 @@ runtime writer and import use:
 | 12 | Mapping |
 | 13–14 | CpuSample, CodeFrames |
 | 16–23 | Alloc, Peak, BudgetScope, ScopeStack, MemoryMeta, SlackMember, ResidentSnapshot, ResidentMember |
+| 24–28 | Mark, Link, UnitState, Counter, Gap |
 | 65 534 | END |
 | 65 535 | LOSS |
 
@@ -486,6 +487,71 @@ mappings has status `unknown_mapping`.
 in the wait, issue, resume, deliver and abort callbacks contributes to
 `callback_ns`. Time waiting for readiness or a deadline contributes to
 `pending_ns`. The total operation interval can also include scheduler delay.
+
+## Joins, stage intervals and Unit states
+
+The profiling runtime ties work to bounded numeric IDs. An ID names a
+request, Unit, task, batch, journal group, sync, durable prefix or reply and
+carries no arguments, keys or labels. The vocabularies of entities, stages,
+Unit states and causes, counters, outcomes and drop causes are the
+`vocabulary!` tables in `hirsel-observation-format`; import refuses any
+other code. The default runtime archive compiles out every emitter, so an
+ordinary build pays no allocation, wake, timer or wire field for them.
+
+| Record | Words |
+| --- | --- |
+| Mark | stage, edge (`point`, `begin`, `end`), entity kind, entity ID, width, bytes, outcome |
+| Link | member kind and ID, container kind and ID |
+| UnitState | Unit, state, cause, pending eligible work |
+| Counter | counter, entity kind, entity ID, value |
+| Gap | drop cause, count, first and last drop time |
+
+A begin and the next end of the same stage and entity form one
+`stage_interval`, whichever workers recorded them; `begin_tid` and
+`end_tid` keep both. The end's width, bytes and outcome describe the
+interval. A point is an interval of zero length. A begin without an end is
+`open`, a second begin before an end leaves the first `reopened`, and an end
+without an earlier begin is `missing_begin`. Such rows have no duration and
+contribute to no summary. Import orders records by the per-process
+monotonic clock, so an end stamped before its begin on another worker is
+reported as `missing_begin` followed by `open`, never as an interval.
+
+`entity_link` records membership: a request in a batch or journal group, a
+group in the sync that made it durable, a sync in the durable prefix it
+released, a reply in its request. A request can join several groups, for
+example after a rollback, and one sync can release many groups.
+
+`stage_busy` holds each stage's busy time as the union of its closed
+intervals, so overlapping intervals of one stage count once, with their
+count, summed width and bytes. `stage_limit` ranks the stages by busy time
+and gives occupancy over `join_window_ns`, cost per item (busy time divided
+by width) and cost per interval. A sync of width 40 adds its time once.
+
+`request_stage_span` splits each closed `request` interval among the closed
+intervals of the request, its members and the transitive containers of
+both, clipped to the request. At each instant the covering interval that
+started last owns the time. Time no interval covers is `unattributed`;
+attribution never crosses a missing boundary. `request_latency` ranks the
+requests by duration, and `tail_stage` sums the spans of the requests at or
+above the nearest-rank p99 by stage. One sync appears in the latency of
+every request it released and once in `stage_busy`.
+
+`unit_state_slice` records each Unit's `running`, `runnable`, `blocked` and
+`idle` slices with their cause and pending eligible work. The runtime
+records `runnable` when a Unit is queued, `running` when a worker enters it,
+`blocked` when it parks (cause `timer` with a deadline, `vacate` when its
+stack was given back, `wake` otherwise) and ends the last slice when it is
+done. The Unit ID is its pool key; a task's `unit_id` is its scheduler.
+`unit_state_breakdown` sums each state and cause and reports `pending_ns`,
+the time spent with eligible work pending. `counter_rate` gives each counter
+per second of the join window and per completed request.
+
+A writer that drops records keeps a gap per cause: `lost` when both chunks
+await the drain and `omitted` when a record exceeds a chunk. It stores the
+gap as a Gap record ahead of its next stored record, or at retirement when
+there is room. `runtime_gap` holds those rows. `loss_ledger` lists located
+gaps, interval boundaries, open Unit slices and, as `unlocated`, footer
+drops no Gap record located. Chunks never overwrite stored records.
 
 ## Tape replay
 

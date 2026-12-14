@@ -8,6 +8,7 @@ use std::path::Path;
 use hirsel_observation_format::{HEADER_BYTES, Kind, MAGIC, payload_bytes};
 use rusqlite::{Connection, params};
 
+use crate::joins::{JoinRecord, Joins};
 use crate::memory::MemoryEvent;
 use crate::profile::{Result, Timestamp, Unsigned};
 
@@ -24,13 +25,14 @@ pub(crate) enum RecordKind {
         reason: Option<&'static str>,
         object: u64,
     },
+    /// A worker index beyond the signed range is a thread outside the pool.
     DispatchBegin {
         task: Task,
-        worker: i64,
+        worker: Option<i64>,
     },
     DispatchEnd {
         task: Task,
-        worker: i64,
+        worker: Option<i64>,
     },
     Wake {
         task: Task,
@@ -86,6 +88,7 @@ pub(crate) enum RecordKind {
         event: MemoryEvent,
         stack: Vec<u8>,
     },
+    Join(JoinRecord),
     End,
     Loss {
         lost: u64,
@@ -96,7 +99,12 @@ pub(crate) enum RecordKind {
 impl RecordKind {
     fn decode(wire: u16, words: &[u64], bytes: Vec<u8>) -> Result<Self> {
         let kind = Kind::from_wire(wire)
-            .ok_or_else(|| format!("unassigned runtime observation kind {wire} in HIRSOBS3"))?;
+            .ok_or_else(|| format!("unassigned runtime observation kind {wire} in HIRSOBS4"))?;
+        if bytes.is_empty()
+            && let Some(join) = JoinRecord::decode(kind, words)?
+        {
+            return Ok(Self::Join(join));
+        }
         let record = match (kind, words, bytes.is_empty()) {
             (Kind::Task, &[unit, task, parent_unit, parent_task], true) => Self::Task {
                 task: (unit, task),
@@ -126,11 +134,11 @@ impl RecordKind {
             }
             (Kind::DispatchBegin, &[unit, task, worker], true) => Self::DispatchBegin {
                 task: (unit, task),
-                worker: i64::try_from(worker)?,
+                worker: i64::try_from(worker).ok(),
             },
             (Kind::DispatchEnd, &[unit, task, worker], true) => Self::DispatchEnd {
                 task: (unit, task),
-                worker: i64::try_from(worker)?,
+                worker: i64::try_from(worker).ok(),
             },
             (Kind::Wake, &[unit, task, source, source_unit, source_task, object], true) => {
                 const SOURCES: &[&str] = &["", "task", "timer", "net", "cancel", "unknown"];
@@ -239,7 +247,12 @@ impl RecordKind {
                 | Kind::CpuSample
                 | Kind::CodeFrames
                 | Kind::ResidentSnapshot
-                | Kind::ResidentMember,
+                | Kind::ResidentMember
+                | Kind::Mark
+                | Kind::Link
+                | Kind::UnitState
+                | Kind::Counter
+                | Kind::Gap,
                 _,
                 _,
             ) => {
@@ -349,9 +362,14 @@ impl Observation {
     pub(crate) fn store(&self, db: &Connection) -> Result<()> {
         self.store_loss_footers(db)?;
         let mut import = Import::new(db);
+        let mut joins = Joins::default();
         for record in &self.records {
-            import.record(record)?;
+            match &record.kind {
+                RecordKind::Join(join) => joins.record(db, record.ts, record.tid, join)?,
+                _ => import.record(record)?,
+            }
         }
+        joins.finish(db)?;
         for (token, timing) in std::mem::take(&mut import.io) {
             import.io_timing(token, timing)?;
         }
@@ -434,7 +452,7 @@ struct Import<'a> {
     // The most recent non-running scheduler state and the active dispatch
     // have different end points. Dispatch is paired on its actual OS thread.
     states: HashMap<Task, i64>,
-    dispatches: HashMap<(Task, u32, i64), i64>,
+    dispatches: HashMap<(Task, u32, Option<i64>), i64>,
     host: HashMap<u32, (i64, Task, u64)>,
     io: HashMap<u64, Timing>,
     unpaired: u64,
@@ -630,6 +648,7 @@ impl<'a> Import<'a> {
             | RecordKind::CpuSample { .. }
             | RecordKind::CodeFrames { .. }
             | RecordKind::Memory { .. }
+            | RecordKind::Join(_)
             | RecordKind::End
             | RecordKind::Loss { .. } => {}
         }
@@ -653,7 +672,7 @@ impl<'a> Import<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hirsel_observation_format::{PAYLOAD_BYTES, RECORD_BYTES};
+    use hirsel_observation_format::{GapCause, PAYLOAD_BYTES, RECORD_BYTES};
 
     #[test]
     fn record_limit_round_trips_and_refuses_overflow() {
@@ -682,6 +701,14 @@ mod tests {
         .unwrap();
         let over = Observation::read(&over_path).unwrap();
         assert!(over.complete);
-        assert!(over.records.is_empty());
+        assert_eq!(over.records.len(), 1);
+        assert!(matches!(
+            over.records[0].kind,
+            RecordKind::Join(crate::joins::JoinRecord::Gap {
+                cause: GapCause::Omitted,
+                count: 1,
+                ..
+            })
+        ));
     }
 }
