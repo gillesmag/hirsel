@@ -85,3 +85,15 @@ pub struct EntryDecl {
     pub parameters: Vec<EntryParameter>,
 }
 pub(crate) type EntryBinding = (DefPath, Result<EntryDecl, String>);
+
+/// The entry's ABI: its result's recipe, where an `Exit` status sits in it,
+/// and its provider parameters. Read from the entry body's module, in the
+/// build; the declaration part comes from check.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct EntryAbi {
+    pub recipe: hirsel_core_layout::Recipe,
+    pub exit_offset: Option<u64>,
+    /// PROG-3: the text of an `Error(e)` whose `E` is not `Exit`.
+    pub(crate) error_text: Option<hirsel_core_layout::show::Show>,
+    pub parameters: Vec<EntryParameter>,
+}

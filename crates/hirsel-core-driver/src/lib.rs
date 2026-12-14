@@ -62,6 +62,7 @@ mod instance_walk;
 mod instances;
 pub mod native;
 pub mod native_stop;
+mod source_rows;
 pub use native_stop::NativeStop;
 pub mod build_product;
 pub use build_product::BuildProduct;

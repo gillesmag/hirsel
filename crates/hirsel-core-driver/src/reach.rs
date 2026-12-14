@@ -27,11 +27,11 @@
 //! head is a new generation, the prior sections under the new head, written
 //! by the store's one rename; no section is rewritten in place.
 use super::*;
+use crate::entry_binding::EntryAbi;
 use crate::instances::{Adapter, CodeSignatures, Location};
-use crate::native::EntryAbi;
 
 pub(crate) type Definitions = Vec<(ContentHash, crate::store::Bare)>;
-pub(crate) use crate::native_sources::{files_digest, sources_digest};
+pub(crate) use crate::source_rows::{files_digest, sources_digest};
 use crate::store::Bare;
 use hirsel_core_ir::{Closure, Identity};
 use hirsel_core_layout::Target;
@@ -582,25 +582,29 @@ pub enum StandaloneLink {
     ImageHit,
     Full,
     Patch,
-    FullAfterDecline(hirsel_native_link::incremental_link::Decline),
+    /// A full link after the incremental linker declined, the first when
+    /// there was no predecessor to patch.
+    FullAfterDecline {
+        first: bool,
+        reason: &'static str,
+    },
 }
 
 impl StandaloneLink {
     pub fn route(self) -> &'static str {
-        use hirsel_native_link::incremental_link::Decline;
         match self {
             Self::Atoms => "atoms",
             Self::ImageHit => "image_hit",
             Self::Full => "full",
             Self::Patch => "patch",
-            Self::FullAfterDecline(Decline::NoPredecessor) => "first_full",
-            Self::FullAfterDecline(_) => "fallback",
+            Self::FullAfterDecline { first: true, .. } => "first_full",
+            Self::FullAfterDecline { first: false, .. } => "fallback",
         }
     }
 
     pub fn decline(self) -> Option<&'static str> {
         match self {
-            Self::FullAfterDecline(reason) => Some(reason.as_str()),
+            Self::FullAfterDecline { reason, .. } => Some(reason),
             _ => None,
         }
     }
@@ -770,7 +774,7 @@ pub(crate) fn load(store: &Store, key: ContentHash) -> io::Result<Option<(Reach,
 pub(crate) enum Content<'a> {
     Staged(Staged),
     Held {
-        places: Option<&'a [crate::native_sources::SourceRow<'a>]>,
+        places: Option<&'a [crate::source_rows::SourceRow<'a>]>,
     },
 }
 
@@ -824,10 +828,7 @@ pub(crate) fn publish(
     Ok(bytes.len())
 }
 
-fn place_section(
-    prior: &Reach,
-    places: &[crate::native_sources::SourceRow<'_>],
-) -> Option<Vec<u8>> {
+fn place_section(prior: &Reach, places: &[crate::source_rows::SourceRow<'_>]) -> Option<Vec<u8>> {
     let n = prior.paths.len();
     let numbers: rustc_hash::FxHashMap<&DefPath, usize> =
         (0..n).map(|i| (prior.path(i), i)).collect();
@@ -837,7 +838,7 @@ fn place_section(
     }
     Some(out)
 }
-fn write_place(out: &mut [u8], i: usize, row: &crate::native_sources::SourceRow<'_>) {
+fn write_place(out: &mut [u8], i: usize, row: &crate::source_rows::SourceRow<'_>) {
     let at = i * PLACE;
     for (k, word) in [1, row.module.0, row.source.0, row.file_offset]
         .into_iter()

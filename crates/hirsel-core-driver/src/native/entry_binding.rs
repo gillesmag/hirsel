@@ -1,21 +1,11 @@
 use super::*;
+pub use crate::entry_binding::EntryAbi;
 
 /// Normal form puts the retained cleanup root first.
 pub(crate) fn cleanup_identity(module: &Module) -> Identity {
     module.identity(module.functions[0].instance)
 }
 
-/// The entry's ABI: its result's recipe, where an `Exit` status sits in it,
-/// and its provider parameters. Read from the entry body's module, in the
-/// build; the declaration part comes from check.
-#[derive(Clone, Serialize, Deserialize)]
-pub struct EntryAbi {
-    pub recipe: Recipe,
-    pub exit_offset: Option<u64>,
-    /// PROG-3: the text of an `Error(e)` whose `E` is not `Exit`.
-    pub(crate) error_text: Option<hirsel_core_layout::show::Show>,
-    pub parameters: Vec<EntryParameter>,
-}
 /// A Cranelift development entry record (`hirsel.core-entry.v1`): the ABI
 /// read from the entry body's module, and the identity of its result cleanup.
 #[derive(Serialize, Deserialize)]

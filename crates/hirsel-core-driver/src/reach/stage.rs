@@ -51,7 +51,7 @@ pub(crate) fn stage_record<'a>(
     instances: &'a [Fresh],
     closures: &[Arc<Closure>],
     entry: &EntryLink,
-    places: &[crate::native_sources::SourceRow<'a>],
+    places: &[crate::source_rows::SourceRow<'a>],
     foreign: &'a BTreeSet<Identity>,
 ) -> io::Result<Option<Staged>> {
     let dir = store.scratch()?;

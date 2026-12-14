@@ -104,7 +104,10 @@ pub(crate) fn patch(
             Some(image)
         }
         Err(reason) => {
-            route.set(StandaloneLink::FullAfterDecline(reason));
+            route.set(StandaloneLink::FullAfterDecline {
+                first: reason == hirsel_native_link::incremental_link::Decline::NoPredecessor,
+                reason: reason.as_str(),
+            });
             None
         }
     }

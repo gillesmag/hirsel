@@ -1,6 +1,8 @@
 //! Native sites bind stable item identities to this request's source snapshot.
 use super::*;
 use crate::native::NativeOptions;
+pub use crate::source_rows::SourceRow;
+pub(crate) use crate::source_rows::{files_digest, sources_digest};
 use hirsel_core_ir::source::{ItemSource, SourceFile, SourceMap};
 
 impl CheckProduct {
@@ -277,49 +279,4 @@ impl CheckProduct {
             })
             .collect()
     }
-}
-
-/// One native item's place in the source snapshot.
-pub struct SourceRow<'p> {
-    pub(crate) path: &'p DefPath,
-    pub(crate) module: ModuleId,
-    pub(crate) source: SourceId,
-    pub(crate) file_offset: u32,
-}
-
-pub(crate) fn files_digest(product: &CheckProduct) -> io::Result<ContentHash> {
-    let files: Vec<_> = product
-        .files
-        .iter()
-        .map(|f| (f.file, f.module, &f.logical, f.source))
-        .collect();
-    hirsel_core_ids::encoding::key("hirsel.core-reach-files.v2", &files)
-}
-
-/// The digest of the source map `source_map(rows)` builds: each item's path,
-/// file and offset, and each file's name and text. A request file's text is
-/// its bytes' hash; an image file's is the image's.
-pub fn sources_digest(product: &CheckProduct, rows: &[SourceRow<'_>]) -> io::Result<ContentHash> {
-    let mut files = BTreeMap::new();
-    for row in rows {
-        if files.contains_key(&row.source) {
-            continue;
-        }
-        let file = match product.files.iter().find(|file| file.file == row.source) {
-            Some(file) => (file.logical.clone(), file.source),
-            None => {
-                let file = product.image.as_ref().unwrap().native_source(row.source)?;
-                (file.logical, file.digest)
-            }
-        };
-        files.insert(row.source, file);
-    }
-    let rows: Vec<_> = rows
-        .iter()
-        .map(|r| (r.path, r.source, r.file_offset))
-        .collect();
-    hirsel_core_ids::encoding::key(
-        "hirsel.core-source-map.v3",
-        &(rows, files.into_iter().collect::<Vec<_>>()),
-    )
 }
