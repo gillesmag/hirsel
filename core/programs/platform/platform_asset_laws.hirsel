@@ -588,3 +588,189 @@ fn adopting_a_local_restore_keeps_its_generation(c: Clock, rnd: Random) -> Resul
     }
     Ok(())
 }
+
+// A stack rollback stages its target release's `deploy.assets` again. Whether the target is
+// the current revision's predecessor or an earlier revision's candidate, the plan's
+// registration carries the manifest that release staged; the retained release's generation
+// stays a collection root; and the executed rollback stages that manifest and serves its
+// generation. A rollback that drops the manifest starts with no asset directory.
+@test
+fn stack_rollback_restages_the_target_release_assets(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 8u64)
+    add(mut r, "api", "t")
+    let m1 = site_assets(b"asset-v1")
+    let m2 = site_assets(b"asset-v2")
+    let gen1 = bytes_of(32u64, 41u8)
+    let gen2 = bytes_of(32u64, 42u8)
+    let root1 = asset_stack_root(
+        r,
+        801u64,
+        image_two(),
+        b"[\"hirsel.deploy.desired.v1\",{\"v\":1}]",
+        m1,
+    )
+    send(
+        mut r,
+        311u64,
+        StackSaveAsk(operator
+            .StackPlan(name: "app", previous: None, parallel: 1u64, roots: [clone(root1)])),
+    )
+    let rev1 = stack_law_saved(r, 311u64)
+    asset_stack_install(mut r, root1, m1, gen1, image_two(), 2u64)
+    let root2 = asset_stack_root(
+        r,
+        802u64,
+        image_three(),
+        b"[\"hirsel.deploy.desired.v1\",{\"v\":2}]",
+        m2,
+    )
+    send(
+        mut r,
+        312u64,
+        StackSaveAsk(operator.StackPlan(
+            name: "app",
+            previous: Some(clone(rev1)),
+            parallel: 1u64,
+            roots: [clone(root2)],
+        )),
+    )
+    let rev2 = stack_law_saved(r, 312u64)
+    asset_stack_install(mut r, root2, m2, gen2, image_three(), 3u64)
+    expect(
+        catalog_roots_hold(r, gen1),
+        "the retained release's asset generation is not a collection root",
+    )
+    let want: Option[operator.AssetManifest] = Some(clone(m1))
+    let head = stack_law_rollback_plan(mut r, rev2)
+    let hist = stack_law_rollback_plan(mut r, rev1)
+    for plan in [clone(head), clone(hist)] {
+        let RollbackRelease(_, reg, act, _, _) = view plan.roots[0u64].action else {
+            fail("api rollback was not RollbackRelease")
+        }
+        expect(
+            act == 2u64 && plan_bytes(reg.assets) == plan_bytes(want),
+            "a rollback registration does not carry the target release's asset manifest",
+        )
+    }
+    let RollbackRelease(sub, reg, _, _, rec) = view hist.roots[0u64].action else {
+        fail("api historical rollback was not RollbackRelease")
+    }
+    let frame = operator
+        .ask_bytes(BeginAsk(
+        request_id(803u64),
+        clone(sub),
+        PublicationBegin(clone(rec)),
+        list.new(),
+        list.new(),
+        clone(reg),
+        false,
+    ))
+    let rb_root = operator.StackRoot(
+        begin: clone(frame),
+        intent_digest: digest_of(frame),
+        dependencies: list.new(),
+        job: false,
+    )
+    send(
+        mut r,
+        313u64,
+        StackSaveAsk(operator.StackPlan(
+            name: "app",
+            previous: Some(clone(rev2)),
+            parallel: 1u64,
+            roots: [clone(rb_root)],
+        )),
+    )
+    let _ = stack_law_saved(r, 313u64)
+    asset_stack_install(mut r, rb_root, m1, gen1, image_two(), 4u64)
+    unplug(mut r)
+    Ok(())
+}
+
+fn site_assets(body: Bytes) -> operator.AssetManifest {
+    operator.AssetManifest(
+        roots: ["site"],
+        files: [
+            operator.AssetFile(path: "site/index.txt", digest: digest_of(body), len: list.len(body)),
+        ],
+    )
+}
+
+fn asset_stack_root(
+    r: Rig,
+    id: u64,
+    recipe: Bytes,
+    desired: Bytes,
+    manifest: operator.AssetManifest,
+) -> operator.StackRoot waits {
+    let target = must(subject_of(r.h, "api"), "read stack subject")
+    let mut spec = fixture_policy(r, "api")
+    spec.desired = clone(desired)
+    spec.assets = Some(clone(manifest))
+    let frame = operator
+        .ask_bytes(BeginAsk(
+        request_id(id),
+        take target,
+        AttestedBegin(clone(recipe)),
+        list.new(),
+        list.new(),
+        take spec,
+        false,
+    ))
+    let digest = digest_of(frame)
+    operator.StackRoot(begin: take frame, intent_digest: take digest, dependencies: list.new(), job: false)
+}
+
+// Run stack root `root` of group `api` to an install at `activation`: its Begin stages
+// `manifest` as `generation`, and the installed release serves that generation.
+fn asset_stack_install(
+    mut r: Rig,
+    root: operator.StackRoot,
+    manifest: operator.AssetManifest,
+    generation: Bytes,
+    key: Bytes,
+    activation: u64,
+) waits {
+    let before = list.len(r.asked)
+    let conn = stack_law_send(mut r, root)
+    let mut staging: Option[launcher.Attempt] = None
+    for i in before .. list.len(r.asked) {
+        if let StageAssets(g, a, roots, files, _, None) = r.asked[i] {
+            expect(
+                g.name == "api"
+                    && roots == manifest.roots
+                    && list.len(files) == list.len(manifest.files)
+                    && files[0u64].path == manifest.files[0u64].path
+                    && files[0u64].digest == manifest.files[0u64].digest,
+                "the release did not stage its own asset manifest",
+            )
+            staging = Some(a)
+        }
+    }
+    let Some(sa) = staging else {
+        fail("the release did not stage its assets")
+    }
+    let staged: List[launcher.Event] = [AssetsStaged(sa, clone(generation))]
+    feed(mut r, take staged)
+    let Some((a, _, _)) = last_admit_deadline(r) else {
+        fail("release Admit did not open after AssetsStaged")
+    }
+    let admitted: List[
+        launcher.Event,
+    ] = [Admitted(a, clone(key), summary_of(1u64, 1u64, launcher.no_grants()), "")]
+    feed(mut r, take admitted)
+    let old = stack_law_prepare_after(mut r, "api", a, clone(key), activation - 1u64)
+    expect(
+        serves(last_serving_assets(r), generation),
+        "the release's candidate does not serve its staged generation",
+    )
+    answer(mut r, old, CutInstalled(activation, true))
+    expect(is_installed(phase_on(r, conn)), "the release did not install")
+    answer_opened(mut r, "api", activation)
+    expect(
+        serves(group_assets(r, "api"), generation),
+        "the installed group does not record its release's generation",
+    )
+    finish(mut r, old, Code(0i32), None)
+    hang_up(mut r, conn)
+}

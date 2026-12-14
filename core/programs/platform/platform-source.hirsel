@@ -811,6 +811,7 @@ fn select_input(mut g: GroupRow, tx: store.Tx, t: Tables, d: Bytes) -> Result[()
         g.source = None
         g.recipe = list.new()
         g.desired_digest = list.new()
+        g.asset_manifest = None
         return Ok(())
     }
     g.source = match r.input {
@@ -828,6 +829,7 @@ fn select_input(mut g: GroupRow, tx: store.Tx, t: Tables, d: Bytes) -> Result[()
     match operator.decode_ask(r.begin) {
         Some(BeginAsk(_, _, _, foreign, exec, spec, _)) => {
             g.core_allowances = clone(spec.core_allowances)
+            g.asset_manifest = clone(spec.assets)
             g.desired = clone(spec.desired)
             g.desired_digest = if list.len(spec.desired) > 0u64 {
                 release_desired_digest(spec.name, spec, foreign, exec)
@@ -837,6 +839,7 @@ fn select_input(mut g: GroupRow, tx: store.Tx, t: Tables, d: Bytes) -> Result[()
         },
         Some(RegisterAsk(_, spec, _, foreign, exec, _, _)) => {
             g.core_allowances = clone(spec.core_allowances)
+            g.asset_manifest = clone(spec.assets)
             g.desired = clone(spec.desired)
             g.desired_digest = if list.len(spec.desired) > 0u64 {
                 release_desired_digest(spec.name, spec, foreign, exec)
@@ -846,6 +849,7 @@ fn select_input(mut g: GroupRow, tx: store.Tx, t: Tables, d: Bytes) -> Result[()
         },
         _ => {
             g.desired_digest = list.new()
+            g.asset_manifest = None
         },
     }
     Ok(())

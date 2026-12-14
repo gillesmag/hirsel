@@ -265,6 +265,8 @@ fn local_add_group_rows(
         net_allowances: None,
         core_allowances: None,
         readers: None,
+        asset_manifest: None,
+        retained_assets: None,
     )
     meta.next_incarnation += 1u64
     st(store.put(mut tx, t.meta, 0u64, meta))?

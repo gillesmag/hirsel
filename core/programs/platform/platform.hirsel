@@ -48,6 +48,11 @@ pub type GroupRow: codec + send {
     net_allowances: Option[operator.NetAllowances] = None,
     core_allowances: Option[operator.CoreAllowances] = None,
     readers: Option[operator.Readers] = None,
+    // The `deploy.assets` manifest of the installed release; a rollback to it stages it again.
+    asset_manifest: Option[operator.AssetManifest] = None,
+    // The staged asset generation of the retained previous release, rooted with its assembly
+    // so a rollback to it restages without an upload.
+    retained_assets: Option[Bytes] = None,
 }
 
 pub type Probe: codec + send = ProbeNew | ProbeOld

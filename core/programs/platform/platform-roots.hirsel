@@ -48,6 +48,7 @@ fn catalog_roots(h: Host, now_s: u64) -> Result[List[Bytes], String] waits {
                         list.push(mut roots, clone(kept))
                     }
                     push_generation(mut roots, g.assets)
+                    push_generation(mut roots, g.retained_assets)
                 },
                 Ok(None) => break,
                 Error(_) => return Error("groups"),

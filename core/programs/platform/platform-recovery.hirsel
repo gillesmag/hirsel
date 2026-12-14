@@ -528,25 +528,29 @@ fn select_release(
     }
     let active: Bytes = clone(g.assembly)
     drop_retained(mut g, active)
-    let previous: Option[Bytes] = if new {
-        Some(clone(d.old_assembly))
+    let prior_assets = replace(mut g.retained_assets, None)
+    let previous: Option[(Bytes, Option[Bytes])] = if new {
+        Some((clone(d.old_assembly), clone(d.old_assets)))
     } else if installed {
-        Some(clone(d.assembly))
+        Some((clone(d.assembly), clone(d.assets)))
     } else {
         if !d.new_retained {
             drop_retained(mut g, d.assembly)
         }
         let kept = list.len(g.retained)
         if kept > 0u64 {
-            Some(clone(g.retained[kept - 1u64]))
+            let root = clone(g.retained[kept - 1u64])
+            let assets = if root == d.assembly { clone(d.assets) } else { clone(prior_assets) }
+            Some((take root, take assets))
         } else {
             None
         }
     }
     g.retained = list.new()
-    if let Some(take root) = take previous {
+    if let Some((take root, take assets)) = take previous {
         if root != active {
             list.push(mut g.retained, take root)
+            g.retained_assets = take assets
         }
     }
     index_release(mut tx, t, g, activation, g.assembly)

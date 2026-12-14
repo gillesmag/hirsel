@@ -1269,6 +1269,8 @@ fn registered_row(spec: operator.Registration, incarnation: u64) -> GroupRow {
         affinity: clone(spec.affinity),
         net_allowances: clone(spec.net_allowances),
         core_allowances: clone(spec.core_allowances),
+        asset_manifest: None,
+        retained_assets: None,
     )
 }
 

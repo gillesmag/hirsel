@@ -390,6 +390,8 @@ fn prepare_group_rows(
         affinity: None,
         net_allowances: None,
         core_allowances: None,
+        asset_manifest: None,
+        retained_assets: None,
     )
     if let Some(selected) = restore {
         enroll_restored_bucket(mut tx, t, spec.name, mut g, 0u64, selected)?
@@ -469,6 +471,8 @@ pub fn undeployed_group_bytes(spec: NewGroup) -> Option[u64] {
         affinity: None,
         net_allowances: None,
         core_allowances: None,
+        asset_manifest: None,
+        retained_assets: None,
     )
     let groups: std.codec.Codec[GroupRow] = std.codec.of()
     let wakes: std.codec.Codec[WakeRow] = std.codec.of()

@@ -157,6 +157,8 @@ fn group_row_resolved_room(
     Ok(GroupRow(
         tenant: take tenant,
         readers: None,
+        asset_manifest: None,
+        retained_assets: None,
         author,
         listen: take listen,
         fronts: take fronts,

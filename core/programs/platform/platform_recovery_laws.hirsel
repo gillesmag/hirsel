@@ -697,6 +697,8 @@ fn seed_clean(mut r: Rig, n: u64, due: u64) waits {
                             net_allowances: None,
                             core_allowances: None,
                             readers: None,
+                            asset_manifest: None,
+                            retained_assets: None,
                         )
                         st(store.put(mut tx, call_env.3.groups, name, g))?
                         let at: Option[u64] = if i < call_env.0 {
