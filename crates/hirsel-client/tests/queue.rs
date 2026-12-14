@@ -1,7 +1,7 @@
 //! Owned-queue laws (CLIENT-SPEC section 6) against a scripted Runner. Expected frames follow the
 //! TS scripted server in core/programs/runner/tests/client.mjs and the charges in RUNNER-SPEC.
 use hirsel_client::bindings::{EntryRole, EntryValidation, PlaceConfiguration};
-use hirsel_client::codec::{Wire, Writer, decode};
+use hirsel_client::codec::{Wire, Writer, decode, encode};
 use hirsel_client::frame::Driver;
 use hirsel_client::kernel::ClientState;
 use hirsel_client::live::{Read, Transport};
@@ -300,8 +300,13 @@ fn row(send_id: u64, handle: u64, epoch: u64, position: u64, result: QueueResult
     }
 }
 
+/// A transact entry returns `Result[R, E]`; these are its value-codec bytes.
+fn result(value: Result<u8, u8>) -> Outcome {
+    Outcome::Returned(encode(&value).unwrap())
+}
+
 fn returned() -> QueueResult {
-    QueueResult::Decided(Outcome::Returned(vec![1]))
+    QueueResult::Decided(result(Ok(1)))
 }
 
 fn runner_fate(fate: &Fate) -> Option<&Outcome> {
@@ -672,6 +677,40 @@ fn a_failed_intent_is_retained_until_acknowledged() {
     assert_eq!(runner.state.pending().len(), 1);
     assert_eq!(
         runner.step(StepInput::Host(HostCommand::Acknowledge(b"a".to_vec()))),
+        Some(EndReason::Malformed)
+    );
+}
+
+#[test]
+fn a_returned_error_is_retained_and_a_returned_ok_is_released() {
+    // Bug: a transact that returns its declared Error treated as a success, so the failed intent
+    // and its arguments leave pending() before the host acknowledges it.
+    // Oracle: CLIENT-SPEC 6: only `Returned` carrying `Ok` succeeds; a returned `Error` is Retained.
+    let mut runner = Runner::open(64);
+    runner.call(b"a", recovered(), b"q");
+    let resume = resume(&runner.take());
+    runner.call(b"b", recovered(), b"q");
+    owned(&mut runner, &resume, 1);
+    runner.take();
+    let error = result(Err(7));
+    runner.reply(vec![
+        row(0, 1, 1, 0, QueueResult::Decided(error.clone())),
+        row(1, 1, 1, 1, returned()),
+    ]);
+    assert_eq!(runner.fates().len(), 2);
+    let pending = runner.state.pending();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].intent, b"a".to_vec());
+    assert!(
+        matches!(&pending[0].phase, IntentPhase::Retained(FateOutcome::Runner(outcome, _)) if *outcome == error)
+    );
+    assert_eq!(
+        runner.step(StepInput::Host(HostCommand::Acknowledge(b"a".to_vec()))),
+        None
+    );
+    assert!(runner.state.pending().is_empty());
+    assert_eq!(
+        runner.step(StepInput::Host(HostCommand::Acknowledge(b"b".to_vec()))),
         Some(EndReason::Malformed)
     );
 }

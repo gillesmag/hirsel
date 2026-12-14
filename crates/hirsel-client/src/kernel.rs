@@ -3,7 +3,7 @@
 //!
 //! This is the session-memory profile. Nothing here reads a clock, a socket or storage.
 use crate::bindings::{EntryRole, PlaceConfiguration};
-use crate::codec::{CodecError, encode};
+use crate::codec::{CodecError, Reader, encode};
 use crate::lanes::Lane;
 use crate::playout::{RoomPlayback, RoomSample, Tick};
 use crate::protocol::{
@@ -137,6 +137,13 @@ fn fates(publication: &Publication) -> &[Fate] {
         Publication::Ended(end) => &end.fates,
         Publication::Room(_) | Publication::Latest(..) => &[],
     }
+}
+
+/// A queued intent's entry is a transact, so its returned bytes are a `Result[R, E]` and it
+/// succeeds only when that Result carries `Ok` (CLIENT-SPEC section 6).
+fn succeeded(outcome: &FateOutcome) -> bool {
+    matches!(outcome, FateOutcome::Runner(Outcome::Returned(bytes), _)
+        if Reader::new(bytes, false).count() == Ok(0))
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -572,9 +579,7 @@ impl ClientState {
                         else {
                             continue;
                         };
-                        if intent.queue.is_some()
-                            && !matches!(fate.outcome, FateOutcome::Runner(Outcome::Returned(_), _))
-                        {
+                        if intent.queue.is_some() && !succeeded(&fate.outcome) {
                             intent.retained = Some(fate.outcome.clone());
                         }
                     }
