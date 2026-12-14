@@ -74,7 +74,7 @@ impl CheckProduct {
     pub fn stage_cranelift_objects(
         &self,
         entry: &DefPath,
-        reached: Reachable<'_>,
+        reached: ReachedObjects<'_>,
         options: &NativeOptions,
         shared: &StagedObjects,
     ) -> Result<StagedObjectBuild, NativeStop> {
@@ -122,16 +122,13 @@ impl CheckProduct {
     fn stage_cranelift_once(
         &self,
         entry: &DefPath,
-        mut reached: Reachable<'_>,
+        mut reached: ReachedObjects<'_>,
         options: NativeOptions,
         shared: &StagedObjects,
         damaged: &BTreeSet<Identity>,
     ) -> Result<Result<StagedObjectBuild, Vec<Identity>>, NativeStop> {
         let (link_archives, foreign_modules, address, files, recorded_items, item_paths) = {
-            let inputs = reached
-                .native
-                .as_ref()
-                .expect("an object build's reachable set");
+            let inputs = &reached.native;
             let (link_archives, foreign_modules) =
                 self.preflight_foreign_link(&reached, entry, &options, inputs)?;
             let instances = reached.require_native(self, entry, &options)?;
@@ -171,10 +168,7 @@ impl CheckProduct {
         let (mut objects, table) = self.emit_reached(entry, &reached, &options)?;
         let store = Store::cas(&options.cas)?;
         let (link, cleanup) = {
-            let inputs = reached
-                .native
-                .as_ref()
-                .expect("an object build's reachable set");
+            let inputs = &reached.native;
             let reach = reached.reach.as_ref();
             let prior = reach.and_then(|r| r.prior.as_ref());
             match (reach, prior) {
@@ -238,10 +232,7 @@ impl CheckProduct {
         let source_rows = self.link_rows(prior, &recorded_items, &item_refs, same_files)?;
         let sources_digest = crate::reach::sources_digest(self, &source_rows)?;
         let staged_reach = {
-            let inputs = reached
-                .native
-                .as_ref()
-                .expect("an object build's reachable set");
+            let inputs = &reached.native;
             match (reached.reach.as_ref(), &draft, &table) {
                 (Some(reach), Some(draft), Some(table)) => {
                     let records = inputs
@@ -293,10 +284,10 @@ impl CheckProduct {
         drop(item_refs);
         drop(item_paths);
         drop(recorded_items);
-        let inputs = reached
-            .native
-            .take()
-            .expect("an object build's reachable set");
+        let ReachedObjects {
+            reached,
+            native: inputs,
+        } = reached;
         drop(reached);
         crate::link_batch::settle_for_link();
         let library_store = inputs.library.as_ref();

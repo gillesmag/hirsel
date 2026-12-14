@@ -55,8 +55,10 @@ use hirsel_core_ids::{ContentHash, DefPath};
 use hirsel_core_ir::Identity;
 use std::{collections::BTreeMap, io, path::Path, sync::Arc};
 
-pub fn reach_native<'r>(reached: &'r Reachable<'_>) -> Option<&'r crate::native::NativeInputs> {
-    reached.native.as_ref()
+pub fn reach_native<'r>(
+    reached: &'r crate::native::ReachedObjects<'_>,
+) -> &'r crate::native::NativeInputs {
+    &reached.native
 }
 pub fn reach_record<'r>(reached: &'r Reachable<'_>) -> Option<&'r crate::reach::Use> {
     reached.reach.as_ref()

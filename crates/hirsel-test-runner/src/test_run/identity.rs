@@ -363,7 +363,8 @@ impl CheckedLaunch<'_> {
             &hirsel_core_driver::native_entry::policy(options),
         )?;
         let launch = if explain || live.is_none() {
-            let (launch, hirsel_launcher) = test_launch_inputs(product, reached, options)?;
+            let (launch, hirsel_launcher) =
+                test_launch_inputs(product, self.native.as_ref(), options)?;
             if !hirsel_launcher && live.is_none() {
                 live = Some("unverified executable startup".into());
             }

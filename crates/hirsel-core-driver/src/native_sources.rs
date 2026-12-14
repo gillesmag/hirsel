@@ -8,7 +8,7 @@ impl CheckProduct {
     pub fn build_objects(
         &self,
         entry: &DefPath,
-        reached: &mut crate::Reachable<'_>,
+        reached: &mut crate::native::ReachedObjects<'_>,
         options: &NativeOptions,
     ) -> Result<BuildProduct, NativeStop> {
         self.build_objects_inner(entry, reached, options, None)
@@ -28,7 +28,7 @@ impl CheckProduct {
     fn build_objects_inner(
         &self,
         entry: &DefPath,
-        reached: &mut crate::Reachable<'_>,
+        reached: &mut crate::native::ReachedObjects<'_>,
         options: &NativeOptions,
         mut out_sources: Option<&mut Option<SourceMap>>,
     ) -> Result<BuildProduct, NativeStop> {

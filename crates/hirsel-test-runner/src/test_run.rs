@@ -500,6 +500,7 @@ struct CheckedLaunch<'a> {
     decl: &'a EntryDecl,
     options: NativeOptions,
     reached: hirsel_core_driver::Reachable<'a>,
+    native: Option<hirsel_core_driver::native::NativeInputs>,
     foreign_laws: bool,
     host_nondeterministic: bool,
 }
@@ -657,7 +658,8 @@ impl<'product> TestProduct<'product> {
         let recipe = checked.recipe();
         let CheckedLaunch {
             mut options,
-            mut reached,
+            reached,
+            native,
             isa,
             foreign_laws: foreign,
             host_nondeterministic,
@@ -674,7 +676,7 @@ impl<'product> TestProduct<'product> {
                 || stage_native
                 || matches!(options.backend, hirsel_core_driver::Backend::Llvm))
         {
-            let build = self.stage_native(test, reached, options, recipe, batch)?;
+            let build = self.stage_native(test, reached, native, options, recipe, batch)?;
             return Ok(PreparedTestLaunch::Staged(Box::new(StagedLaunch {
                 test: test.clone(),
                 build,
@@ -696,7 +698,8 @@ impl<'product> TestProduct<'product> {
             self.publish_reached(test, reached, options, None)?
                 .assemble()?
         } else {
-            self.0.build_objects(test, &mut reached, options)?
+            self.0
+                .build_objects(test, &mut link_only::objects(reached, native), options)?
         };
         if let Some(map) = built.coverage() {
             coverage::write_map(self.0, test, options, map);
@@ -752,13 +755,15 @@ impl<'product> TestProduct<'product> {
         options.store_teardown = self.0.store_teardown_def().is_some();
         let reach = |options: &NativeOptions| {
             if options.llvm_release() || !options.foreign_grants.is_empty() && !options.recording {
-                self.0.reachable_recipe(test, options)
+                Ok::<_, std::io::Error>((self.0.reachable_recipe(test, options)?, None))
             } else {
-                self.0
-                    .reachable_rebuilding(test, options, &Default::default(), planning)
+                let objects =
+                    self.0
+                        .reachable_rebuilding(test, options, &Default::default(), planning)?;
+                Ok((objects.reached, Some(objects.native)))
             }
         };
-        let mut reached = reach(&options)?;
+        let (mut reached, mut native) = reach(&options)?;
         sim_boundary::check_sim_foreign(self.0, decl, &reached, &options)?;
         let foreign_laws =
             recorded.is_some() && reached.unit_opacity(self.0, test)?.root_reaches_native();
@@ -768,7 +773,7 @@ impl<'product> TestProduct<'product> {
                 options.runtime = runtime.to_owned();
             }
             if !options.llvm_release() {
-                reached = reach(&options)?;
+                (reached, native) = reach(&options)?;
             }
         }
         reached.require()?;
@@ -777,6 +782,7 @@ impl<'product> TestProduct<'product> {
             decl,
             options,
             reached,
+            native,
             foreign_laws,
             host_nondeterministic: boundary.host_nondeterministic,
         })
@@ -844,28 +850,38 @@ impl<'product> TestProduct<'product> {
         let mut checked = self.checked_test_launch(test, options, None, false)?;
         let recipe = checked.recipe();
         drop(InheritedSlots::take(&mut checked.options));
-        self.stage_native(test, checked.reached, &checked.options, recipe, batch)
+        self.stage_native(
+            test,
+            checked.reached,
+            checked.native,
+            &checked.options,
+            recipe,
+            batch,
+        )
     }
 
     fn stage_link_only_objects(
         &self,
         test: &DefPath,
         options: &NativeOptions,
-        objects: &hirsel_core_driver::native::StagedObjects,
+        staged: &hirsel_core_driver::native::StagedObjects,
     ) -> Result<StagedBuild, NativeStop> {
         let mut checked = self.checked_test_launch(test, options, None, false)?;
         let recipe = checked.recipe();
         drop(InheritedSlots::take(&mut checked.options));
         if recipe {
-            self.publish_reached(test, checked.reached, &checked.options, None)
-                .map(StagedBuild::Release)
-        } else if matches!(checked.options.backend, hirsel_core_driver::Backend::Llvm) {
+            return self
+                .publish_reached(test, checked.reached, &checked.options, None)
+                .map(StagedBuild::Release);
+        }
+        let reached = link_only::objects(checked.reached, checked.native);
+        if matches!(checked.options.backend, hirsel_core_driver::Backend::Llvm) {
             self.0
-                .stage_objects(test, checked.reached, &checked.options, objects)
+                .stage_objects(test, reached, &checked.options, staged)
                 .map(StagedBuild::Objects)
         } else {
             self.0
-                .stage_cranelift_objects(test, checked.reached, &checked.options, objects)
+                .stage_cranelift_objects(test, reached, &checked.options, staged)
                 .map(StagedBuild::Objects)
         }
     }
@@ -874,6 +890,7 @@ impl<'product> TestProduct<'product> {
         &self,
         test: &DefPath,
         reached: hirsel_core_driver::Reachable<'_>,
+        native: Option<hirsel_core_driver::native::NativeInputs>,
         options: &NativeOptions,
         recipe: bool,
         batch: Option<&mut StagedBatch>,
@@ -886,14 +903,15 @@ impl<'product> TestProduct<'product> {
                 .publish_reached(test, reached, options, None)
                 .map(StagedBuild::Release),
             batch => {
-                let objects = batch.map(|batch| batch.objects.clone()).unwrap_or_default();
+                let staged = batch.map(|batch| batch.objects.clone()).unwrap_or_default();
+                let reached = link_only::objects(reached, native);
                 if matches!(options.backend, hirsel_core_driver::Backend::Llvm) {
                     self.0
-                        .stage_objects(test, reached, options, &objects)
+                        .stage_objects(test, reached, options, &staged)
                         .map(StagedBuild::Objects)
                 } else {
                     self.0
-                        .stage_cranelift_objects(test, reached, options, &objects)
+                        .stage_cranelift_objects(test, reached, options, &staged)
                         .map(StagedBuild::Objects)
                 }
             }

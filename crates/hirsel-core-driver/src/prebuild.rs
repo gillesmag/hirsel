@@ -120,7 +120,7 @@ impl CheckProduct {
         let mut materialized = crate::instances::InstanceSet::default()
             .materialize_hits()
             .for_target(Some(
-                crate::reachability::build_target(options).map_err(NativeStop::Input)?,
+                crate::native::build_target(options).map_err(NativeStop::Input)?,
             ));
         let mut resolver = hirsel_core_materialize::Resolver::default();
         let mut prebuilt = Prebuilt::default();

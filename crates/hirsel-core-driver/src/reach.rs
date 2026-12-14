@@ -759,40 +759,6 @@ pub(crate) fn patched(live: &WalkRows<'_>, prior: &Reach, changed: &[bool]) -> D
     }
 }
 
-/// The selection: `hirsel.core-reach.v8` over the environment digest, the
-/// image, the entry and its declaration part, whether it is a test, the
-/// entry policy and the instance limit.
-pub(crate) fn selection(
-    product: &CheckProduct,
-    records: &crate::instances::Records,
-    entry: &DefPath,
-    options: &NativeOptions,
-) -> io::Result<Option<ContentHash>> {
-    let decl = product
-        .native_entry
-        .as_ref()
-        .filter(|(path, _)| path == entry)
-        .map(|(_, decl)| (decl, false))
-        .or_else(|| product.test_entries.get(entry).map(|decl| (decl, true)));
-    let Some((decl, test)) = decl else {
-        return Ok(None);
-    };
-    hirsel_core_ids::encoding::key(
-        "hirsel.core-reach.v8",
-        &(
-            records.digest,
-            product.environment,
-            product.image.as_ref().map(|i| i.identity),
-            entry,
-            decl,
-            test,
-            crate::native_entry::policy(options),
-            options.instance_limit,
-        ),
-    )
-    .map(Some)
-}
-
 pub(crate) fn load(store: &Store, key: ContentHash) -> io::Result<Option<(Reach, usize)>> {
     let Some(bytes) = store.get(key)? else {
         return Ok(None);

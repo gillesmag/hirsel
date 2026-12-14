@@ -473,7 +473,7 @@ fn failure_sites_discarded_by_linker() {
     assert!(product.accepted(), "{:?}", product.diagnostics);
     let dev = native_options(Backend::Llvm, dir.path());
     let reached = product.reachable_objects(&entry, &dev).unwrap();
-    let inputs = reach_native(&reached).unwrap();
+    let inputs = reach_native(&reached);
     let mut objects = reached_objects(&product, &entry, &reached, &dev).unwrap();
     let main = reached
         .require()

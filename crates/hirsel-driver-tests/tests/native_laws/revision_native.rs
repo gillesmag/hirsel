@@ -687,7 +687,7 @@ fn link_weak_adapter_order(
     let entry = &main.definition;
     let reached = product.reachable_objects(entry, options).unwrap();
     let instances = reached.require().unwrap();
-    let inputs = reach_native(&reached).unwrap();
+    let inputs = reach_native(&reached);
     let [a, b] = owners.map(|owner| instances.iter().position(|i| i == owner).unwrap());
     assert!(a < b);
     let mut objects = reached_objects(&product, entry, &reached, options).unwrap();

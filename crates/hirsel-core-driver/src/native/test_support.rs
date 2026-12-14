@@ -78,7 +78,7 @@ pub fn native_inputs(
 pub fn reached_objects(
     product: &CheckProduct,
     entry: &DefPath,
-    reached: &Reachable<'_>,
+    reached: &super::ReachedObjects<'_>,
     options: &NativeOptions,
 ) -> Result<Vec<ObjectProduct>, NativeStop> {
     product

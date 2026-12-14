@@ -557,7 +557,7 @@ impl CheckProduct {
     pub fn stage_objects(
         &self,
         entry: &DefPath,
-        mut reached: Reachable<'_>,
+        reached: ReachedObjects<'_>,
         options: &NativeOptions,
         shared: &StagedObjects,
     ) -> Result<StagedObjectBuild, NativeStop> {
@@ -573,10 +573,10 @@ impl CheckProduct {
         }
         self.walk_program_exports(entry, &reached, options, |_, _, _| Ok(()))?;
         let options = options.with_bound_exec()?.into_owned();
-        let inputs = reached
-            .native
-            .take()
-            .expect("an object build's reachable set");
+        let ReachedObjects {
+            reached: mut reached,
+            native: inputs,
+        } = reached;
         debug_assert!(
             inputs.records.is_none(),
             "stage_objects handles non-record development builds"

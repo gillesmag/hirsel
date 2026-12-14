@@ -48,6 +48,9 @@ pub use object_product::ObjectProduct;
 use table::Table;
 mod instance_emit;
 mod options;
+mod reached;
+pub use reached::ReachedObjects;
+pub(crate) use reached::build_target;
 mod staged;
 pub use options::BuildProduct;
 pub use options::{EntryProvider, Link, NativeOptions, ReplayPlan, placement};
@@ -198,7 +201,7 @@ impl CheckProduct {
     ) -> Result<Vec<ObjectProduct>, NativeStop> {
         if !options.llvm_release() {
             let reached = self.reachable_objects(entry, options)?;
-            let inputs = reached.native.as_ref().expect("a build's reachable set");
+            let inputs = &reached.native;
             self.preflight_foreign_link(&reached, entry, options, inputs)?;
             let (objects, _) = self.emit_reached(entry, &reached, options)?;
             return Ok(objects);
@@ -232,10 +235,10 @@ impl CheckProduct {
     fn emit_reached(
         &self,
         entry: &DefPath,
-        reached: &Reachable<'_>,
+        reached: &ReachedObjects<'_>,
         options: &NativeOptions,
     ) -> Result<(Vec<ObjectProduct>, Option<Table>), NativeStop> {
-        let inputs = reached.native.as_ref().expect("a build's reachable set");
+        let inputs = &reached.native;
         let instances = reached.require_native(self, entry, options)?;
         if matches!(options.backend, Backend::Llvm) && options.codegen.optimized() {
             return Err(NativeStop::Entry(
@@ -473,16 +476,13 @@ impl CheckProduct {
     pub(crate) fn build_once(
         &self,
         entry: &DefPath,
-        reached: &mut Reachable<'_>,
+        reached: &mut ReachedObjects<'_>,
         options: &NativeOptions,
         damaged: &BTreeSet<Identity>,
         out_sources: Option<&mut Option<hirsel_core_ir::source::SourceMap>>,
     ) -> Result<Linked, NativeStop> {
         let (link_archives, foreign_modules, address, files, recorded_items, item_paths) = {
-            let inputs = reached
-                .native
-                .as_ref()
-                .expect("an object build's reachable set");
+            let inputs = &reached.native;
             let (link_archives, foreign_modules) =
                 self.preflight_foreign_link(reached, entry, options, inputs)?;
             let instances = reached.require_native(self, entry, options)?;
@@ -522,10 +522,7 @@ impl CheckProduct {
         let (mut objects, table) = self.emit_reached(entry, reached, options)?;
         let store = Store::cas(&options.cas)?;
         let (link, cleanup) = {
-            let inputs = reached
-                .native
-                .as_ref()
-                .expect("an object build's reachable set");
+            let inputs = &reached.native;
             let reach = reached.reach.as_ref();
             let prior = reach.and_then(|r| r.prior.as_ref());
             match (reach, prior) {
@@ -579,10 +576,7 @@ impl CheckProduct {
         let draft = reached.reach.as_mut().and_then(|reach| reach.draft.take());
         let item_refs: Vec<&DefPath> = item_paths.iter().collect();
         let (same_files, source_rows, sources, staged_reach) = {
-            let inputs = reached
-                .native
-                .as_ref()
-                .expect("an object build's reachable set");
+            let inputs = &reached.native;
             let reach = reached.reach.as_ref();
             let prior = reach.and_then(|r| r.prior.as_ref());
             let hit = reach.is_some_and(|r| r.hit);
@@ -640,10 +634,7 @@ impl CheckProduct {
         drop(table);
         drop(foreign);
         crate::link_batch::settle_for_link();
-        let inputs = reached
-            .native
-            .as_ref()
-            .expect("an object build's reachable set");
+        let inputs = &reached.native;
         let instances = reached.require_native(self, entry, options)?;
         let reach = reached.reach.as_ref();
         let prior = reach.and_then(|r| r.prior.as_ref());

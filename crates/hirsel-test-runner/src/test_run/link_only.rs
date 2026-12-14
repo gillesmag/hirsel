@@ -299,3 +299,13 @@ impl Staged {
         check_structure(&executable, &target)
     }
 }
+
+pub(super) fn objects<'a>(
+    reached: hirsel_core_driver::Reachable<'a>,
+    native: Option<hirsel_core_driver::native::NativeInputs>,
+) -> hirsel_core_driver::native::ReachedObjects<'a> {
+    hirsel_core_driver::native::ReachedObjects {
+        reached,
+        native: native.expect("an object launch reads its native inputs"),
+    }
+}

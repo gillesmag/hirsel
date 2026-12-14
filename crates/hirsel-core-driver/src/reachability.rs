@@ -34,7 +34,6 @@ pub struct Reachable<'a> {
     pub counters: crate::reach::ReachCounters,
     pub(crate) materialized: crate::instances::InstanceSet,
     pub(crate) graph: Option<Arc<Graph>>,
-    pub(crate) native: Option<crate::native::NativeInputs>,
     pub(crate) reach: Option<crate::reach::Use>,
 }
 
@@ -236,21 +235,6 @@ impl Reachable<'_> {
         Ok(function.to_string())
     }
 
-    pub(crate) fn require_native(
-        &self,
-        product: &CheckProduct,
-        entry: &DefPath,
-        options: &NativeOptions,
-    ) -> Result<&[Identity], NativeStop> {
-        let instances = self.require()?;
-        if options.recording
-            && let Some(stop) = self.recording_stop(product, entry)?
-        {
-            return Err(stop);
-        }
-        Ok(instances)
-    }
-
     /// The entry's code address. A complete reach hit holds it in the record head.
     pub fn address(&self, entry: &DefPath) -> Result<ContentHash, NativeStop> {
         if let Some(crate::reach::Use {
@@ -365,38 +349,6 @@ impl CheckProduct {
         })
     }
 
-    pub fn reachable_recipe(
-        &self,
-        entry: &DefPath,
-        options: &NativeOptions,
-    ) -> io::Result<Reachable<'_>> {
-        let _phase = crate::meter::trace::span("reach/keys");
-        let (limit, target, td) = (
-            options.instances(),
-            build_target(options)?,
-            options.store_teardown,
-        );
-        if !crate::working_sets::retaining() {
-            return hirsel_core_ids::published::catch_io(|| {
-                self.reachable_inner(entry, limit, None, None, Some(target), td)
-            });
-        }
-        let key = hirsel_core_ids::encoding::key(
-            "hirsel.recipe-reach.v1",
-            &(
-                self.environment,
-                self.image.as_ref().map(|i| i.identity),
-                entry,
-                limit.count,
-                target.triple(),
-                td,
-            ),
-        )?;
-        let record = crate::working_sets::RECIPE_REACH
-            .get_or(Some(key), || Ok::<_, io::Error>(Arc::default()))?;
-        self.reachable_recipe_record(entry, limit, &mut record.lock().unwrap(), Some(target), td)
-    }
-
     pub(crate) fn reachable_recipe_record(
         &self,
         entry: &DefPath,
@@ -408,146 +360,6 @@ impl CheckProduct {
         hirsel_core_ids::published::catch_io(|| {
             self.reachable_inner(entry, limit, None, Some(record), target, store_teardown)
         })
-    }
-    /// The build's reachable set for `options`. A Cranelift development build
-    /// reads its reach record: if every row it holds is live, the walk's result
-    /// is the record's; otherwise unchanged instances expand from its table and
-    /// the rest walk their instance records, so a hit materialises nothing.
-    pub fn reachable_objects(
-        &self,
-        entry: &DefPath,
-        options: &NativeOptions,
-    ) -> io::Result<Reachable<'_>> {
-        self.reachable_rebuilding(entry, options, &BTreeSet::new(), false)
-    }
-    /// [`Self::reachable_objects`], rebuilding the instances in `damaged`.
-    /// Plans, modules, and development object builds (Cranelift and LLVM)
-    /// decode compact bodies per instance.
-    pub fn reachable_rebuilding(
-        &self,
-        entry: &DefPath,
-        options: &NativeOptions,
-        damaged: &BTreeSet<Identity>,
-        _compact: bool,
-    ) -> io::Result<Reachable<'_>> {
-        let _phase = crate::meter::trace::span("reach");
-        let inputs = crate::native::native_inputs(self, options)?;
-        let target = Some(build_target(options)?);
-        let (lim, td) = (options.instances(), options.store_teardown);
-        let mut reached = hirsel_core_ids::published::catch_io(|| {
-            let Some(records) = inputs.records.as_ref() else {
-                return self.reachable_inner(entry, lim, None, None, target, td);
-            };
-            let Some(selection) = crate::reach::selection(self, records, entry, options)? else {
-                return self.reachable_inner(
-                    entry,
-                    lim,
-                    Some((records, None, damaged)),
-                    None,
-                    target,
-                    td,
-                );
-            };
-            let loaded = crate::reach::load(&records.store, selection)?;
-            let record_bytes = loaded.as_ref().map_or(0, |(_, n)| *n);
-            let prior = loaded.map(|(r, _)| r);
-            let clean = self.diagnostics.is_empty()
-                && self.incomplete.is_empty()
-                && self.resources.is_empty();
-            let constants = self.own_constants()?;
-            let live = crate::reach::WalkRows::new(self, target);
-            let changed = prior.as_ref().map(|p| p.changed(&live)).unwrap_or_default();
-            let entry_live = prior
-                .as_ref()
-                .is_some_and(|p| p.row(entry).is_some_and(|i| !changed[i]));
-            let hit = prior.as_ref().is_some_and(|prior| {
-                clean
-                    && damaged.is_empty()
-                    && prior.constants() == constants
-                    && !changed.contains(&true)
-                    // A contained module's import table needs its targets'
-                    // bodies, which a held record does not keep (FFI-16).
-                    && !prior.foreign().any(|function| {
-                        self.foreign_capture(function)
-                            .is_ok_and(|(_, capture)| capture.imports().is_some_and(|m| !m.is_empty()))
-                    })
-            });
-            if let (true, Some(held)) = (hit, &prior) {
-                let (bodies, declarations) = held.counts();
-                let instances = (0..held.len())
-                    .map(|i| held.entry(i).identity.clone())
-                    .collect();
-                let mut materialized = crate::instances::InstanceSet::default();
-                materialized
-                    .foreign
-                    .extend(held.foreign().cloned().map(Identity::plain));
-                self.bind_foreign_addresses(&mut materialized, lim)?;
-                return Ok(Reachable {
-                    bodies,
-                    declarations,
-                    diagnostics: vec![],
-                    incomplete: vec![],
-                    resources: vec![],
-                    first_stops: vec![],
-                    leading: None,
-                    instances: Ok(instances),
-                    counters: crate::reach::ReachCounters {
-                        expanded: held.len() as u64,
-                        record_bytes: record_bytes as u64,
-                        vector: held.rows() as u64,
-                        ..Default::default()
-                    },
-                    materialized,
-                    graph: None,
-                    native: None,
-                    reach: Some(crate::reach::Use {
-                        selection,
-                        prior: Some(prior.expect("a hit holds its record")),
-                        hit: true,
-                        entry_live,
-                        constants,
-                        draft: None,
-                    }),
-                });
-            }
-            let prior_rec = Some((
-                records,
-                Some((prior.as_ref(), &changed[..], &constants[..])),
-                damaged,
-            ));
-            let mut reached = self.reachable_inner(entry, lim, prior_rec, None, target, td)?;
-            reached.counters.record_bytes = record_bytes as u64;
-            let complete = reached.accepted() && reached.first_stops.is_empty();
-            let draft = match (complete, reached.graph.take()) {
-                (false, _) => None,
-                (true, Some(graph)) => {
-                    let mut rows = crate::reach::WalkRows::new(self, target);
-                    for (path, _) in graph.keys() {
-                        rows.header(path);
-                    }
-                    let draft = crate::reach::Draft::walked(rows.rows, &graph);
-                    reached.graph = Some(graph);
-                    Some(draft)
-                }
-                (true, None) => Some(crate::reach::patched(
-                    &live,
-                    prior.as_ref().unwrap(),
-                    &changed,
-                )),
-            };
-            reached.counters.vector = draft.as_ref().map_or(0, |d| d.len(prior.as_ref())) as u64;
-            reached.reach = Some(crate::reach::Use {
-                selection,
-                prior,
-                hit: false,
-                entry_live,
-                constants,
-                draft,
-            });
-            Ok(reached)
-        })?;
-        reached.native = Some(inputs);
-        Ok(reached)
     }
     fn expand(
         &self,
@@ -611,7 +423,7 @@ impl CheckProduct {
         Ok((edges, false))
     }
     #[allow(clippy::type_complexity)]
-    fn reachable_inner(
+    pub(crate) fn reachable_inner(
         &self,
         entry: &DefPath,
         limit: InstanceLimit,
@@ -944,7 +756,6 @@ impl CheckProduct {
             counters,
             materialized,
             graph,
-            native: None,
             reach: None,
         })
     }
@@ -957,14 +768,6 @@ pub const TARGET: &str = "x86_64-unknown-linux-gnu";
 pub fn default_target() -> hirsel_core_layout::Target {
     hirsel_core_layout::Target::from_triple(crate::reachability::TARGET)
         .expect("a supported target")
-}
-pub(crate) fn build_target(options: &NativeOptions) -> io::Result<hirsel_core_layout::Target> {
-    hirsel_core_layout::Target::from_triple(&options.target).ok_or_else(|| {
-        io::Error::other(format!(
-            "PROG-6: `target` names no target {}",
-            options.target
-        ))
-    })
 }
 
 pub use unit_opacity::foreign_recording_refusal;

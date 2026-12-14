@@ -20,6 +20,7 @@ pub(crate) use dispatch::watch_resident_scratch;
 pub use dispatch::{is_compiler_worker, main};
 mod lean;
 mod module;
+mod objects;
 mod output;
 use output::{Output, ReachableOutput, fix::warm_check, output_kind};
 mod packages;
@@ -830,7 +831,7 @@ fn run_compiler_request(
             && (recipe_command
                 || grant_lines
                 || matches!(&prepared, Some(Ok(options)) if options.llvm_release()));
-    let mut reach = None;
+    let (mut reach, mut reach_native) = (None, None);
     if foreign_replay {
         let entry = selected_entry.as_ref().ok_or("replay requires an entry")?;
         let reached = match &prepared {
@@ -848,9 +849,7 @@ fn run_compiler_request(
             }
             return conclude(Outcome::Exit(2));
         }
-        if use_recipe {
-            reach = Some(reached);
-        }
+        reach = use_recipe.then_some(reached);
         if let Some(Ok(options)) = &mut prepared {
             let header =
                 crate::tape_cli::header(Path::new(&options.replay.as_ref().unwrap().path))?;
@@ -865,7 +864,7 @@ fn run_compiler_request(
             .ok_or("build/run requires an entry")?;
         reach = Some(match &prepared {
             Some(Ok(options)) if use_recipe => product.reachable_recipe(entry, options)?,
-            Some(Ok(options)) => product.reachable_objects(entry, options)?,
+            Some(Ok(options)) => objects::reach(&product, entry, options, &mut reach_native)?,
             _ => product.reachable(entry, InstanceLimit::native(instance_limit))?,
         });
     }
@@ -1016,7 +1015,7 @@ fn run_compiler_request(
                 Err(error) => Err(error),
             }
         } else {
-            product.build_objects(entry, reached, options)
+            objects::build(&product, entry, &mut reach, reach_native.take(), options)
         };
         output::finish_assembled(
             assembled,

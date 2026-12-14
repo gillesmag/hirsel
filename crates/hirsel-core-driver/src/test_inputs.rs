@@ -134,11 +134,11 @@ pub fn test_launch_inputs_without_reach(
 
 pub fn test_launch_inputs(
     product: &CheckProduct,
-    reached: &Reachable<'_>,
+    native: Option<&crate::native::NativeInputs>,
     options: &NativeOptions,
 ) -> Result<(ContentHash, bool), NativeStop> {
     let other;
-    let inputs = if let Some(inputs) = &reached.native {
+    let inputs = if let Some(inputs) = native {
         inputs
     } else {
         other = crate::native::native_inputs(product, options)?;
