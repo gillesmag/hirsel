@@ -104,6 +104,9 @@ struct HandoverEscrow {
 pub struct Client {
     wire: Option<Channel>,
     incoming: bool,
+    // ChildHello consents to one role: this claim, or exporting while serving.
+    // Activation ends the claim role, so a later export needs a fresh hello.
+    hello: bool,
     claimed: bool,
     active: Option<Request>,
     begun: bool,
@@ -115,6 +118,7 @@ impl Client {
         Self {
             wire: None,
             incoming: false,
+            hello: false,
             claimed: false,
             active: None,
             begun: false,
@@ -123,18 +127,8 @@ impl Client {
     }
 
     pub fn connect(stream: UnixStream, incoming: bool) -> io::Result<Self> {
-        let wire = Channel::new(stream)?;
-        wire.send(
-            &ChildHello {
-                wire_version: HANDOVER_WIRE_V1,
-                tcp_option_layout_version: TCP_OPTION_LAYOUT_V1,
-                fd_headroom: fd_headroom(64),
-            },
-            None,
-            Channel::deadline(Instant::now() + Duration::from_secs(2)),
-        )?;
         Ok(Self {
-            wire: Some(wire),
+            wire: Some(Channel::new(stream)?),
             incoming,
             ..Self::cold()
         })
@@ -145,6 +139,21 @@ impl Client {
             return Err(Error::RecordingUnsupported);
         }
         self.wire.as_mut().ok_or(Error::Unsupported)
+    }
+
+    fn participate(&mut self) -> Result<(), Error> {
+        if !std::mem::replace(&mut self.hello, true) {
+            self.broker()?.send(
+                &ChildHello {
+                    wire_version: HANDOVER_WIRE_V1,
+                    tcp_option_layout_version: TCP_OPTION_LAYOUT_V1,
+                    fd_headroom: fd_headroom(64),
+                },
+                None,
+                Channel::deadline(Instant::now() + Duration::from_secs(2)),
+            )?;
+        }
+        Ok(())
     }
 
     pub fn wait_request(
@@ -160,6 +169,7 @@ impl Client {
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
+        self.participate()?;
         let (frame, _) = self.broker()?.receive(check)?;
         self.accept_request(frame)
     }
@@ -316,6 +326,7 @@ impl Client {
             return Ok(None);
         }
         let headroom = fd_headroom(64);
+        self.participate()?;
         let wire = self.broker()?;
         wire.send(
             &ClaimStart {
@@ -419,6 +430,7 @@ impl Client {
             return Err(Error::BrokerLost);
         }
         self.incoming = false;
+        self.hello = false;
         Ok(())
     }
 }

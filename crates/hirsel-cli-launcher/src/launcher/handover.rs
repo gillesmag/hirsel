@@ -99,6 +99,29 @@ impl Endpoint {
         Ok(())
     }
 
+    /// An exporter consents only with a ChildHello already sent while serving.
+    /// A claim's hello ended at activation, so silence refuses without waiting.
+    pub fn participating(&mut self) -> Result<()> {
+        if self.claimant {
+            return Err(Refused::Failed);
+        }
+        if !self.hello {
+            match self.wire.try_receive()? {
+                Some((
+                    ChildHello {
+                        wire_version,
+                        tcp_option_layout_version,
+                        ..
+                    },
+                    None,
+                )) if (wire_version, tcp_option_layout_version) == VERSION => self.hello = true,
+                Some((ChildHello { .. }, None)) => return Err(Refused::VersionMismatch),
+                _ => return Err(Refused::Failed),
+            }
+        }
+        Ok(())
+    }
+
     fn ready(&mut self, end: Instant) -> Result<u32> {
         if !self.claimant {
             return Err(Refused::Failed);
@@ -150,10 +173,9 @@ impl LauncherEscrow {
         headroom: u32,
         end: Instant,
     ) -> Result<Self> {
-        if id == 0 || old.claimant {
+        if id == 0 || !old.hello {
             return Err(Refused::Failed);
         }
-        old.compatible(end)?;
         let wire = &mut old.wire;
         wire.send(
             &HandoverRequest {
@@ -274,6 +296,7 @@ impl LauncherEscrow {
             return Activation::Lost;
         }
         new.claimant = false;
+        new.hello = false;
         Activation::Delivered(count)
     }
 }
@@ -366,15 +389,11 @@ impl HandoverBroker {
         new: &mut Endpoint,
         new_process: &mut impl Custody,
     ) -> Result<LauncherEscrow> {
-        if id == 0 || old.claimant || !new.claimant {
+        if id == 0 || !new.claimant {
             return Err(Refused::Failed);
         }
         let end = Instant::now() + Duration::from_millis(OFFER_MS);
-        let ready = new.ready(end).and_then(|room| {
-            old.compatible(end)?;
-            Ok(room)
-        });
-        let room = match ready {
+        let room = match old.participating().and_then(|()| new.ready(end)) {
             Ok(room) => room,
             Err(e) => {
                 new_process
@@ -440,11 +459,11 @@ impl HandoverBroker {
         if target != VERSION {
             return Err(Refused::VersionMismatch);
         }
-        if id == 0 || old.claimant || self.held.contains_key(group) {
+        if id == 0 || self.held.contains_key(group) {
             return Err(Refused::Failed);
         }
+        old.participating()?;
         let end = Instant::now() + Duration::from_millis(OFFER_MS);
-        old.compatible(end)?;
         LauncherEscrow::collect(self.limits, old, id, u32::MAX, end).inspect_err(|e| {
             if !matches!(e, Refused::Rejected(_)) {
                 old.abort(id, e);

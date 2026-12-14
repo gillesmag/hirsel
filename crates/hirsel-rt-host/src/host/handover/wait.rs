@@ -50,11 +50,8 @@ unsafe extern "C" fn wait(state: *mut u8, _: *mut Request, token: u64) -> Wait {
     p.timer.1 = token;
     // SAFETY: drive pins the clock for this wait.
     let due = unsafe { DeadlineSite::Provider.query(p.timer.0, token) };
-    if matches!(due, Due::Passed) {
-        p.result = Some(Err(Error::TimedOut));
-        return Wait::default();
-    }
     let mut end = due.host();
+    let mut client = None;
     if !LAUNCH_RECORDING.load(Ordering::Acquire) {
         let Ok(mut c) = CLIENT.try_lock() else {
             p.result = Some(Err(Error::StaleRequest));
@@ -64,6 +61,19 @@ unsafe extern "C" fn wait(state: *mut u8, _: *mut Request, token: u64) -> Wait {
             p.result = Some(Err(Error::StaleRequest));
             return Wait::default();
         }
+        if c.wire.is_some()
+            && let Err(e) = c.participate()
+        {
+            p.result = Some(Err(e));
+            return Wait::default();
+        }
+        client = Some(c);
+    }
+    if matches!(due, Due::Passed) {
+        p.result = Some(Err(Error::TimedOut));
+        return Wait::default();
+    }
+    if let Some(mut c) = client {
         if let Some(wire) = &mut c.wire {
             match wire.try_receive() {
                 Ok(Some((frame, _))) => {

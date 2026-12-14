@@ -2269,6 +2269,14 @@ and entries in staging order only after activation. Each stream carries its
 origin, local address, peer and state. A listening entry carries its address
 and state. State is opaque bytes with no descriptor or capability authority.
 
+A serving process can be asked to export only after its own `wait_request`.
+A claim never opts the successor in to its next replacement: after
+activation it must call `wait_request` again. A replacement of a process that
+has not opted in is refused at once, and the process keeps every socket.
+The launcher does not wait for the opt-in, so a process that reacts to a
+cutover opts in ahead of it: a `wait_request` whose deadline has already
+passed opts in and returns `TimedOut`.
+
 A request sets the id, time budget, socket count and individual and total
 state limits. Only its active id can begin a batch. The batch owns staged
 entries until commit or drop. A failed stage returns the original endpoint

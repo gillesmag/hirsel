@@ -330,6 +330,7 @@ fn committed_reap_and_release_gate_real_runtime_claim() {
                 )
                 .unwrap()
         });
+        old.compatible(deadline()).unwrap();
         let result = recovery.export(&broker, &launch, 5, &mut old, &mut process, &mut host);
         let decision = predecessor.join().unwrap();
         if phase == "reject" {

@@ -266,6 +266,27 @@ fn successor(role: &str, mut control: UnixStream, wire: UnixStream) {
         c.claim(&grants, None, false, limit()),
         Err(Error::AlreadyClaimed)
     ));
+    if role == "relay" {
+        let request = c.wait_request(limit()).unwrap();
+        c.begin(request.id).unwrap();
+        let items = entries
+            .into_iter()
+            .map(|e| Staged {
+                fd: Arc::new(e.fd),
+                meta: e.meta,
+                state: e.state,
+            })
+            .collect();
+        assert!(matches!(
+            c.commit(request.id, items, limit()).unwrap(),
+            Decision::Committed
+        ));
+        c.fenced(request.id).unwrap();
+        return;
+    }
+    if role == "quiet" {
+        control.read_exact(&mut [0]).unwrap();
+    }
     let listener = entries.pop().unwrap();
     assert_eq!(listener.state, b"listener");
     let l = TcpListener::from(listener.fd);
@@ -471,6 +492,42 @@ fn warm_shared_stream_listener_fence_and_bounded_exit() {
 }
 
 #[test]
+fn an_activated_claimant_exports_only_after_its_own_wait_request() {
+    for relay in [false, true] {
+        let broker = HandoverBroker::default();
+        let (mut a_end, mut a, mut peer) = serving("normal");
+        let (mut b_end, mut b) = spawn(if relay { "relay" } else { "quiet" });
+        assert_eq!(
+            broker.warm(ID, &mut a_end, &mut a, &mut b_end, &mut b),
+            Outcome::Decided(HandoverDecision::Activated(2), Cleanup::Pending)
+        );
+        if relay {
+            b_end
+                .compatible(Instant::now() + Duration::from_secs(8))
+                .unwrap();
+        }
+        let (mut c_end, mut c) = spawn("new");
+        let started = Instant::now();
+        let outcome = broker.warm(ID, &mut b_end, &mut b, &mut c_end, &mut c);
+        let elapsed = started.elapsed();
+        let queue = queued(&mut peer, true);
+        if relay {
+            assert_eq!(
+                outcome,
+                Outcome::Decided(HandoverDecision::Activated(2), Cleanup::Pending)
+            );
+            verify(queue, b"new", &mut c);
+        } else {
+            assert_eq!(outcome, Outcome::BeforeCommit(Refused::Failed));
+            assert!(elapsed < Duration::from_millis(OFFER_MS), "{elapsed:?}");
+            assert!(c.child.try_wait().unwrap().is_some());
+            b.control.write_all(&[1]).unwrap();
+            verify(queue, b"new", &mut b);
+        }
+    }
+}
+
+#[test]
 fn skew_never_quiesces_and_preparation_failure_resumes_old() {
     for (role, new_role, reason) in [
         ("normal", "deny", 1),
@@ -572,8 +629,6 @@ fn escrow_accept_queue_fin_reset_and_reopen() {
 #[test]
 fn recorded_child_never_starts_claim() {
     let (mut new, mut child) = spawn("record");
-    new.compatible(Instant::now() + Duration::from_secs(8))
-        .unwrap();
     assert!(child.child.wait().unwrap().success());
     assert!(new.wire.receive(limit()).is_err());
 }

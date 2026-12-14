@@ -13,7 +13,10 @@ The predecessor calls `std.sim.handover.start(n, mode, fault)`. Choose
 `WarmOverlap` to run both generations together or `EscrowAcrossReap` to
 hold the offered sockets across the predecessor's exit. Use `Healthy` for
 a normal replacement or select a fault such as `KillNewBeforePrepared`.
-A fresh Unit calls `handover.claim` as the candidate. If the candidate
+The predecessor opts in to exporting with `handover.wait_request`. A
+candidate's claim against a predecessor that has not opted in since its own
+activation fails with `Aborted` before any request, and the predecessor keeps
+its sockets. A fresh Unit calls `handover.claim` as the candidate. If the candidate
 rejects the batch after reap, another Unit can claim it for the reopened
 predecessor.
 

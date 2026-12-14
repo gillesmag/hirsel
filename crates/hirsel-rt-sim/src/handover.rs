@@ -129,6 +129,9 @@ pub struct SimHandoverBroker {
     pub(super) items: Vec<SimHandoverItem>,
     pub(super) adopted: Vec<u64>,
     pub(super) claimed: BTreeSet<SimUnitId>,
+    // Processes whose ChildHello is current: a pending claim, or an export
+    // opt-in by wait_request. Activation ends the claim's hello.
+    pub(super) hello: BTreeSet<SimUnitId>,
     pub(super) waiting: BTreeSet<SimUnitId>,
     pub(super) scopes: BTreeMap<SimUnitId, SimProcessScope>,
     pub(super) roots: BTreeMap<SimUnitId, SimUnitId>,
@@ -364,6 +367,7 @@ impl SimWorld {
         }
         b.roots.insert(unit, unit);
         b.scopes.insert(unit, scope);
+        b.hello.insert(unit);
         b.new = Some(unit);
         b.phase = Phase::Delivering;
         b.adopted.clear();
@@ -409,6 +413,7 @@ impl SimWorld {
             attached.push((key, item.socket, edge));
         }
         if rollback.is_none() {
+            b.hello.remove(&unit);
             b.phase = Phase::Active;
         }
         SimHandoverReply::Attach(attached, rollback)

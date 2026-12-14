@@ -595,6 +595,7 @@ fn live_request(mut db: store.Db, take s: Socket, version: u8) -> Socket waits {
 fn live_old(
     mut db: store.Db,
     d: Dir,
+    c: Clock,
     h: Handover,
     n: Net,
     input: Stdin,
@@ -616,6 +617,11 @@ fn live_old(
     std.codec.put_u16(mut port, addr.port)
     result.unwrap(std.file.write(d, "port", port))
     let (take socket, _) = result.unwrap(host.accept(mut l, Never))
+    // The launcher reads this opt-in without waiting, and the cutover
+    // only arrives after the reply below.
+    let Error(TimedOut) = handover.wait_request(h, At(c, 0)) else {
+        fail("export opt-in")
+    }
     let live = live_request(mut db, take socket, 1)
     let HostCutover(attempt, digest, ..) = live_receive(input, commands) else {
         fail("pause")
@@ -660,7 +666,7 @@ pub fn live_handover(
         store.writer_opening(Directory, 268435456, store.default_settings()),
     ))
     if role == "cold" {
-        live_old(mut db, d, h, n, input, out, rollback)
+        live_old(mut db, d, c, h, n, input, out, rollback)
     } else {
         let version: u64 = if role == "new" {
             2

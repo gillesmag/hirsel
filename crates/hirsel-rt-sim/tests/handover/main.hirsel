@@ -335,6 +335,152 @@ fn run(
     assert(lose || reset || sent == 1)
 }
 
+fn tagged(text: Bytes) -> Bytes {
+    let mut tag: Bytes = list.new()
+    list.append(mut tag, text)
+    tag
+}
+
+fn take_pair(take incoming: List[handover.HandoverEntry]) -> (Socket, Bytes, Listener) {
+    let mut items = take incoming
+    assert(list.len(items) == 2)
+    let Listening(listener: take listener, local: _, state: _) = option.unwrap(list.pop(mut items)) else {
+        fail("expected the listener last")
+    }
+    let Stream(
+        socket: take socket,
+        origin: _,
+        local: _,
+        peer: _,
+        state: take state,
+    ) = option.unwrap(list.pop(mut items)) else {
+        fail("expected the stream first")
+    }
+    (take socket, take state, take listener)
+}
+
+fn expect(mut r: ReadHalf, wanted: Bytes) waits {
+    let mut data: Bytes = list.with_capacity(4)
+    assert(result.unwrap(host.recv_bounded(mut r, mut data, 4, Never)) == 1)
+    assert(data == wanted)
+}
+
+type Successor: cross {
+    h: Handover,
+    n: Net,
+    c: Clock,
+    mode: std.sim.handover.Mode,
+    relay: bool,
+    control: Socket
+}
+
+// B claims from A, then starts its own replacement. Only a relay opts in to
+// exporting, by its own wait_request after activation.
+fn successor(take job: Successor) -> u64 waits {
+    let Successor(h, n, c, mode, relay, control: take control) = take job
+    let Ok(Claimed(id: _, items: take items)) = handover.claim(h, n, Some(c), Never) else {
+        return 9
+    }
+    let (take socket, take state, take listener) = take_pair(take items)
+    assert(state == b"a")
+    result.unwrap(std.sim.handover.start(n, mode, Healthy))
+    let (take cr, take cw) = net.split(take control)
+    let mut r = take cr
+    let mut w = take cw
+    if relay {
+        let req = result.unwrap(handover.wait_request(h, Never))
+        assert(result.unwrap(host.send_pair(mut w, b"r", b"", Never)) == 1)
+        let mut batch = result.unwrap(handover.begin(h, req))
+        result.unwrap(handover.stage_socket(mut batch, take socket, tagged(b"b")))
+        result.unwrap(handover.stage_listener(mut batch, take listener, tagged(b"l")))
+        let Ok(Committed) = handover.commit(h, take batch, Never) else {
+            return 8
+        }
+        return 1
+    }
+    assert(result.unwrap(host.send_pair(mut w, b"q", b"", Never)) == 1)
+    expect(mut r, b"g")
+    let (take sr, take sw) = net.split(take socket)
+    let mut stream = take sr
+    expect(mut stream, b"x")
+    let mut l = take listener
+    let (take queued, _) = result.unwrap(host.accept(mut l, Never))
+    let _ = take queued
+    let _ = take sw
+    1
+}
+
+type Next: cross {
+    h: Handover,
+    n: Net,
+    c: Clock
+}
+
+fn next(take job: Next) -> u64 waits {
+    let Next(h, n, c) = take job
+    match handover.claim(h, n, Some(c), Never) {
+        Ok(Claimed(id: _, items: take items)) => {
+            let (take socket, take state, take listener) = take_pair(take items)
+            assert(state == b"b")
+            let (take sr, take sw) = net.split(take socket)
+            let mut stream = take sr
+            expect(mut stream, b"x")
+            let _ = take sw
+            let _ = take listener
+            1
+        },
+        Error(Aborted) => 2,
+        _ => 9,
+    }
+}
+
+// A -> B -> C. B's claim during the first replacement never opts it in to
+// the second: a silent B keeps its sockets and C is refused before any request.
+fn chain(t: Tasks, h: Handover, n: Net, c: Clock, mode: std.sim.handover.Mode, relay: bool) waits {
+    result.unwrap(std.sim.handover.configure(n, SetAllowances(tcp_kernel_bytes: 65536)))
+    result.unwrap(std.sim.handover.start(n, mode, Healthy))
+    let (take listener, addr) = result.unwrap(host.listen_with(n, net.localhost(0), 4, net.tcp_defaults()))
+    let mut l = take listener
+    let client = result.unwrap(host.connect(n, addr, Never))
+    let (take server, _) = result.unwrap(host.accept(mut l, Never))
+    let control = result.unwrap(host.connect(n, addr, Never))
+    let (take far, _) = result.unwrap(host.accept(mut l, Never))
+    let req = result.unwrap(handover.wait_request(h, Never))
+    let mut batch = result.unwrap(handover.begin(h, req))
+    result.unwrap(handover.stage_socket(mut batch, take server, tagged(b"a")))
+    result.unwrap(handover.stage_listener(mut batch, take l, tagged(b"l")))
+    let b = result
+        .unwrap(task.spawn_unit(t, bytes 262144, Successor(h, n, c, mode, relay, control: take far), successor))
+    let Ok(Committed) = handover.commit(h, take batch, Never) else {
+        fail("A -> B rolled back")
+    }
+    let (take cr, take cw) = net.split(take control)
+    let mut r = take cr
+    let mut w = take cw
+    expect(mut r, if relay {
+        b"r"
+    } else {
+        b"q"
+    })
+    let (take pr, take pw) = net.split(take client)
+    let mut peer = take pw
+    assert(result.unwrap(host.send_pair(mut peer, b"x", b"", Never)) == 1)
+    let before = host.mono_ns(c)
+    let candidate = result.unwrap(task.spawn_unit(t, bytes 262144, Next(h, n, c), next))
+    let claimed = result.unwrap(task.join(take candidate))
+    if relay {
+        assert(claimed == 1)
+    } else {
+        assert(claimed == 2 && host.mono_ns(c) < before + 5_000_000_000)
+        let queued = result.unwrap(host.connect(n, addr, Never))
+        assert(result.unwrap(host.send_pair(mut w, b"g", b"", Never)) == 1)
+        let _ = take queued
+    }
+    assert(result.unwrap(task.join(take b)) == 1)
+    let _ = take pr
+    let _ = take peer
+}
+
 fn matches_precommit_loss(fault: std.sim.handover.Fault) -> bool {
     match fault {
         KillOldDuringOffer | DropBrokerBeforeCommit => true,
@@ -373,6 +519,9 @@ fn handover_l3(tasks: Tasks, h: Handover, n: Net, c: Clock) -> Result[(), ()] wa
         for mode in modes {
             for fault in faults {
                 run(tasks, h, n, c, mode, fault, stamped, Normal)
+            }
+            for relay in [false, true] {
+                chain(tasks, h, n, c, mode, relay)
             }
             let cases: List[
                 Admission,

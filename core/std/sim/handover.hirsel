@@ -1,6 +1,7 @@
 /// NET-21 runs one replacement at a time in a simulated world. The caller of
-/// start is OLD. A fresh Unit calls handover.claim as the candidate. After
-/// rejection across reap a fresh Unit can claim again as reopened OLD.
+/// start is OLD and exports only after its own wait_request, even when a
+/// claim activated it. A fresh Unit calls handover.claim as the candidate.
+/// After rejection across reap a fresh Unit can claim again as reopened OLD.
 pub type Mode: cross = WarmOverlap | EscrowAcrossReap
 
 pub type OsProfile: cross = Linux | Darwin

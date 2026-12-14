@@ -60,6 +60,7 @@ fn lost() {
         let b = &mut w.handover;
         if let Some(new) = b.new.take() {
             b.scopes.remove(&new);
+            b.hello.remove(&new);
         }
         b.phase = Phase::Lost;
         b.items.iter().map(|i| i.socket).collect::<Vec<_>>()
@@ -75,6 +76,7 @@ fn abort(reason: u8) {
         let b = &mut w.handover;
         if let Some(new) = b.new.take() {
             b.scopes.remove(&new);
+            b.hello.remove(&new);
         }
         b.claim_cancelled = false;
         b.phase = if b.old_reaped {
@@ -221,6 +223,11 @@ pub(super) fn dispatch(op: Op) -> Response {
             w.handover.files.remove(&sock);
             Ok(Reply::Done)
         }),
+        Op::Hello => world(|w| {
+            let root = w.handover.root(unit);
+            w.handover.hello.insert(root);
+            Ok(Reply::Done)
+        }),
         Op::Request if old == unit && phase == Phase::Hello => {
             crossing(Step::HelloExchanged);
             if fault == Fault::VersionSkew {
@@ -312,6 +319,14 @@ pub(super) fn dispatch(op: Op) -> Response {
             }
             if phase == Phase::Idle || unit == old {
                 return Err(14);
+            }
+            // The launcher reads OLD's hello without waiting. A process that
+            // never called wait_request since it last activated is not
+            // exporting, so the candidate is refused before any request.
+            if phase == Phase::Hello && world(|w| !w.handover.hello.contains(&w.handover.root(old)))
+            {
+                abort(0);
+                return Err(13);
             }
             match wait(unit, |b| {
                 b.phase == Phase::Reopen

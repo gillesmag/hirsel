@@ -1807,8 +1807,13 @@ RUNNER-SPEC §14.
 
 A dedicated, unrecorded serving launch granted `Handover` receives a private
 connected Unix stream at fd 18. Startup checks the parent, slot and mode in
-`HIRSEL_HANDOVER`, removes it before exposing the environment and sends
-`ChildHello`. The launcher refuses live claims on a recording launch. A
+`HIRSEL_HANDOVER` and removes it before exposing the environment. The
+process sends `ChildHello` only when it takes part: before `ClaimStart` in a
+claim, or at its first `wait_request` while serving. Activation ends a claim's
+hello, so a successor must call `wait_request` again before it can export.
+The launcher reads an exporter's hello without waiting and refuses a process
+that has not sent one before any `HandoverRequest`, leaving it the sole owner
+of its sockets. The launcher refuses live claims on a recording launch. A
 normal start is cold. `StartClaim` selects a claimant. These explicit session
 orders preserve the Store ownership rules. The session tags are 50 for
 `StartClaim`, 51 for `WarmOverlap`, 52 for `ExportToEscrow` and 53 for

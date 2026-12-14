@@ -73,6 +73,7 @@ pub(super) fn exchange(
 ) -> Result<u64, Error> {
     let r = match action {
         0 => {
+            call(Op::Hello)?;
             check()?;
             call(Op::Request)?
         }

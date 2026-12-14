@@ -848,6 +848,7 @@ pub struct SimHandoverItem {
 pub enum SimHandoverOp {
     Bind(u64, SimObjectId),
     Unbind(SimObjectId),
+    Hello,
     Request,
     Begin(u64),
     Stage(u64, SimHandoverItem),
