@@ -64,6 +64,7 @@ mod link_check;
 mod relay;
 #[cfg(feature = "unit-check")]
 mod relay_check;
+mod service;
 mod wire;
 #[cfg(feature = "unit-check")]
 mod wire_check;
@@ -103,101 +104,7 @@ pub use wire_send_check::check_link_send_parking_and_cancel;
 
 type Answer = (u8, Vec<u8>);
 
-/// The run's one attachment and its HC-6 links. Dropping the last designation closes it.
-pub(crate) struct Service {
-    link: Arc<link::Link>,
-    links: Mutex<Links>,
-}
-
-/// The run's link ends by ordinal. Opens and accepts share one counter from 1; an ordinal
-/// is never reused, and its end lives until the run ends.
-#[derive(Default)]
-struct Links {
-    last: u64,
-    ends: std::collections::HashMap<u64, Arc<carrier::Endpoint>>,
-}
-
-impl Service {
-    fn new(link: Arc<link::Link>) -> Self {
-        Self {
-            link,
-            links: Mutex::default(),
-        }
-    }
-
-    /// The next ordinal, naming `end`. Assigned as the op retires, never by a helper.
-    fn bind(&self, end: carrier::Endpoint) -> u64 {
-        let mut links = self
-            .links
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        links.last += 1;
-        let ordinal = links.last;
-        links.ends.insert(ordinal, Arc::new(end));
-        ordinal
-    }
-
-    fn end(&self, ordinal: u64) -> Option<Arc<carrier::Endpoint>> {
-        let links = self
-            .links
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        links.ends.get(&ordinal).cloned()
-    }
-
-    /// Close the requested half(es) (`1 = IN`, `2 = OUT`, `3 = BOTH`) of `ordinal`.
-    /// Frees the slot immediately once both halves have been closed. Idempotent on
-    /// unknown or already-closed ordinals; zero heap allocations.
-    fn close_link(&self, ordinal: u64, mask: u8) {
-        let mask = mask & carrier::CLOSE_BOTH;
-        if mask == 0 {
-            return;
-        }
-        let (end, removed) = {
-            let mut links = self
-                .links
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let Some(end) = links.ends.get(&ordinal).cloned() else {
-                return;
-            };
-            let both_closed = end.mark_closed(mask);
-            let removed = if both_closed {
-                links.ends.remove(&ordinal)
-            } else {
-                None
-            };
-            (end, removed)
-        };
-        end.apply_close(mask);
-        drop(removed);
-        drop(end);
-    }
-
-    #[cfg(feature = "unit-check")]
-    fn has_link(&self, ordinal: u64) -> bool {
-        let links = self
-            .links
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        links.ends.contains_key(&ordinal)
-    }
-
-    #[cfg(feature = "unit-check")]
-    fn link_count(&self) -> usize {
-        let links = self
-            .links
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        links.ends.len()
-    }
-}
-
-impl Drop for Service {
-    fn drop(&mut self) {
-        self.link.close();
-    }
-}
+use service::Service;
 
 /// A waiting task's answer, and the descriptor that rode on it.
 pub struct Completion(

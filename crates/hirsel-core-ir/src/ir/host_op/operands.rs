@@ -45,11 +45,11 @@ impl HostOp {
             ),
             HostOp::PlacesNarrow => (vec![v(u64_), v(bytes), v(u64_)], outcome),
             HostOp::PlaceLinkOpen => (
-                vec![v(u64_), v(u64_), v(bytes), v(bytes), v(bytes)],
+                vec![v(u64_), v(u64_), v(bytes), v(bytes), v(u64_), v(bytes)],
                 outcome,
             ),
             HostOp::PlaceLinkSend | HostOp::PlaceLinkRecv => (vec![v(u64_), v(bytes)], outcome),
-            HostOp::PlaceLinkAccept => (vec![v(u64_), v(bytes)], outcome),
+            HostOp::PlaceLinkAccept => (vec![v(u64_), v(u64_), v(bytes)], outcome),
             HostOp::PlaceLinkClose => (vec![v(u64_), v(u64_)], outcome),
             HostOp::SeedRead => (vec![v(u64_), v(u64_), v(bytes)], outcome),
             HostOp::PlacesScope => (vec![v(u64_), v(u64_), v(bytes)], outcome),

@@ -1056,7 +1056,7 @@ fn place_open(
     mut greeting: Greeting,
 ) -> Result[PlaceOpen, ConnectError] waits {
     let wire = p.wire
-    match wire(p.places, p.net, p.reach, p.policy) {
+    match wire(p.places, p.net, p.reach, p.policy, d.socket.max_frame) {
         Ok(Linked(take w)) => {
             if let Some(
                 take greeted,

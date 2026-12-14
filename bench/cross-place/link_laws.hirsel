@@ -42,7 +42,13 @@ fn check_carrier(worker: Worker, which: LinkLaw) -> Result[(), String] waits {
                 Created(take reach) => take reach,
                 Exists(take reach) => take reach,
             }
-            let Ok(Linked(take surplus)) = places.wire(worker.near, worker.net, reach, SamePack) else {
+            let Ok(Linked(take surplus)) = places.wire(
+                worker.near,
+                worker.net,
+                reach,
+                SamePack,
+                std.wsock.defaults(std.http_origin.native_origin()).max_frame,
+            ) else {
                 return Error("the excess link did not mint")
             }
             match places.recv(surplus) {

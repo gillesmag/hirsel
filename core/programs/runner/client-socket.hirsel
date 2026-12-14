@@ -11,6 +11,7 @@ pub type WireResolver = fn(
     Net,
     places.Reach,
     places.WirePolicy,
+    u64,
 ) -> Result[places.WireOpen, places.HubError] waits
 
 pub opaque type PlaceRoute: send {

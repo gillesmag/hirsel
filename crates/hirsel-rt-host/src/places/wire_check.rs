@@ -1,6 +1,7 @@
 use super::{
     Binding, Call, Slot, UNAVAILABLE, carrier, hirsel_core_place_link_accept,
-    hirsel_core_place_link_open, hirsel_core_place_link_recv, hirsel_core_place_link_send,
+    hirsel_core_place_link_close, hirsel_core_place_link_open, hirsel_core_place_link_recv,
+    hirsel_core_place_link_send,
 };
 use crate::{net::RulesStorage, provider::*};
 use hirsel_core_ids::launch::{
@@ -22,6 +23,9 @@ use std::{
     os::{fd::AsFd, unix::net::UnixStream},
     time::Duration,
 };
+
+/// The room a direction the extern checks open and accept with.
+pub(super) const LINK_ROOM: u64 = 1 << 16;
 
 pub(super) unsafe extern "C" fn nop_diag(_: *mut u8, _: *const u8, _: usize) {}
 
@@ -274,6 +278,7 @@ pub fn check_link_ops_225_to_228() -> std::io::Result<()> {
                 2,
                 &raw const p,
                 &raw const b,
+                LINK_ROOM,
                 &raw mut out,
                 0,
             )
@@ -371,6 +376,32 @@ pub fn check_link_ops_225_to_228() -> std::io::Result<()> {
         Ok(())
     });
 
+    let unlinked = context.available();
+    for (room, requested) in [
+        (1u64 << 30, (1u64 << 31) + 2 * 256 * 24),
+        (u64::MAX / 2 + 1, u64::MAX),
+    ] {
+        let (p, b) = (view(&target), view(ws_ok));
+        let mut out = empty_buf();
+        let outcome = unsafe {
+            hirsel_core_place_link_open(
+                &raw mut context,
+                1,
+                2,
+                &raw const p,
+                &raw const b,
+                room,
+                &raw mut out,
+                0,
+            )
+        };
+        assert_eq!(
+            (outcome.status, outcome.error, outcome.value),
+            (0, IoError { tag: 1, code: 0 }, requested)
+        );
+        assert_eq!(out.len, 0);
+        assert_eq!(context.available(), unlinked);
+    }
     {
         let (p, b) = (view(&target), view(ws_ok));
         let mut out = empty_buf();
@@ -381,6 +412,7 @@ pub fn check_link_ops_225_to_228() -> std::io::Result<()> {
                 2,
                 &raw const p,
                 &raw const b,
+                LINK_ROOM,
                 &raw mut out,
                 0,
             )
@@ -390,6 +422,11 @@ pub fn check_link_ops_225_to_228() -> std::io::Result<()> {
             (0, IoError::OK, 1)
         );
         assert_eq!(out.len, 0);
+        assert_eq!(
+            context.available(),
+            unlinked,
+            "a Public answer kept its charge"
+        );
     }
 
     for code in [3u64, 4, 5, 10, 20, 5] {
@@ -402,6 +439,7 @@ pub fn check_link_ops_225_to_228() -> std::io::Result<()> {
                 2,
                 &raw const p,
                 &raw const b,
+                LINK_ROOM,
                 &raw mut out,
                 0,
             )
@@ -412,6 +450,11 @@ pub fn check_link_ops_225_to_228() -> std::io::Result<()> {
             "op 225 refusal code {code}"
         );
         assert_eq!(out.len, 0);
+        assert_eq!(
+            context.available(),
+            unlinked,
+            "refusal {code} kept its charge"
+        );
     }
 
     let mut out = empty_buf();
@@ -423,6 +466,7 @@ pub fn check_link_ops_225_to_228() -> std::io::Result<()> {
             2,
             &raw const p,
             &raw const b,
+            LINK_ROOM,
             &raw mut out,
             0,
         )
@@ -442,8 +486,9 @@ pub fn check_link_ops_225_to_228() -> std::io::Result<()> {
     );
 
     let mut accept_out = empty_buf();
-    let outcome =
-        unsafe { hirsel_core_place_link_accept(&raw mut context, 0, &raw mut accept_out, 0) };
+    let outcome = unsafe {
+        hirsel_core_place_link_accept(&raw mut context, 0, LINK_ROOM, &raw mut accept_out, 0)
+    };
     assert_eq!(
         (outcome.status, outcome.error, outcome.value),
         (0, IoError::OK, 0)
@@ -495,12 +540,25 @@ pub fn check_link_ops_225_to_228() -> std::io::Result<()> {
     let mut unused = empty_buf();
     let outcome = unsafe { hirsel_core_place_link_recv(&raw mut context, 999, &raw mut unused, 0) };
     assert_eq!(outcome.value, 3);
-    let oversized_buf = vec![0u8; carrier::FRAME_LIMIT + 1];
-    let oversized = view(&oversized_buf);
-    let outcome = unsafe {
-        hirsel_core_place_link_send(&raw mut context, ord_open_t0, &raw const oversized, 0)
-    };
-    assert_eq!(outcome.value, 10);
+    for len in [LINK_ROOM as usize + 1, carrier::FRAME_LIMIT + 1] {
+        let oversized_buf = vec![0u8; len];
+        let oversized = view(&oversized_buf);
+        let outcome = unsafe {
+            hirsel_core_place_link_send(&raw mut context, ord_open_t0, &raw const oversized, 0)
+        };
+        assert_eq!(outcome.value, 21);
+    }
+    let paid = 2 * LINK_ROOM + 2 * 256 * 24;
+    let linked = context.available();
+    for ordinal in [ord_open_t0, ord_acc_t0] {
+        let closed = unsafe { hirsel_core_place_link_close(&raw mut context, ordinal, 3, 0) };
+        assert_eq!(closed.value, 0);
+    }
+    assert_eq!(
+        context.available(),
+        linked + 2 * paid,
+        "Tier 0 close refund"
+    );
 
     let probe = [&birth[..], &[2]].concat();
     let (p, b) = (view(&probe), view(wss_ok));
@@ -512,6 +570,7 @@ pub fn check_link_ops_225_to_228() -> std::io::Result<()> {
             2,
             &raw const p,
             &raw const b,
+            LINK_ROOM,
             &raw mut out_t1,
             0,
         )
@@ -550,8 +609,9 @@ pub fn check_link_ops_225_to_228() -> std::io::Result<()> {
     assert_eq!(outcome.value, 3);
 
     let mut acc2_out = empty_buf();
-    let outcome =
-        unsafe { hirsel_core_place_link_accept(&raw mut context, 0, &raw mut acc2_out, 0) };
+    let outcome = unsafe {
+        hirsel_core_place_link_accept(&raw mut context, 0, LINK_ROOM, &raw mut acc2_out, 0)
+    };
     assert_eq!(outcome.value, 0);
     let acc2 = buf_bytes(&acc2_out);
     assert_eq!(acc2.len(), 8 + 1 + 8 + 1);
@@ -569,8 +629,9 @@ pub fn check_link_ops_225_to_228() -> std::io::Result<()> {
     assert_eq!(buf_bytes(&hub_recv), b"ok");
 
     let mut acc3_out = empty_buf();
-    let outcome =
-        unsafe { hirsel_core_place_link_accept(&raw mut context, 0, &raw mut acc3_out, 0) };
+    let outcome = unsafe {
+        hirsel_core_place_link_accept(&raw mut context, 0, LINK_ROOM, &raw mut acc3_out, 0)
+    };
     assert_eq!(outcome.value, 0);
     let acc3 = buf_bytes(&acc3_out);
     assert_eq!(acc3.len(), 8 + 1 + 8 + 1);
@@ -589,22 +650,35 @@ pub fn check_link_ops_225_to_228() -> std::io::Result<()> {
         .map_err(|_| std::io::Error::other("peer thread panicked"))??;
 
     let mut acc_closed = empty_buf();
-    let outcome =
-        unsafe { hirsel_core_place_link_accept(&raw mut context, 0, &raw mut acc_closed, 0) };
+    let outcome = unsafe {
+        hirsel_core_place_link_accept(&raw mut context, 0, LINK_ROOM, &raw mut acc_closed, 0)
+    };
     assert_eq!(outcome.value, 3);
+    let available = context.available();
+    let outcome = unsafe {
+        hirsel_core_place_link_accept(&raw mut context, 0, 1 << 30, &raw mut acc_closed, 0)
+    };
+    assert_eq!(
+        (outcome.error, outcome.value),
+        (IoError { tag: 1, code: 0 }, (1 << 31) + 2 * 256 * 24)
+    );
+    assert_eq!(context.available(), available);
 
     config.launch = &raw const launch_not_serving;
     let mut gated = empty_buf();
-    let outcome = unsafe { hirsel_core_place_link_accept(&raw mut context, 0, &raw mut gated, 0) };
+    let outcome =
+        unsafe { hirsel_core_place_link_accept(&raw mut context, 0, LINK_ROOM, &raw mut gated, 0) };
     assert_eq!(outcome.value, 4);
 
     config.launch = std::ptr::null();
-    let outcome = unsafe { hirsel_core_place_link_accept(&raw mut context, 0, &raw mut gated, 0) };
+    let outcome =
+        unsafe { hirsel_core_place_link_accept(&raw mut context, 0, LINK_ROOM, &raw mut gated, 0) };
     assert_eq!(outcome.value, 4);
 
     config.launch = &raw const launch_serving;
     config.capabilities_len = 0;
-    let outcome = unsafe { hirsel_core_place_link_accept(&raw mut context, 0, &raw mut gated, 0) };
+    let outcome =
+        unsafe { hirsel_core_place_link_accept(&raw mut context, 0, LINK_ROOM, &raw mut gated, 0) };
     assert_eq!(outcome.value, u64::from(UNAVAILABLE));
     Ok(())
 }
@@ -629,8 +703,16 @@ pub fn check_link_ops_recording_refusal(taped: Provider) -> std::io::Result<()> 
     let net_rules = RulesStorage::new(net_grant.rules);
 
     let token = *b"rec-fail-closed!";
-    let live_end = carrier::meet(token, true);
-    let peer_end = carrier::meet(token, false);
+    let live_end = carrier::meet(
+        token,
+        true,
+        carrier::Room::unpaid(carrier::FRAME_LIMIT as u64),
+    );
+    let peer_end = carrier::meet(
+        token,
+        false,
+        carrier::Room::unpaid(carrier::FRAME_LIMIT as u64),
+    );
     peer_end.outbound.push(b"queued".to_vec()).unwrap();
     let ordinal = binding.places[0].service.bind(live_end);
 
@@ -681,6 +763,7 @@ pub fn check_link_ops_recording_refusal(taped: Provider) -> std::io::Result<()> 
             2,
             &raw const p,
             &raw const b,
+            LINK_ROOM,
             &raw mut out,
             0,
         )
@@ -705,7 +788,8 @@ pub fn check_link_ops_recording_refusal(taped: Provider) -> std::io::Result<()> 
         (0, IoError::OK, 3)
     );
 
-    let outcome = unsafe { hirsel_core_place_link_accept(&raw mut context, 0, &raw mut out, 0) };
+    let outcome =
+        unsafe { hirsel_core_place_link_accept(&raw mut context, 0, LINK_ROOM, &raw mut out, 0) };
     assert_eq!(
         (outcome.status, outcome.error, outcome.value),
         (0, IoError::OK, 5)

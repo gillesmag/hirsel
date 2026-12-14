@@ -126,8 +126,9 @@ fn probe_wire(
     n: Net,
     reach: places.Reach,
     _policy: places.WirePolicy,
+    room: u64,
 ) -> Result[places.WireOpen, places.HubError] waits {
-    places.wire(p, n, reach, AnyHostLink)
+    places.wire(p, n, reach, AnyHostLink, room)
 }
 
 fn open_as(

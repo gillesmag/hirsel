@@ -3420,7 +3420,7 @@ maximum. The entry may declare a smaller reply limit. Zero timeout returns
 failure in an admitted handler can return `Failed` after an effect. An explicit
 retry of an effect needs the application's own durable operation ID.
 
-`places.wire(p, n, reach, policy)` returns `Result[places.WireOpen, places.HubError]` and
+`places.wire(p, n, reach, policy, room)` returns `Result[places.WireOpen, places.HubError]` and
 waits. `WireOpen` is `Linked(PlaceWire)` or `Public`. The host first checks, before it
 writes a byte, that `n` permits the public route of `reach.base`. The Hub's registry then
 checks that `reach.place` lies inside `p`'s scope and that `reach.base` equals the base it
@@ -3435,11 +3435,23 @@ link, and the peer's next receive answers `Gone`. `places.split(take w)` returns
 with `places.send_out(s, frame)`. Dropping `WireIn` closes the inbound side, dropping
 `WireOut` closes the outbound side, and dropping both frees the link. A half that cannot be
 allocated fails the split, and the cleanup closes the link.
+A link is ordinary memory. Unless `policy` is `PublicOnly`, `wire` charges the caller's
+current limit `places.link_bytes(room)`, that is `2 * room + 12288` bytes: `room` frame
+bytes for each direction plus the 24-byte slots of the two 256-frame queues. The charge
+is taken after the `Net` check and before the Hub is asked. It fails with an ordinary
+capacity failure when it does not fit, and it is refunded at once on any answer but a
+link. A linked end keeps the charge until the end closes or the run ends. A send copies
+its frame only once the frame fits the outbound room, and a frame longer than `room`
+answers `TooLarge`. Queued frames, frames taken but not yet installed, and a Tier 1 body
+being read all count against the room of their direction. At the run's end every link
+closes without waiting on its peer, and its carrier threads are joined, so every charge is
+refunded before the run's limits retire.
 A re-registration, stop, move or revocation closes the link, and the next `wire` resolves
-again. On the holder's side, `places.accept(a: Args)` returns
+again. On the holder's side, `places.accept(a: Args, room: u64)` returns
 `Result[places.Inbound, places.HubError]` and waits for the next link the launcher offered
 this serving run. `a` is the run's own `Args`, so an inbound link reaches only the run
-that holds it. A run that is not serving answers `Denied`. `Inbound` carries the
+that holds it. The accepting task pays `places.link_bytes(room)` for each accepted link,
+as `wire` does. A run that is not serving answers `Denied`. `Inbound` carries the
 `PlaceWire`, its `LinkKind` (`WireLink` or `LifecycleLink`), the holder's registration and
 the launcher-stamped `LinkSource` (`SourceHub`, `SourceChild(PlaceKey)` or `SourceHost`).
 An image that reaches `PLACE_LINK_ACCEPT` records `accepts_place_links` in its release

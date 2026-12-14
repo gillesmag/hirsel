@@ -1148,7 +1148,15 @@ fn serve_rows_loop(
     let (
         link_ack,
         take accept_task,
-    ) = start_link_accept(lifecycle, tasks, to, time, mut link_tasks, limit)
+    ) = start_link_accept(
+        lifecycle,
+        tasks,
+        to,
+        time,
+        mut link_tasks,
+        limit,
+        config.socket.max_frame,
+    )
     let mut linking = take accept_task
     loop {
         task.check_cancel()

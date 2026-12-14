@@ -69,9 +69,29 @@ fn bind_pair(
 ) -> std::io::Result<(u64, u64)> {
     let (a, b) = if tier1 {
         let (s1, s2) = UnixStream::pair()?;
-        (carrier::pump(s1.into()), carrier::pump(s2.into()))
+        (
+            carrier::pump(
+                s1.into(),
+                carrier::Room::unpaid(carrier::FRAME_LIMIT as u64),
+            ),
+            carrier::pump(
+                s2.into(),
+                carrier::Room::unpaid(carrier::FRAME_LIMIT as u64),
+            ),
+        )
     } else {
-        (carrier::meet(token, true), carrier::meet(token, false))
+        (
+            carrier::meet(
+                token,
+                true,
+                carrier::Room::unpaid(carrier::FRAME_LIMIT as u64),
+            ),
+            carrier::meet(
+                token,
+                false,
+                carrier::Room::unpaid(carrier::FRAME_LIMIT as u64),
+            ),
+        )
     };
     Ok((service.bind(a), service.bind(b)))
 }
@@ -129,6 +149,42 @@ pub fn check_link_close_both() -> std::io::Result<()> {
         assert!(!service.has_link(b));
     }
     assert_eq!(service.link_count(), 0);
+    check_run_stop_joins_pumps(binding, &mut context)
+}
+
+/// The run's end stops and joins a Tier 1 end's pump threads even while its peer stays
+/// connected and silent, with a frame still queued toward it, so the charge the end
+/// paid is released before the run's limits retire.
+fn check_run_stop_joins_pumps(
+    binding: Binding,
+    context: &mut hirsel_rt_kernel::Context,
+) -> std::io::Result<()> {
+    use hirsel_rt_kernel::funding::charge::{Charge, ChargeCell};
+    const ROOM: u64 = 4096;
+    let bytes = carrier::carrier_room(ROOM).unwrap();
+    // SAFETY: the check's context is installed and runs on this thread.
+    let payer = unsafe { context.current.payer() };
+    payer
+        .admit(Some(bytes))
+        .map_err(|_| std::io::Error::other("check limit too small"))?;
+    let cell = ChargeCell::new(Charge::new(payer, bytes));
+    let paid = std::sync::Arc::downgrade(&cell);
+    let (ours, silent_peer) = UnixStream::pair()?;
+    let end = carrier::pump(
+        ours.into(),
+        carrier::Room {
+            bytes: ROOM,
+            paid: Some(cell),
+        },
+    );
+    end.outbound.push(vec![7; 100]).unwrap();
+    binding.places[0].service.bind(end);
+    drop(binding);
+    assert!(
+        paid.upgrade().is_none(),
+        "a pump thread outlived the run's end"
+    );
+    drop(silent_peer);
     Ok(())
 }
 
@@ -298,8 +354,16 @@ pub fn check_link_close_recording_noop(taped: Provider) -> std::io::Result<()> {
     let service = &binding.places[0].service;
 
     let token = *b"rec-close-noop!!";
-    let live_end = carrier::meet(token, true);
-    let peer_end = carrier::meet(token, false);
+    let live_end = carrier::meet(
+        token,
+        true,
+        carrier::Room::unpaid(carrier::FRAME_LIMIT as u64),
+    );
+    let peer_end = carrier::meet(
+        token,
+        false,
+        carrier::Room::unpaid(carrier::FRAME_LIMIT as u64),
+    );
     let ordinal = service.bind(live_end);
 
     for mask in [1u64, 2, 3] {

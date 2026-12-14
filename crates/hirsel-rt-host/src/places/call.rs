@@ -4,7 +4,10 @@ use super::{
     Completion, Designation, OK, OPERATIONS, Operations, UNAVAILABLE, carrier, link, wire,
 };
 use hirsel_core_ids::launch::exchange;
-use hirsel_rt_kernel::provider::{Outcome, Request, STEP_PENDING, Step};
+use hirsel_rt_kernel::{
+    process::View,
+    provider::{Outcome, Request, STEP_PENDING, Step},
+};
 use std::{num::NonZeroU64, sync::Arc, time::Instant};
 
 /// What a call writes: a management request, a numbered issue or link open whose id is
@@ -25,7 +28,7 @@ pub(super) enum Outgoing {
         tail: Vec<u8>,
         end: Instant,
     },
-    Send(Arc<carrier::Endpoint>, Vec<u8>),
+    Send(Arc<carrier::Endpoint>, View),
     Recv(Arc<carrier::Endpoint>),
     Accept,
 }
@@ -43,8 +46,10 @@ pub(super) struct Call {
     pub(super) operations: &'static Operations,
     outgoing: Option<Outgoing>,
     pub(super) reply: Vec<u8>,
-    /// The frame a parked send holds until the outbound queue has room.
-    send_frame: Option<Vec<u8>>,
+    /// The caller's frame a send borrows until the outbound queue has room for its copy.
+    send_frame: Option<View>,
+    /// The frame a receive took; its bytes stay in the inbound room until it drops.
+    pub(super) received: Option<carrier::Frame>,
     pub(super) pending: Option<(Arc<Completion>, Option<NonZeroU64>)>,
     parked: Option<Parked>,
     /// The descriptor a Tier 1 link answer carried.
@@ -60,6 +65,7 @@ impl Call {
             outgoing: Some(outgoing),
             reply: Vec::new(),
             send_frame: None,
+            received: None,
             pending: None,
             parked: None,
             carried: None,
@@ -226,24 +232,27 @@ fn step_parked(call: &mut Call, designation: &Designation, parked: Parked, token
     };
     let taken = match parked {
         Parked::Send(end) => {
-            let Some(frame) = call.send_frame.take() else {
+            let Some(frame) = call.send_frame else {
                 call.parked = None;
                 call.pending = None;
                 return done(wire::GONE);
             };
+            // SAFETY: the sending task lends its frame until this op retires or aborts.
+            let frame = unsafe { wire::bytes(&raw const frame) };
             match end.outbound.push_or_park(frame, waiter) {
-                carrier::Pushed::Queued => Some(OK),
+                carrier::Pushed::Queued => {
+                    call.send_frame = None;
+                    Some(OK)
+                }
                 carrier::Pushed::Closed => Some(wire::GONE),
                 carrier::Pushed::Busy => Some(wire::BUSY),
-                carrier::Pushed::Parked(frame) => {
-                    call.send_frame = Some(frame);
-                    None
-                }
+                carrier::Pushed::TooLarge => Some(wire::TOO_LARGE),
+                carrier::Pushed::Parked => None,
             }
         }
         Parked::Recv(end) => match end.inbound.take(waiter) {
             carrier::Taken::Frame(frame) => {
-                call.reply = frame;
+                call.received = Some(frame);
                 Some(OK)
             }
             carrier::Taken::Closed => Some(wire::GONE),

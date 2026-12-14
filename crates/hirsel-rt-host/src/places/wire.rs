@@ -16,6 +16,7 @@ use hirsel_core_ids::launch::{GrantKind, exchange};
 use hirsel_core_net::{GrantRule, Ip, Name};
 use hirsel_rt_kernel::{
     Context,
+    funding::charge::{Charge, ChargeCell},
     process::View,
     provider::{Buffer, IoError, Outcome, Provider, Request},
 };
@@ -28,6 +29,7 @@ use std::{
 pub(super) const PUBLIC: u8 = 1;
 pub(super) const GONE: u8 = 3;
 pub(super) const BUSY: u8 = 10;
+pub(super) const TOO_LARGE: u8 = 21;
 /// The addresses one host name lookup may return before the first is kept.
 const LOOKUP: usize = 16;
 
@@ -40,7 +42,7 @@ fn status(value: u8) -> Outcome {
 
 /// # Safety
 /// A live view's bytes.
-unsafe fn bytes<'a>(view: *const View) -> &'a [u8] {
+pub(super) unsafe fn bytes<'a>(view: *const View) -> &'a [u8] {
     unsafe {
         let view = *view;
         if view.len == 0 {
@@ -280,6 +282,33 @@ unsafe fn lookup(
     }
 }
 
+/// Charge the running task's current limit for an end with `room` bytes a direction
+/// ([`carrier::carrier_room`]). Err is the capacity refusal to answer, before any effect.
+///
+/// # Safety
+/// `context` is running.
+unsafe fn pay(context: *mut Context, room: u64) -> Result<carrier::Room, Outcome> {
+    let refused = |requested: u64, available: u64| Outcome {
+        value: requested,
+        written: available,
+        error: IoError { tag: 1, code: 0 },
+        ..Outcome::default()
+    };
+    let Some(bytes) = carrier::carrier_room(room) else {
+        return Err(refused(u64::MAX, 0));
+    };
+    // SAFETY: the running task's current limit stays pinned through the admission, and
+    // the charge's outstanding bytes pin it until the refund.
+    let payer = unsafe { (*context).current.payer() };
+    if let Err(capacity) = payer.admit(Some(bytes)) {
+        return Err(refused(capacity.requested, capacity.available));
+    }
+    Ok(carrier::Room {
+        bytes: room,
+        paid: Some(ChargeCell::new(Charge::new(payer, bytes))),
+    })
+}
+
 /// The `0c` tail of a designation: a manager grant's own frame suffix, or a delegated
 /// grant's reduced scope. Any other grant, or a contradicted partition, is `Denied`.
 fn tail(d: &Designation) -> Result<Vec<u8>, u8> {
@@ -293,8 +322,10 @@ fn tail(d: &Designation) -> Result<Vec<u8>, u8> {
     }
 }
 
-/// Open a same-host link to `place`. Op value 0 installs `ordinal ‖ birth ‖ registration`;
-/// 1 is `Public`; 3, 4, 5, 10 and 20 are the launcher's or the host's refusals.
+/// Open a same-host link to `place` with `room` bytes a direction. Op value 0 installs
+/// `ordinal ‖ birth ‖ registration`; 1 is `Public`; 3, 4, 5, 10 and 20 are the launcher's
+/// or the host's refusals. A policy that may mint a link charges [`carrier::carrier_room`]
+/// first, a capacity failure when it does not fit; any answer but a link refunds it.
 ///
 /// # Safety
 /// The execution owns both grants, borrows the two views and lends an empty reply carrier.
@@ -305,6 +336,7 @@ pub unsafe extern "C" fn hirsel_core_place_link_open(
     net: u64,
     place: *const View,
     base: *const View,
+    room: u64,
     output: *mut Buffer,
     site: u64,
 ) -> Outcome {
@@ -336,6 +368,14 @@ pub unsafe extern "C" fn hirsel_core_place_link_open(
             Ok(Err(stop)) => return stop,
             Err(value) => return status(value),
         }
+        let room = if policy == exchange::LinkPolicy::Public {
+            None
+        } else {
+            match pay(context, room) {
+                Ok(room) => Some(room),
+                Err(refused) => return refused,
+            }
+        };
         let end = start + Duration::from_millis(u64::from(exchange::MAX_TIMEOUT_MS));
         let mut call = Call::new(Outgoing::Link {
             policy,
@@ -361,24 +401,24 @@ pub unsafe extern "C" fn hirsel_core_place_link_open(
             return status(UNAVAILABLE);
         };
         let carried = call.carried.take();
-        let (registration, end) = match (tag, call.reply.as_slice(), carried) {
-            (OK, [0], None) => return status(PUBLIC),
-            (OK, [1, rest @ ..], None) if rest.len() == 24 => {
+        let (registration, end) = match (tag, call.reply.as_slice(), carried, room) {
+            (OK, [0], None, _) => return status(PUBLIC),
+            (OK, [1, rest @ ..], None, room) if rest.len() == 24 => {
                 let (registration, token) = rest.split_at(8);
                 #[expect(clippy::unwrap_used, reason = "lengths checked above")]
                 let token: [u8; 16] = token.try_into().unwrap();
-                if policy == exchange::LinkPolicy::Public {
+                let Some(room) = room else {
                     carrier::abandon(token);
                     return status(UNAVAILABLE);
-                }
-                (registration, carrier::meet(token, true))
+                };
+                (registration, carrier::meet(token, true, room))
             }
-            (OK, [2, registration @ ..], Some(fd))
+            (OK, [2, registration @ ..], Some(fd), Some(room))
                 if registration.len() == 8 && policy == exchange::LinkPolicy::AnyHostLink =>
             {
-                (registration, carrier::pump(fd))
+                (registration, carrier::pump(fd, room))
             }
-            (3 | 4 | 5 | 10 | 20, [], None) => return status(tag),
+            (3 | 4 | 5 | 10 | 20, [], None, _) => return status(tag),
             _ => return status(UNAVAILABLE),
         };
         let mut reply = Vec::with_capacity(8 + 41 + 8);
@@ -416,9 +456,10 @@ unsafe fn issue(
     unsafe { crate::provider::hirsel_core_host(context, provider, &mut row) }
 }
 
-/// Queue one frame toward the peer: 0 once queued (parking while the outbound queue is
-/// full), `Gone` (3) on an unissued or closed link, or `Busy` (10) on an oversize frame
-/// or while another send already waits on this link.
+/// Queue one frame toward the peer: 0 once queued (parking, with no copy, until the
+/// outbound room holds it), `Gone` (3) on an unissued or closed link, `Busy` (10) while
+/// another send already waits on this link, or `TooLarge` (21) for a frame longer than
+/// the link's room or the carrier's frame limit.
 ///
 /// # Safety
 /// The execution owns the link and borrows the frame.
@@ -439,11 +480,10 @@ pub unsafe extern "C" fn hirsel_core_place_link_send(
         if end.is_closed(carrier::CLOSE_OUT) {
             return status(GONE);
         }
-        let frame = bytes(frame);
-        if frame.len() > carrier::FRAME_LIMIT {
-            return status(BUSY);
+        if (*frame).len > carrier::FRAME_LIMIT {
+            return status(TOO_LARGE);
         }
-        let mut call = Call::new(Outgoing::Send(end, frame.to_vec()));
+        let mut call = Call::new(Outgoing::Send(end, *frame));
         issue(context, d, provider, &mut call, site)
     }
 }
@@ -475,14 +515,20 @@ pub unsafe extern "C" fn hirsel_core_place_link_recv(
         if outcome.status != 0 || outcome.error != IoError::OK || outcome.value != u64::from(OK) {
             return outcome;
         }
-        crate::host_ops::install_reply(context, &call.reply, output, outcome)
+        let frame = call
+            .received
+            .as_ref()
+            .map_or(&[][..], carrier::Frame::bytes);
+        crate::host_ops::install_reply(context, frame, output, outcome)
     }
 }
 
-/// Take the next inbound link the launcher offered this run. Op value 0 installs
-/// `ordinal ‖ kind ‖ registration ‖ source`: `Denied` (4) unless the run serves,
-/// `Unavailable` (5) without a stream, `Busy` (10) while another accept waits, and
-/// `Gone` (3) once the stream closed.
+/// Take the next inbound link the launcher offered this run, with `room` bytes a
+/// direction. Op value 0 installs `ordinal ‖ kind ‖ registration ‖ source`: `Denied` (4)
+/// unless the run serves, `Unavailable` (5) without a stream, `Busy` (10) while another
+/// accept waits, and `Gone` (3) once the stream closed. The accept charges
+/// [`carrier::carrier_room`] before it waits, a capacity failure when it does not fit;
+/// any answer but a link refunds it.
 ///
 /// # Safety
 /// The execution passes its own Args and lends an empty accept carrier.
@@ -490,6 +536,7 @@ pub unsafe extern "C" fn hirsel_core_place_link_recv(
 pub unsafe extern "C" fn hirsel_core_place_link_accept(
     context: *mut Context,
     args: u64,
+    room: u64,
     output: *mut Buffer,
     site: u64,
 ) -> Outcome {
@@ -507,6 +554,10 @@ pub unsafe extern "C" fn hirsel_core_place_link_accept(
         let Some((d, provider)) = service(context) else {
             return status(UNAVAILABLE);
         };
+        let room = match pay(context, room) {
+            Ok(room) => room,
+            Err(refused) => return refused,
+        };
         let mut call = Call::new(Outgoing::Accept);
         let outcome = issue(context, d, provider, &mut call, site);
         if outcome.status != 0 || outcome.error != IoError::OK || outcome.value != u64::from(OK) {
@@ -516,8 +567,8 @@ pub unsafe extern "C" fn hirsel_core_place_link_accept(
             return status(UNAVAILABLE);
         };
         let end = match offer.carried {
-            link::Carried::Token(token) => carrier::meet(token.claim(), false),
-            link::Carried::Socket(fd) => carrier::pump(fd),
+            link::Carried::Token(token) => carrier::meet(token.claim(), false, room),
+            link::Carried::Socket(fd) => carrier::pump(fd, room),
         };
         let mut reply = Vec::with_capacity(8 + 1 + 8 + 42);
         reply.extend(d.service.bind(end).to_le_bytes());

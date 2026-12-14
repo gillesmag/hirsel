@@ -178,9 +178,29 @@ pub fn check_link_send_parking_and_cancel() -> std::io::Result<()> {
     let bind_pair = |tier1: bool, token: [u8; 16]| -> std::io::Result<(u64, u64)> {
         let (a, b) = if tier1 {
             let (s1, s2) = UnixStream::pair()?;
-            (carrier::pump(s1.into()), carrier::pump(s2.into()))
+            (
+                carrier::pump(
+                    s1.into(),
+                    carrier::Room::unpaid(carrier::FRAME_LIMIT as u64),
+                ),
+                carrier::pump(
+                    s2.into(),
+                    carrier::Room::unpaid(carrier::FRAME_LIMIT as u64),
+                ),
+            )
         } else {
-            (carrier::meet(token, true), carrier::meet(token, false))
+            (
+                carrier::meet(
+                    token,
+                    true,
+                    carrier::Room::unpaid(carrier::FRAME_LIMIT as u64),
+                ),
+                carrier::meet(
+                    token,
+                    false,
+                    carrier::Room::unpaid(carrier::FRAME_LIMIT as u64),
+                ),
+            )
         };
         Ok((service.bind(a), service.bind(b)))
     };
@@ -375,9 +395,12 @@ pub fn check_link_send_parking_and_cancel() -> std::io::Result<()> {
     let (a3, b3) = bind_pair(false, *b"park-cancel-t0!!")?;
     let end_a3 = service.end(a3).unwrap();
     let mut filled = 0u64;
+    let mut frames = Vec::new();
     let mut parked_call = loop {
         assert!(filled < 1024, "Tier 0 queue must fill before 1024 frames");
-        let mut call = Call::new(Outgoing::Send(end_a3.clone(), tagged_frame(filled, 16)));
+        frames.push(tagged_frame(filled, 16));
+        let frame = view(frames.last().unwrap());
+        let mut call = Call::new(Outgoing::Send(end_a3.clone(), frame));
         let mut row = Request {
             operation: PLACES_CALL,
             mode: 0,

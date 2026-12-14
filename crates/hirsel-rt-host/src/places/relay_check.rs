@@ -1,7 +1,7 @@
 use super::{
     Completion, carrier, hirsel_core_place_link_open, hirsel_core_place_link_recv,
     hirsel_core_place_link_send, link, relay,
-    wire_check::{buf_bytes, empty_buf, nop_diag, sync_provider, view},
+    wire_check::{LINK_ROOM, buf_bytes, empty_buf, nop_diag, sync_provider, view},
 };
 use crate::{entry::ServingStartup, net::RulesStorage};
 use hirsel_core_ids::launch::{
@@ -231,7 +231,16 @@ fn check_ops_across_the_split(
         let (p, b) = (view(&target), view(base));
         let mut out = empty_buf();
         let outcome = unsafe {
-            hirsel_core_place_link_open(context, 1, 2, &raw const p, &raw const b, &raw mut out, 0)
+            hirsel_core_place_link_open(
+                context,
+                1,
+                2,
+                &raw const p,
+                &raw const b,
+                LINK_ROOM,
+                &raw mut out,
+                0,
+            )
         };
         assert_eq!(
             (outcome.status, outcome.error, outcome.value),
@@ -258,7 +267,11 @@ fn check_ops_across_the_split(
     assert_eq!((outcome.value, buf_bytes(&got)), (0, &b"pong"[..]));
 
     assert_eq!(open(&mut context), (2, 41));
-    let holder_t0 = carrier::meet(token, false);
+    let holder_t0 = carrier::meet(
+        token,
+        false,
+        carrier::Room::unpaid(carrier::FRAME_LIMIT as u64),
+    );
     holder_t0.outbound.push(b"t0".to_vec()).unwrap();
     let mut got = empty_buf();
     let outcome = unsafe { hirsel_core_place_link_recv(&raw mut context, 2, &raw mut got, 0) };

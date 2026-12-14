@@ -105,16 +105,25 @@ pub type WireOpen: send = Linked(PlaceWire) | Public
 // AnyHostLink is the explicit carrier probe used by the cross-Place transport benchmark.
 pub type WirePolicy: key + send = PublicOnly | SamePack | AnyHostLink
 
+// What a link with `room` frame bytes a direction charges its owner's limit: both
+// directions' frame bytes and the 24-byte slots of its two 256-frame queues.
+pub fn link_bytes(room: u64) -> u64 noalloc {
+    int.saturating_add(int.saturating_mul(room, 2u64), 12288u64)
+}
+
 // The target is birth followed by policy. The answer is the ordinal and stamped peer.
-fn link_open(p: Places, n: Net, place: Bytes, base: Bytes, mut reply: Bytes) -> u64 waits
+fn link_open(p: Places, n: Net, place: Bytes, base: Bytes, room: u64, mut reply: Bytes) -> u64 waits
 
 // The same-host link to `reach`, only for a target inside `p`'s scope, a `Net` that
 // permits `reach.base`, and a live holder whose issued base is exactly `reach.base`.
+// Unless `policy` is PublicOnly, the caller's limit pays `2 * room` frame bytes plus the
+// two queues' slots for the link's life; a frame longer than `room` is TooLarge.
 pub fn wire(
     p: Places,
     n: Net,
     reach: Reach,
     policy: WirePolicy,
+    room: u64,
 ) -> Result[WireOpen, HubError] waits {
     if list.len(string.as_bytes(reach.place.text)) != 41u64 {
         return Error(Denied)
@@ -127,7 +136,7 @@ pub fn wire(
     }
     list.push(mut target, mode)
     let mut reply: Bytes = list.new()
-    let status = link_open(p, n, target, string.as_bytes(reach.base), mut reply)
+    let status = link_open(p, n, target, string.as_bytes(reach.base), room, mut reply)
     match status {
         0u64 => {
             let mut at: u64 = 0
@@ -160,17 +169,18 @@ pub type Inbound: send {
 
 // The answer's payload is the link ordinal, its kind, the holder's registration, then
 // its stamped source.
-fn link_accept(a: Args, mut peer: Bytes) -> u64 waits
+fn link_accept(a: Args, room: u64, mut peer: Bytes) -> u64 waits
 
 fn link_send(l: LinkEnd, frame: Bytes) -> u64 waits
 
 fn link_recv(l: LinkEnd, mut frame: Bytes) -> u64 waits
 
 // The next same-host link the launcher offered this serving run. `a` is the run's own
-// launch: an inbound link reaches only the run that holds it.
-pub fn accept(a: Args) -> Result[Inbound, HubError] waits {
+// launch: an inbound link reaches only the run that holds it. The caller's limit pays
+// for `room` as `wire` does.
+pub fn accept(a: Args, room: u64) -> Result[Inbound, HubError] waits {
     let mut peer: Bytes = list.new()
-    match link_accept(a, mut peer) {
+    match link_accept(a, room, mut peer) {
         0u64 => {
             let mut at: u64 = 0
             let link = word(peer, mut at)
@@ -251,6 +261,7 @@ fn link_error(status: u64) -> HubError noalloc {
         4u64 => Denied,
         10u64 => Busy,
         20u64 => Deadline,
+        21u64 => TooLarge,
         _ => Unavailable,
     }
 }

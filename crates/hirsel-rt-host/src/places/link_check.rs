@@ -124,7 +124,7 @@ fn send_with_right(
     reason = "a unit check stops at the first broken exchange"
 )]
 pub fn check_link_carriers() -> std::io::Result<()> {
-    use super::carrier::{INLINE_LIMIT, Taken, meet, pump};
+    use super::carrier::{FRAME_LIMIT, INLINE_LIMIT, Room, Taken, meet, pump};
     use exchange::{Carrier, Exchange, LinkKind, LinkSource, Message, SourceWindow};
     use std::os::fd::AsFd;
     use std::time::Duration;
@@ -189,7 +189,10 @@ pub fn check_link_carriers() -> std::io::Result<()> {
     send_with_right(&peer, &encode(id, Message::Answer(&reply)), ours.as_fd())?;
     drop(ours);
     assert_eq!(wait(&opened), Some((0, reply[1..].to_vec())));
-    let end = pump(opened.1.lock().unwrap().take().unwrap());
+    let end = pump(
+        opened.1.lock().unwrap().take().unwrap(),
+        Room::unpaid(FRAME_LIMIT as u64),
+    );
     end.outbound.push(b"ping".to_vec()).unwrap();
     let mut got = [0; 12];
     theirs.read_exact(&mut got)?;
@@ -300,21 +303,21 @@ pub fn check_link_carriers() -> std::io::Result<()> {
 
     // Tier 0: the two sides meet once; a side claiming the token again gets a closed end.
     let token = *b"hirsel-link-chk!";
-    let opener = meet(token, true);
+    let opener = meet(token, true, Room::unpaid(FRAME_LIMIT as u64));
     assert!(matches!(
-        meet(token, true)
+        meet(token, true, Room::unpaid(FRAME_LIMIT as u64))
             .inbound
             .take(|| waiter(&Completion::new())),
         Taken::Closed
     ));
-    let holder = meet(token, false);
+    let holder = meet(token, false, Room::unpaid(FRAME_LIMIT as u64));
     opener.outbound.push(b"to holder".to_vec()).unwrap();
     holder.outbound.push(b"to opener".to_vec()).unwrap();
     assert!(
-        matches!(holder.inbound.take(|| waiter(&Completion::new())), Taken::Frame(f) if f == b"to holder")
+        matches!(holder.inbound.take(|| waiter(&Completion::new())), Taken::Frame(f) if f.bytes() == b"to holder")
     );
     assert!(
-        matches!(opener.inbound.take(|| waiter(&Completion::new())), Taken::Frame(f) if f == b"to opener")
+        matches!(opener.inbound.take(|| waiter(&Completion::new())), Taken::Frame(f) if f.bytes() == b"to opener")
     );
     drop(holder);
     assert!(matches!(
@@ -324,7 +327,10 @@ pub fn check_link_carriers() -> std::io::Result<()> {
 
     // Tier 1 records: inline through the limit, one sealed `memfd` above it, both ways.
     let (near, far_side) = UnixStream::pair()?;
-    let (near, far_side) = (pump(near.into()), pump(far_side.into()));
+    let (near, far_side) = (
+        pump(near.into(), Room::unpaid(FRAME_LIMIT as u64)),
+        pump(far_side.into(), Room::unpaid(FRAME_LIMIT as u64)),
+    );
     let small = vec![1; INLINE_LIMIT];
     let large: Vec<u8> = (0..3 * INLINE_LIMIT + 5).map(|at| at as u8).collect();
     near.outbound.push(small.clone()).unwrap();
@@ -335,6 +341,57 @@ pub fn check_link_carriers() -> std::io::Result<()> {
     assert_eq!(received(&near)?, Some(large.clone()));
     check_inline_short_writes()?;
     check_sealed_records(&large)?;
+    check_room_bound()
+}
+
+/// With a reader that stops taking, neither the sender's outbound queue nor the reader's
+/// inbound queue and staging ever hold more frame bytes than the link's room, inline or
+/// sealed; every frame still arrives intact and in order once the reader resumes, and a
+/// frame longer than the room is refused at send.
+fn check_room_bound() -> std::io::Result<()> {
+    use super::carrier::{INLINE_LIMIT, Pushed, Room, pump};
+    use std::time::Duration;
+    const ROOM: u64 = 3 * INLINE_LIMIT as u64;
+    let (near, far) = UnixStream::pair()?;
+    let (near, far) = (
+        pump(near.into(), Room::unpaid(ROOM)),
+        pump(far.into(), Room::unpaid(ROOM)),
+    );
+    let never = || link::Waiter {
+        completion: Completion::new(),
+        token: 0,
+    };
+    assert!(matches!(
+        near.outbound
+            .push_or_park(&vec![0; ROOM as usize + 1], never),
+        Pushed::TooLarge
+    ));
+    let frame = |seq: usize| {
+        let len = if seq % 2 == 0 {
+            INLINE_LIMIT / 2
+        } else {
+            INLINE_LIMIT + 1
+        };
+        vec![seq as u8; len]
+    };
+    let mut sent = 0;
+    let mut idle = 0;
+    while idle < 40 {
+        if near.outbound.push(frame(sent)).is_ok() {
+            sent += 1;
+            idle = 0;
+        } else {
+            idle += 1;
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(near.outbound.used() <= ROOM, "outbound over room");
+        assert!(far.inbound.used() <= ROOM, "inbound over room");
+    }
+    assert!(far.inbound.used() > 0, "the reader staged nothing");
+    for seq in 0..sent {
+        assert_eq!(received(&far)?, Some(frame(seq)), "frame {seq}");
+        assert!(far.inbound.used() <= ROOM, "inbound over room");
+    }
     Ok(())
 }
 
@@ -370,14 +427,14 @@ fn check_inline_short_writes() -> std::io::Result<()> {
     reason = "a unit check stops at the first broken exchange"
 )]
 fn check_sealed_records(large: &[u8]) -> std::io::Result<()> {
-    use super::carrier::{SEALED, pump};
+    use super::carrier::{FRAME_LIMIT, Room, SEALED, pump};
     use std::os::fd::AsFd;
     let Some(loose) = crate::host::link_rights::unsealed(large) else {
         return Ok(());
     };
     // On the wire the large frame is a header and one frozen `memfd`, no inline bytes.
     let (ours, theirs) = UnixStream::pair()?;
-    let end = pump(ours.into());
+    let end = pump(ours.into(), Room::unpaid(FRAME_LIMIT as u64));
     end.outbound.push(large.to_vec()).unwrap();
     let mut raw = link::Rights {
         stream: theirs,
@@ -389,7 +446,7 @@ fn check_sealed_records(large: &[u8]) -> std::io::Result<()> {
     assert_eq!(raw.fds.len(), 1, "a sealed record without its memfd");
     for claimed in [true, false] {
         let (ours, theirs) = UnixStream::pair()?;
-        let end = pump(ours.into());
+        let end = pump(ours.into(), Room::unpaid(FRAME_LIMIT as u64));
         let header = if claimed {
             large.len() as u64 | SEALED
         } else {
@@ -415,7 +472,7 @@ fn received(end: &super::carrier::Endpoint) -> std::io::Result<Option<Vec<u8>>> 
             token: 0,
         };
         match end.inbound.take(|| parked) {
-            Taken::Frame(frame) => return Ok(Some(frame)),
+            Taken::Frame(frame) => return Ok(Some(frame.bytes().to_vec())),
             Taken::Closed => return Ok(None),
             Taken::Busy => return Err(std::io::Error::other("one receiver per end")),
             Taken::Parked => {
@@ -444,7 +501,7 @@ fn received(end: &super::carrier::Endpoint) -> std::io::Result<Option<Vec<u8>>> 
     reason = "a unit check stops at the first broken exchange"
 )]
 pub fn check_dropped_tier0_offer_answers_gone() -> std::io::Result<()> {
-    use super::carrier::{Taken, meet};
+    use super::carrier::{FRAME_LIMIT, Room, Taken, meet};
     use exchange::{Carrier, Exchange, LinkKind, LinkSource, Message, SourceWindow};
     use std::time::Duration;
 
@@ -488,7 +545,7 @@ pub fn check_dropped_tier0_offer_answers_gone() -> std::io::Result<()> {
 
     // Case 1: opener meets and parks on `recv` BEFORE the overflow offer arrives & drops.
     let token_opener_first = *b"drop-opener-1st!";
-    let opener = meet(token_opener_first, true);
+    let opener = meet(token_opener_first, true, Room::unpaid(FRAME_LIMIT as u64));
     let parked = Completion::new();
     assert!(matches!(
         opener.inbound.take(|| waiter(&parked)),
@@ -533,7 +590,7 @@ pub fn check_dropped_tier0_offer_answers_gone() -> std::io::Result<()> {
     peer.read_exact(&mut body)?;
     peer.write_all(&encode(sync_id, Message::Answer(&[0, 0])))?;
     assert!(wait_woken(&sync));
-    let late_opener = meet(token_drop_first, true);
+    let late_opener = meet(token_drop_first, true, Room::unpaid(FRAME_LIMIT as u64));
     assert!(matches!(
         late_opener.inbound.take(|| waiter(&Completion::new())),
         Taken::Closed
@@ -577,7 +634,7 @@ pub fn check_dropped_tier0_offer_answers_gone() -> std::io::Result<()> {
     peer.write_all(&encode(sync_id, Message::Answer(&[0, 0])))?;
     assert!(wait_woken(&sync));
 
-    let opener_on_drop = meet(token_on_drop, true);
+    let opener_on_drop = meet(token_on_drop, true, Room::unpaid(FRAME_LIMIT as u64));
     let parked_on_drop = Completion::new();
     assert!(matches!(
         opener_on_drop.inbound.take(|| waiter(&parked_on_drop)),

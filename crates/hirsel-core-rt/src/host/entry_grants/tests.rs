@@ -483,6 +483,7 @@ fn accept_only_run_accepts_inbound_links_and_non_accepting_refuses() -> std::io:
             hirsel_core_place_link_accept(
                 context,
                 hirsel_rt_host::host_file::DYNAMIC_GRANT | 1,
+                1 << 16,
                 &raw mut out,
                 0,
             )
@@ -491,7 +492,7 @@ fn accept_only_run_accepts_inbound_links_and_non_accepting_refuses() -> std::io:
         assert_eq!(out.len, 0);
 
         // Live accept takes the queued offer -> ordinal 1, Wire, registration 77, Source::Host.
-        let acc = unsafe { hirsel_core_place_link_accept(context, 0, &raw mut out, 0) };
+        let acc = unsafe { hirsel_core_place_link_accept(context, 0, 1 << 16, &raw mut out, 0) };
         assert_eq!((acc.status, acc.error, acc.value), (0, IoError::OK, 0));
         let bytes = unsafe { std::slice::from_raw_parts(out.data, out.len) };
         assert_eq!(bytes.len(), 8 + 1 + 8 + 1);
@@ -516,7 +517,7 @@ fn accept_only_run_accepts_inbound_links_and_non_accepting_refuses() -> std::io:
             len: 0,
             capacity: 0,
         };
-        let gone = unsafe { hirsel_core_place_link_accept(context, 0, &raw mut eof, 0) };
+        let gone = unsafe { hirsel_core_place_link_accept(context, 0, 1 << 16, &raw mut eof, 0) };
         assert_eq!((gone.status, gone.error, gone.value), (0, IoError::OK, 3));
         0
     }
@@ -546,7 +547,8 @@ fn accept_only_run_accepts_inbound_links_and_non_accepting_refuses() -> std::io:
             len: 0,
             capacity: 0,
         };
-        let outcome = unsafe { hirsel_core_place_link_accept(context, 0, &raw mut out, 0) };
+        let outcome =
+            unsafe { hirsel_core_place_link_accept(context, 0, 1 << 16, &raw mut out, 0) };
         assert_eq!(
             (outcome.status, outcome.error, outcome.value),
             (0, IoError::OK, 5)

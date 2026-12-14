@@ -153,16 +153,17 @@ HirselCoreHostOutcome hirsel_core_hub_call(HirselCoreContext *, uint64_t hub,
 /* HC-6 places.wire: open a same-host link (the output takes the link and its peer), then
    send or receive one protocol frame on it. */
 HirselCoreHostOutcome hirsel_core_place_link_open(HirselCoreContext *, uint64_t places,
-    uint64_t net, const HirselCoreView *place, const HirselCoreView *base,
+    uint64_t net, const HirselCoreView *place, const HirselCoreView *base, uint64_t room,
     HirselCoreBuffer *output, uint64_t site);
 HirselCoreHostOutcome hirsel_core_place_link_send(HirselCoreContext *, uint64_t link,
     const HirselCoreView *frame, uint64_t site);
 HirselCoreHostOutcome hirsel_core_place_link_recv(HirselCoreContext *, uint64_t link,
     HirselCoreBuffer *output, uint64_t site);
-/* HC-6: the next inbound link offered to the run whose Args the guest passes; the
-   output takes its ordinal and stamped peer. */
+/* HC-6: the next inbound link offered to the run whose Args the guest passes, with `room`
+   frame bytes a direction charged to the caller's limit; the output takes its ordinal and
+   stamped peer. */
 HirselCoreHostOutcome hirsel_core_place_link_accept(HirselCoreContext *, uint64_t args,
-    HirselCoreBuffer *output, uint64_t site);
+    uint64_t room, HirselCoreBuffer *output, uint64_t site);
 /* HC-6: close one or both halves of a link (mask: 1 = IN, 2 = OUT, 3 = BOTH); noalloc,
    non-blocking, idempotent, frees the link slot once both halves are closed. */
 HirselCoreHostOutcome hirsel_core_place_link_close(HirselCoreContext *, uint64_t link,
