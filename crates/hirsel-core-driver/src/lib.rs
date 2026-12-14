@@ -288,7 +288,7 @@ impl Driver {
         if let Some((build, key)) = &mut dev
             && let Some(same) = build.compare_inputs(*key, &resolution_inputs, || {
                 checked::snapshot(&parts, &sources, |s| {
-                    dev_build::source_layout(s.1, &s.2, s.3)
+                    check_request::source_layout(s.1, &s.2, s.3)
                 })
             })?
         {

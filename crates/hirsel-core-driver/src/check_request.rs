@@ -35,7 +35,7 @@ impl CheckRequest {
                         Ok(bytes) => {
                             let raw = hirsel_core_ids::ContentHash::of_bytes(bytes);
                             let digest = if is_source {
-                                crate::dev_build::source_layout(source.mode(), bytes, raw)
+                                source_layout(source.mode(), bytes, raw)
                             } else {
                                 raw
                             };
@@ -141,4 +141,29 @@ impl CheckRequest {
             entry: Some(app.entry),
         })
     }
+}
+
+/// One captured source's part of the dev `Unchanged` key (launch.md, dev
+/// rule 5): a source file's tokens with each token's line and column, so an
+/// edit to plain `//` comments or trailing whitespace that moves no token
+/// keeps the key, and the serving image's sites keep their positions. Other
+/// parse modes, and text that does not lex cleanly, keep the byte digest.
+pub(crate) fn source_layout(
+    mode: hirsel_core_syntax::ParseMode,
+    bytes: &[u8],
+    digest: hirsel_core_ids::ContentHash,
+) -> hirsel_core_ids::ContentHash {
+    use hirsel_core_syntax::ParseMode;
+    if mode != ParseMode::Source {
+        return digest;
+    }
+    // `digest` is the bytes' own hash, so a resident worker lexes each
+    // source text once rather than on every request.
+    crate::working_sets::SOURCE_LAYOUTS
+        .get_or(Some(digest), || {
+            Ok::<_, std::convert::Infallible>(hirsel_core_syntax::source_layout::lexed_layout(
+                bytes, digest,
+            ))
+        })
+        .unwrap_or_else(|never| match never {})
 }
