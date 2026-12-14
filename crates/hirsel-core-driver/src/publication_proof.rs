@@ -1,6 +1,5 @@
 //! Compiler receipts for an open class publication. Resolution and both compiler
 //! variants must use the launcher's sealed admission view; no store is searched here.
-use crate::native::NativeOptions;
 use crate::{CheckProduct, CheckRequest, DefPath, Driver, Meter};
 use hirsel_core_ids::{ContentHash, PackageId};
 use hirsel_pkg::package_content::{Id, Root};
@@ -23,17 +22,17 @@ pub(super) type PinProofs = BTreeMap<PackageId, Proof>;
 /// The same product that may now be published or tested, with the evidence from its
 /// declarations and bodies. A cached top-level verdict cannot construct this type.
 pub struct Variant {
-    product: Arc<CheckProduct>,
-    evidence: VariantEvidence,
+    pub(crate) product: Arc<CheckProduct>,
+    pub(crate) evidence: VariantEvidence,
 }
 
 /// The receipt inputs of a checked variant, independent of its compiler product.
 pub struct VariantEvidence {
-    compiler: hirsel_core_ids::CompilerIdentity,
-    entry: DefPath,
-    tree: Hash,
-    tests: bool,
-    graph: Graph,
+    pub(crate) compiler: hirsel_core_ids::CompilerIdentity,
+    pub(crate) entry: DefPath,
+    pub(crate) tree: Hash,
+    pub(crate) tests: bool,
+    pub(crate) graph: Graph,
     pins: BTreeMap<(String, Root), Proof>,
 }
 
@@ -93,7 +92,7 @@ impl Driver {
         let app = resolution.package_dir_cached(
             selected,
             tests,
-            crate::installation::installed_packages,
+            crate::install_info::installed_packages,
             Some(&mut installed),
         )?;
         let entry = app.entry.clone();
@@ -290,78 +289,10 @@ impl Variant {
     pub fn into_evidence(self) -> VariantEvidence {
         self.evidence
     }
-
-    /// Publish *this* product: neither a customer recipe nor a receipt from another
-    /// source of the same recipe may supply the template hash.
-    pub fn publish(
-        &self,
-        gate: &VariantEvidence,
-        tree: &Submission<'_>,
-        options: &NativeOptions,
-        code: &crate::code_store::CodeStore,
-        n_place: u64,
-        approved: &[[u8; 32]],
-    ) -> io::Result<(ContentHash, RootEvidence)> {
-        let production = &self.evidence;
-        if production.tests
-            || !gate.tests
-            || production.tree != tree.tree()
-            || production.tree != gate.tree
-            || production.entry != gate.entry
-            || self.product.compiler != gate.compiler
-            || self.product.compiler != options.compiler
-            || options.observed.is_none()
-        {
-            return Err(io::Error::other(
-                "publication build and gate identities disagree",
-            ));
-        }
-        // This producer issues receipts for child templates only. A root Hub may
-        // publish a ChildCall binding through ordinary release publication, never here.
-        if !options.child_calls.is_empty() {
-            return Err(io::Error::other(
-                "a child template cannot request ChildCall",
-            ));
-        }
-        let rows = production.pin_rows(gate, approved)?;
-        let reached = self.product.reachable_recipe(&production.entry, options)?;
-        let (root, recipe) = self
-            .product
-            .publish_recipe(&production.entry, &reached, options, code, n_place)
-            .map_err(io::Error::other)?;
-        if !recipe.serve().is_some_and(|export| {
-            matches!(
-                export.role,
-                hirsel_core_ir::release_recipe::Role::Serve(
-                    hirsel_core_ir::release_recipe::Serve::Place(_)
-                )
-            )
-        }) {
-            return Err(io::Error::other("publication is not a serving Place"));
-        }
-        let options_hash = Sha256::digest(crate::request_record::native_tuple(options)?).into();
-        let inputs = Inputs::from_build(
-            production.tree,
-            tree.lock(),
-            &production.graph,
-            &gate.graph,
-            &options.target,
-            options_hash,
-            root.0,
-            &self.product.compiler.0.0,
-        )
-        .map_err(io::Error::other)?;
-        let evidence = RootEvidence { inputs, rows };
-        evidence
-            .check_inputs(&evidence.inputs, tree.lock())
-            .map_err(io::Error::other)?;
-        evidence.encode().map_err(io::Error::other)?;
-        Ok((root, evidence))
-    }
 }
 
 impl VariantEvidence {
-    fn pin_rows(&self, gate: &Self, approved: &[[u8; 32]]) -> io::Result<Vec<PinRow>> {
+    pub(crate) fn pin_rows(&self, gate: &Self, approved: &[[u8; 32]]) -> io::Result<Vec<PinRow>> {
         use std::fmt::Write as _;
         let mut failures = String::new();
         let mut report = |key: &(String, Root), variant, why: &Failure| {

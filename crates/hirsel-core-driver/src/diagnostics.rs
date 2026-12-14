@@ -284,7 +284,7 @@ impl CheckProduct {
                 hirsel_core_diag::enrich_shape(
                     &mut diag,
                     example_shape(r),
-                    crate::installation::spec_url_or_main,
+                    crate::install_info::spec_url_or_main,
                 );
                 diag.primary = Some(self.source_site(&r.primary)?);
                 let (sites, comparison) = self.project_sites(r, related)?;

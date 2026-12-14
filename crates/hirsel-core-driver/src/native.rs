@@ -53,6 +53,7 @@ mod reached;
 pub use reached::ReachedObjects;
 pub(crate) use reached::build_target;
 mod staged;
+mod variant_publish;
 pub use options::BuildProduct;
 pub use options::{EntryProvider, Link, NativeOptions, ReplayPlan, placement};
 pub use staged::{StagedObjectBuild, StagedObjects};

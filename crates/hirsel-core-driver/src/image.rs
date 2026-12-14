@@ -91,7 +91,7 @@ impl CheckRequest {
             hirsel_pkg_registry::package_resolve::open_directory(
                 dir,
                 None,
-                crate::installation::installed_packages,
+                crate::install_info::installed_packages,
             )?,
             None,
             store,

@@ -56,6 +56,7 @@ pub mod executable;
 mod flow;
 pub mod guest_cache;
 pub mod host;
+mod install_info;
 mod instance_record;
 mod instance_walk;
 mod instances;

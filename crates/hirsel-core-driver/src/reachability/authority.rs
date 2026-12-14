@@ -391,7 +391,7 @@ impl AuthorityViolation {
             message.clone(),
         );
         diag.rule = Some("CAP-10".into());
-        hirsel_core_diag::enrich(&mut diag, crate::installation::spec_url_or_main);
+        hirsel_core_diag::enrich(&mut diag, crate::install_info::spec_url_or_main);
         if self.unresolved.is_none() {
             let denied: Vec<String> = self.denied.iter().map(|s| (*s).to_owned()).collect();
             let granted: Vec<String> = self.granted.iter().map(|s| (*s).to_owned()).collect();
