@@ -528,16 +528,16 @@ FROM unit_state_slice GROUP BY unit_id, state, cause;
 
 CREATE VIEW unit_state_summary AS
 SELECT unit_id,
-       count(*) AS slices,
-       coalesce(sum(duration_ns), 0) AS total_ns,
-       coalesce(sum(CASE WHEN state = 'running' THEN duration_ns ELSE 0 END), 0) AS running_ns,
-       coalesce(sum(CASE WHEN state = 'runnable' THEN duration_ns ELSE 0 END), 0) AS runnable_ns,
-       coalesce(sum(CASE WHEN state = 'blocked' THEN duration_ns ELSE 0 END), 0) AS blocked_ns,
-       coalesce(sum(CASE WHEN state = 'idle' THEN duration_ns ELSE 0 END), 0) AS idle_ns,
-       coalesce(sum(CASE WHEN pending > 0 THEN duration_ns ELSE 0 END), 0) AS pending_ns,
-       coalesce(sum(CASE WHEN state = 'blocked' AND pending > 0 THEN duration_ns ELSE 0 END), 0) AS blocked_pending_ns,
-       sum(end_ns IS NULL) AS open_slices
-FROM unit_state_slice GROUP BY unit_id;
+       coalesce(sum(CASE WHEN state <> 'ended' THEN entries ELSE 0 END), 0) AS entries,
+       coalesce(sum(CASE WHEN state <> 'ended' THEN ns ELSE 0 END), 0) AS total_ns,
+       coalesce(sum(CASE WHEN state = 'running' THEN ns ELSE 0 END), 0) AS running_ns,
+       coalesce(sum(CASE WHEN state = 'runnable' THEN ns ELSE 0 END), 0) AS runnable_ns,
+       coalesce(sum(CASE WHEN state = 'blocked' THEN ns ELSE 0 END), 0) AS blocked_ns,
+       coalesce(sum(CASE WHEN state = 'blocked' AND cause = 'wake' THEN ns ELSE 0 END), 0) AS blocked_wake_ns,
+       coalesce(sum(CASE WHEN state = 'blocked' AND cause = 'timer' THEN ns ELSE 0 END), 0) AS blocked_timer_ns,
+       coalesce(sum(CASE WHEN state = 'blocked' AND cause = 'vacate' THEN ns ELSE 0 END), 0) AS blocked_vacate_ns,
+       max(state = 'ended') AS ended
+FROM unit_time GROUP BY unit_id;
 
 CREATE VIEW counter_rate AS
 SELECT counter, sum(value) AS total,

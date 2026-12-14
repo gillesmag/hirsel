@@ -549,12 +549,14 @@ ticks on the Unit and stores the totals as UnitTime records when the Unit
 ends and at most once a millisecond before, so a capture writes no record
 per turn. Each record holds the total since the capture began, converted to
 nanoseconds against the monotonic clock; a later record replaces an earlier
-one, so a lost record costs nothing once a later one arrives. `unit_time`
-keeps the last total of each Unit, state and cause and an `ended` row when
-the Unit ended. `unit_time_breakdown` gives each state's time, entries and
-share of the Unit's time. A Unit with no `ended` row is `unit_time` `open`
-in `loss_ledger`: its time after its last record is unknown.
-`HIRSEL_PROFILE_TASKS=0` turns UnitTime off with the task records.
+one, so a lost record costs nothing once a later one arrives. `unit_time` keeps the last total of each Unit, state and cause and an `ended`
+row when the Unit ended. `unit_time_breakdown` gives each state's time,
+entries and share of the Unit's time. `unit_state_summary` pivots each Unit's
+`unit_time` totals (`entries`, `total_ns`, `running_ns`, `runnable_ns`,
+`blocked_ns`, `blocked_wake_ns`, `blocked_timer_ns`, `blocked_vacate_ns`,
+`ended`). A Unit with no `ended` row is `unit_time` `open` in `loss_ledger`:
+its time after its last record is unknown. `HIRSEL_PROFILE_TASKS=0` turns
+UnitTime off with the task records.
 
 `unit_state_slice` records the `running`, `runnable`, `blocked` and `idle`
 slices Hirsel code reports through the `unit_state` marker, with their cause
@@ -564,21 +566,18 @@ queued, `running` from when a worker enters it,
 stack was given back, `wake` otherwise) and ends the last slice when it is
 done. The Unit ID is its pool key; a task's `unit_id` is its scheduler.
 `unit_state_breakdown` sums each state and cause and reports `pending_ns`,
-the time spent with eligible work pending. `unit_state_summary` pivots each
-Unit's non-overlapping closed slice totals (`running_ns`, `runnable_ns`,
-`blocked_ns`, `idle_ns`, `pending_ns`, `blocked_pending_ns`) and `open_slices`.
-`counter_rate` gives each counter per second of the join window and per
-completed request.
+the time spent with eligible work pending. `counter_rate` gives each counter
+per second of the join window and per completed request.
 
 A writer that drops records keeps a gap per cause: `lost` when both chunks
 await the drain and `omitted` when a record exceeds a chunk. It stores the
 gap as a Gap record ahead of its next stored record, or at retirement when
 there is room. `runtime_gap` holds those rows. `loss_ledger` lists located
-gaps, interval boundaries, open Unit slices, `unlocated` footer drops and
-`truncated` streams (missing `END`). Chunks never overwrite stored records.
-Any non-empty `loss_ledger` degrades `quality.verdict` with explicit
-warnings and surfaces in `prof summary`, `prof stages`, `prof units` and
-`prof losses`.
+gaps, interval boundaries, open Unit slices, open `unit_time` Units,
+`unlocated` footer drops and `truncated` streams (missing `END`). Chunks never
+overwrite stored records. Any non-empty `loss_ledger` degrades `quality.verdict`
+with explicit warnings and surfaces in `prof summary`, `prof stages`,
+`prof units` and `prof losses`.
 
 Hirsel code can emit join records through `core.prof::{mark, link,
 unit_state, count}` (`hirsel_core_prof_mark`, `hirsel_core_prof_link`,

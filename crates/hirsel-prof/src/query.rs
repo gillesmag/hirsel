@@ -271,10 +271,11 @@ fn summary(db: &Connection, quality: &Value, primary: &str, limit: usize) -> Res
     if has_stages {
         result["stages"] = joins::stages(db, quality, limit)?;
     }
-    let has_units: bool =
-        db.query_row("SELECT EXISTS(SELECT 1 FROM unit_state_slice)", [], |row| {
-            row.get(0)
-        })?;
+    let has_units: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM unit_time) OR EXISTS(SELECT 1 FROM unit_state_slice)",
+        [],
+        |row| row.get(0),
+    )?;
     if has_units {
         result["units"] = joins::units(db, limit)?;
     }
@@ -383,6 +384,7 @@ const TABLES: &[&str] = &[
     "stage_interval",
     "entity_link",
     "unit_state_slice",
+    "unit_time",
     "runtime_counter",
     "runtime_gap",
     "stage_busy",
@@ -391,6 +393,7 @@ const TABLES: &[&str] = &[
     "stage_duration",
     "request_latency",
     "tail_stage",
+    "unit_time_breakdown",
     "unit_state_breakdown",
     "unit_state_summary",
     "counter_rate",

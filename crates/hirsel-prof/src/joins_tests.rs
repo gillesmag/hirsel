@@ -664,16 +664,26 @@ fn stage_duration_unit_summary_and_cli_queries_expose_v7_views_and_gaps() {
         MarkReason::Commit,
     );
     link(&mut s, 50, (Entity::Group, 5), (Entity::Sync, 9));
-    // Unclosed interval on another stage + counter.
     mark(&mut s, 2, 160, Stage::Cut, Edge::Begin, (Entity::Batch, 3));
     s.record(2, 150, Kind::Counter, &[10, Entity::Sync as u64, 9, 1]);
-    // Unit state breakdown with pending blocked time and an open idle slice.
+    let wake = (UnitState::Blocked, UnitCause::Wake);
+    let timer = (UnitState::Blocked, UnitCause::Timer);
+    let vacate = (UnitState::Blocked, UnitCause::Vacate);
+    let ended = (UnitState::Ended, UnitCause::None);
+    unit_time(&mut s, (5, 130), 7, RUNNING, (20, 1));
+    unit_time(&mut s, (3, 260), 7, RUNNING, (80, 2));
+    unit_time(&mut s, (3, 260), 7, RUNNABLE, (10, 1));
+    unit_time(&mut s, (3, 260), 7, wake, (40, 1));
+    unit_time(&mut s, (3, 260), 7, timer, (20, 1));
+    unit_time(&mut s, (3, 260), 7, vacate, (10, 1));
+    unit_time(&mut s, (3, 260), 7, ended, (0, 1));
+    unit_time(&mut s, (5, 270), 9, RUNNING, (30, 1));
+    unit_time(&mut s, (5, 270), 9, wake, (15, 1));
     unit(&mut s, 1, 100, 7, UnitState::Running, UnitCause::None, 0);
     unit(&mut s, 1, 120, 7, UnitState::Blocked, UnitCause::Wake, 0);
     unit(&mut s, 1, 140, 7, UnitState::Blocked, UnitCause::Wake, 2);
     unit(&mut s, 1, 190, 7, UnitState::Runnable, UnitCause::None, 2);
     unit(&mut s, 1, 200, 7, UnitState::Idle, UnitCause::None, 0);
-    // Force a writer gap by filling both chunks without draining, then draining.
     for ts in 1..=10 {
         mark(
             &mut s,
@@ -698,26 +708,27 @@ fn stage_duration_unit_summary_and_cli_queries_expose_v7_views_and_gaps() {
         "lost_runtime_events",
         "incomplete_stage_intervals",
         "open_unit_slices",
+        "open_unit_times",
     ] {
         assert!(
             warnings.contains(&serde_json::json!(expected)),
             "missing warning {expected} in {warnings:?}"
         );
     }
-    assert!(stages.quality["loss_ledger_entries"].as_u64().unwrap() >= 3);
-    assert!(stages.quality["loss_ledger_total"].as_u64().unwrap() >= 4);
+    assert!(stages.quality["loss_ledger_entries"].as_u64().unwrap() >= 4);
+    assert!(stages.quality["loss_ledger_total"].as_u64().unwrap() >= 5);
 
     let durations = stages.result["durations"]["rows"].as_array().unwrap();
     let sync_row = durations
         .iter()
         .find(|row| row[0] == "log_sync" && row[1] == "sync")
         .expect("log_sync duration row");
-    assert_eq!(sync_row[2], 1); // intervals
-    assert_eq!(sync_row[3], 20); // items
-    assert_eq!(sync_row[5], 100); // total_ns
-    assert_eq!(sync_row[11], 5.0); // per_item_ns
-    assert_eq!(sync_row[12], 100.0); // per_interval_ns
-    assert_eq!(sync_row[13], 0); // boundary_intervals
+    assert_eq!(sync_row[2], 1);
+    assert_eq!(sync_row[3], 20);
+    assert_eq!(sync_row[5], 100);
+    assert_eq!(sync_row[11], 5.0);
+    assert_eq!(sync_row[12], 100.0);
+    assert_eq!(sync_row[13], 0);
 
     let cut_row = durations
         .iter()
@@ -727,17 +738,34 @@ fn stage_duration_unit_summary_and_cli_queries_expose_v7_views_and_gaps() {
     assert_eq!(cut_row[13], 1);
 
     let units = crate::query(&profile, crate::Query::Units, 20).unwrap();
-    let unit_rows = units.result["units"]["rows"].as_array().unwrap();
-    assert_eq!(unit_rows.len(), 1);
-    assert_eq!(unit_rows[0][0], 7); // unit_id
-    assert_eq!(unit_rows[0][2], 100); // total_ns = 20 + 10 + 70
-    assert_eq!(unit_rows[0][3], 20); // running_ns
-    assert_eq!(unit_rows[0][4], 10); // runnable_ns
-    assert_eq!(unit_rows[0][5], 70); // blocked_ns
-    assert_eq!(unit_rows[0][6], 0); // idle_ns (open)
-    assert_eq!(unit_rows[0][7], 60); // pending_ns (50 blocked + 10 runnable)
-    assert_eq!(unit_rows[0][8], 50); // blocked_pending_ns
-    assert_eq!(unit_rows[0][9], 1); // open_slices
+    assert_eq!(
+        units.result["units"]["rows"],
+        serde_json::json!([
+            [7, 6, 160, 80, 10, 70, 40, 20, 10, 1],
+            [9, 2, 45, 30, 0, 15, 15, 0, 0, 0],
+        ])
+    );
+    assert_eq!(
+        units.result["breakdown"]["rows"],
+        serde_json::json!([
+            [7, "running", null, 2, 80, 0.5, 1],
+            [7, "blocked", "wake", 1, 40, 0.25, 1],
+            [7, "blocked", "timer", 1, 20, 0.125, 1],
+            [7, "blocked", "vacate", 1, 10, 0.0625, 1],
+            [7, "runnable", null, 1, 10, 0.0625, 1],
+            [9, "running", null, 1, 30, 30.0 / 45.0, 0],
+            [9, "blocked", "wake", 1, 15, 15.0 / 45.0, 0],
+        ])
+    );
+    assert_eq!(
+        units.result["state_slices"]["rows"],
+        serde_json::json!([
+            [7, "blocked", "wake", 2, 70, 50, 0],
+            [7, "running", null, 1, 20, 0, 0],
+            [7, "runnable", null, 1, 10, 10, 0],
+            [7, "idle", null, 1, null, 0, 1],
+        ])
+    );
 
     let losses = crate::query(&profile, crate::Query::Losses, 20).unwrap();
     assert!(
@@ -764,10 +792,12 @@ fn stage_duration_unit_summary_and_cli_queries_expose_v7_views_and_gaps() {
         "stage_interval",
         "entity_link",
         "unit_state_slice",
+        "unit_time",
         "runtime_counter",
         "runtime_gap",
         "stage_limit",
         "stage_duration",
+        "unit_time_breakdown",
         "unit_state_breakdown",
         "unit_state_summary",
         "counter_rate",
@@ -775,6 +805,92 @@ fn stage_duration_unit_summary_and_cli_queries_expose_v7_views_and_gaps() {
     ] {
         assert!(names.contains(&required), "schema missing {required}");
     }
+}
+
+#[test]
+fn prof_units_and_unit_state_summary_surface_coalesced_unit_time() {
+    let wake = (UnitState::Blocked, UnitCause::Wake);
+    let timer = (UnitState::Blocked, UnitCause::Timer);
+    let vacate = (UnitState::Blocked, UnitCause::Vacate);
+    let ended = (UnitState::Ended, UnitCause::None);
+
+    let mut healthy_stream = Stream::new(64 * 1024);
+    unit_time(&mut healthy_stream, (1, 100), 11, RUNNING, (25, 1));
+    unit_time(&mut healthy_stream, (2, 220), 11, RUNNING, (90, 3));
+    unit_time(&mut healthy_stream, (2, 220), 11, RUNNABLE, (15, 2));
+    unit_time(&mut healthy_stream, (2, 220), 11, wake, (35, 1));
+    unit_time(&mut healthy_stream, (2, 220), 11, timer, (40, 1));
+    unit_time(&mut healthy_stream, (2, 220), 11, vacate, (20, 1));
+    unit_time(&mut healthy_stream, (2, 220), 11, ended, (0, 1));
+
+    let dir = tempfile::tempdir().unwrap();
+    let healthy_profile = dir.path().join("unit-time-healthy.hprof");
+    finish_profile(&healthy_profile, healthy_stream);
+
+    let units = crate::query(&healthy_profile, crate::Query::Units, 20).unwrap();
+    assert_eq!(units.quality["verdict"], "healthy");
+    assert_eq!(units.quality["warnings"], serde_json::json!([]));
+    assert_eq!(
+        units.result["units"]["columns"],
+        serde_json::json!([
+            "unit_id",
+            "entries",
+            "total_ns",
+            "running_ns",
+            "runnable_ns",
+            "blocked_ns",
+            "blocked_wake_ns",
+            "blocked_timer_ns",
+            "blocked_vacate_ns",
+            "ended",
+        ])
+    );
+    assert_eq!(
+        units.result["units"]["rows"],
+        serde_json::json!([[11, 8, 200, 90, 15, 95, 35, 40, 20, 1]])
+    );
+    assert_eq!(units.result["state_slices"]["rows"], serde_json::json!([]));
+
+    let summary = crate::query(&healthy_profile, crate::Query::Summary, 5).unwrap();
+    assert_eq!(
+        summary.result["units"]["units"]["rows"],
+        serde_json::json!([[11, 8, 200, 90, 15, 95, 35, 40, 20, 1]])
+    );
+
+    let sql = crate::query(
+        &healthy_profile,
+        crate::Query::Sql {
+            statement: "SELECT unit_id, entries, total_ns, running_ns, runnable_ns, blocked_ns, blocked_wake_ns, blocked_timer_ns, blocked_vacate_ns, ended FROM unit_state_summary",
+            timeout: std::time::Duration::from_secs(5),
+        },
+        20,
+    )
+    .unwrap();
+    assert_eq!(
+        sql.result["rows"],
+        serde_json::json!([[11, 8, 200, 90, 15, 95, 35, 40, 20, 1]])
+    );
+
+    let mut open_stream = Stream::new(64 * 1024);
+    unit_time(&mut open_stream, (1, 150), 12, RUNNING, (40, 2));
+    unit_time(&mut open_stream, (1, 150), 12, timer, (60, 1));
+    let open_profile = dir.path().join("unit-time-open.hprof");
+    finish_profile(&open_profile, open_stream);
+
+    let open_units = crate::query(&open_profile, crate::Query::Units, 20).unwrap();
+    assert_eq!(open_units.quality["verdict"], "degraded");
+    assert_eq!(
+        open_units.quality["warnings"],
+        serde_json::json!(["open_unit_times"])
+    );
+    assert_eq!(
+        open_units.result["units"]["rows"],
+        serde_json::json!([[12, 3, 100, 40, 0, 60, 0, 60, 0, 0]])
+    );
+    assert_eq!(
+        open_units.result["losses"]["rows"],
+        serde_json::json!([["unit_time", "open", null, 1, 150, 150]])
+    );
 }
 
 #[test]

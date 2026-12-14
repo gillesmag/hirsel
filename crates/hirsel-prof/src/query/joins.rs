@@ -34,6 +34,7 @@ pub(super) fn loss_ledger_quality(
             ("writer", "omitted") => Some("omitted_runtime_events"),
             ("interval", _) => Some("incomplete_stage_intervals"),
             ("unit", "open") => Some("open_unit_slices"),
+            ("unit_time", "open") => Some("open_unit_times"),
             ("footer", "unlocated") => Some("unlocated_runtime_loss"),
             ("stream", "truncated") => Some("incomplete_runtime_trace"),
             _ => None,
@@ -105,14 +106,22 @@ pub(super) fn units(db: &Connection, limit: usize) -> Result<Value> {
     let limit_sql = bounded_limit(limit)?;
     let summary = select_result(
         db,
-        "SELECT unit_id, slices, total_ns, running_ns, runnable_ns, blocked_ns, idle_ns,
-                pending_ns, blocked_pending_ns, open_slices
+        "SELECT unit_id, entries, total_ns, running_ns, runnable_ns, blocked_ns,
+                blocked_wake_ns, blocked_timer_ns, blocked_vacate_ns, ended
          FROM unit_state_summary
          ORDER BY total_ns DESC, unit_id LIMIT ?1",
         [limit_sql],
         limit,
     )?;
     let breakdown = select_result(
+        db,
+        "SELECT unit_id, state, cause, entries, ns, share, ended
+         FROM unit_time_breakdown
+         ORDER BY unit_id, ns DESC, state, cause LIMIT ?1",
+        [limit_sql],
+        limit,
+    )?;
+    let state_slices = select_result(
         db,
         "SELECT unit_id, state, cause, slices, ns, pending_ns, open_slices
          FROM unit_state_breakdown
@@ -131,6 +140,7 @@ pub(super) fn units(db: &Connection, limit: usize) -> Result<Value> {
     Ok(json!({
         "units": summary,
         "breakdown": breakdown,
+        "state_slices": state_slices,
         "losses": loss_ledger,
     }))
 }
