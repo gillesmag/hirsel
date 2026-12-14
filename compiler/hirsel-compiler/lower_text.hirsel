@@ -1,0 +1,571 @@
+// Lowering of text and bulk list operations: literals and interpolation, list equality,
+// slices, copies, clones, UTF-8 checks, standard input and integer conversions.
+
+fn list_element(c: check.Checked, t: u32) -> Option[u32] {
+    if t == types.STRING {
+        return Some(types.U8)
+    }
+    types.element(c.tys, t)
+}
+
+// The address of the first of `count` new last elements of the list at `ptr`.
+fn reserve(mut l: Lower, ptr: ir.ValueId, size: u64, count: ir.ValueId) -> ir.ValueId {
+    let s = constant(mut l, size)
+    one(runtime(mut l, "list_reserve", [ptr, s, count], 1, true))
+}
+
+fn reserve_one(mut l: Lower, ptr: ir.ValueId, size: u64) -> ir.ValueId {
+    let n = constant(mut l, 1)
+    reserve(mut l, ptr, size, n)
+}
+
+// A value computed at 64 bits that wraps instead of failing.
+fn wrap(mut l: Lower, op: ir.BinaryOp, a: ir.ValueId, b: ir.ValueId) -> ir.ValueId {
+    let r = value(mut l)
+    emit(mut l, ir.Binary(op: op, ty: ir.I64, result: r, left: a, right: b, fail: None))
+    r
+}
+
+// Append `data` to the byte list at `ptr`, eight bytes per store.
+fn push_literal(mut l: Lower, ptr: ir.ValueId, data: List[u8]) {
+    let mut at = 0u64
+    while at < list.len(data) {
+        let n = if list.len(data) - at < 8 {
+            list.len(data) - at
+        } else {
+            8u64
+        }
+        let mut word = 0u64
+        for k in 0u64 .. n {
+            let b: u64 = int.widen(data[at + k])
+            word = word | b << k * 8
+        }
+        let eight = constant(mut l, 8)
+        let addr = reserve(mut l, ptr, 1, eight)
+        let w = constant(mut l, word)
+        store_word(mut l, addr, 0, w)
+        if n < 8 {
+            let len = read_word(mut l, ptr, 1)
+            let extra = constant(mut l, 8 - n)
+            let kept = binary_op(mut l, ir.Sub, types.U64, len, extra)
+            store_word(mut l, ptr, 1, kept)
+        }
+        at += n
+    }
+}
+
+fn literal_list(mut l: Lower, data: List[u8]) -> ir.ValueId {
+    let ptr = one(runtime(mut l, "list_new", list.new(), 1, true))
+    push_literal(mut l, ptr, data)
+    ptr
+}
+
+// The magnitude of the signed word `v`, as an unsigned word.
+fn magnitude(mut l: Lower, v: ir.ValueId) -> ir.ValueId {
+    let zero = constant(mut l, 0)
+    let neg = compare(mut l, ir.Lt, types.I64, v, zero)
+    let none = constant(mut l, 0)
+    let mask = wrap(mut l, ir.Sub, none, neg)
+    let flipped = binary_op(mut l, ir.BitXor, types.I64, v, mask)
+    wrap(mut l, ir.Sub, flipped, mask)
+}
+
+// Append the decimal digits of `v` to the byte list at `ptr`, after a `-` when `signed`
+// and negative.
+fn push_decimal(mut l: Lower, ptr: ir.ValueId, v: ir.ValueId, signed: bool) {
+    let mut mag = v
+    if signed {
+        let zero = constant(mut l, 0)
+        let neg = compare(mut l, ir.Lt, types.I64, v, zero)
+        let minus = block(mut l, 0)
+        let rest = block(mut l, 0)
+        branch(mut l, neg, minus, rest)
+        l.cur = Some(minus)
+        push_literal(mut l, ptr, [45u8])
+        jump(mut l, rest, list.new())
+        l.cur = Some(rest)
+        mag = magnitude(mut l, v)
+    }
+    let s = l.slots
+    l.slots += 1
+    let first = constant(mut l, 1)
+    let a = slot_address(mut l, s)
+    emit(mut l, ir.Store(address: a, value: first))
+    let head = block(mut l, 0)
+    let grow = block(mut l, 0)
+    let digits = block(mut l, 0)
+    jump(mut l, head, list.new())
+    l.cur = Some(head)
+    let at1 = slot_address(mut l, s)
+    let p = load(mut l, at1)
+    let q = binary_op(mut l, ir.Div, types.U64, mag, p)
+    let ten = constant(mut l, 10)
+    let more = compare(mut l, ir.Ge, types.U64, q, ten)
+    branch(mut l, more, grow, digits)
+    l.cur = Some(grow)
+    let at2 = slot_address(mut l, s)
+    let gp = load(mut l, at2)
+    let gten = constant(mut l, 10)
+    let next = binary_op(mut l, ir.Mul, types.U64, gp, gten)
+    let at3 = slot_address(mut l, s)
+    emit(mut l, ir.Store(address: at3, value: next))
+    jump(mut l, head, list.new())
+    l.cur = Some(digits)
+    let dhead = block(mut l, 0)
+    let body = block(mut l, 0)
+    let done = block(mut l, 0)
+    jump(mut l, dhead, list.new())
+    l.cur = Some(dhead)
+    let at4 = slot_address(mut l, s)
+    let dp = load(mut l, at4)
+    let zero = constant(mut l, 0)
+    let going = compare(mut l, ir.Gt, types.U64, dp, zero)
+    branch(mut l, going, body, done)
+    l.cur = Some(body)
+    let at5 = slot_address(mut l, s)
+    let bp = load(mut l, at5)
+    let bq = binary_op(mut l, ir.Div, types.U64, mag, bp)
+    let bten = constant(mut l, 10)
+    let d = binary_op(mut l, ir.Rem, types.U64, bq, bten)
+    let base = constant(mut l, 48)
+    let ch = binary_op(mut l, ir.Add, types.U64, d, base)
+    let addr = reserve_one(mut l, ptr, 1)
+    let at6 = byte_at(mut l, addr)
+    emit(mut l, ir.Store(address: at6, value: ch))
+    let rest = binary_op(mut l, ir.Div, types.U64, bp, bten)
+    let at7 = slot_address(mut l, s)
+    emit(mut l, ir.Store(address: at7, value: rest))
+    jump(mut l, dhead, list.new())
+    l.cur = Some(done)
+}
+
+// The literal pieces of the interpolated string starting at token `t`, decoded: the
+// text before each field and after the last.
+fn format_pieces(m: source.syntax.Module, t: u32) -> Option[List[Bytes]] {
+    let mut out: List[Bytes] = list.new()
+    let mut depth = 0u64
+    let mut k: u64 = int.widen(t)
+    while k < list.len(m.tokens) {
+        let tok = m.tokens[k]
+        k += 1
+        let ours = depth == 1
+        if tok.kind == source.lex.FORMAT_START {
+            depth += 1
+            if depth != 1 {
+                continue
+            }
+        } else if tok.kind == source.lex.FORMAT_END {
+            depth -= 1
+            if depth != 0 {
+                continue
+            }
+        } else if tok.kind != source.lex.FORMAT_MIDDLE || !ours {
+            continue
+        }
+        let cut: u32 = if tok.kind == source.lex.FORMAT_END {
+            0
+        } else {
+            1
+        }
+        let piece = source.lex.Token(
+            kind: source.lex.STRING,
+            span: source.lex.Span(start: tok.span.start, len: tok.span.len - cut),
+        )
+        let mut data: Bytes = list.new()
+        if !source.lex.decode(m.source, piece, mut data, 4294967295) {
+            return None
+        }
+        list.push(mut out, take data)
+        if depth == 0 {
+            return Some(take out)
+        }
+    }
+    None
+}
+
+fn format_expr(
+    m: source.syntax.Module,
+    c: check.Checked,
+    mut l: Lower,
+    e: source.syntax.ExprId,
+    fields: source.syntax.Range,
+    t: u32,
+) -> Result[Values, String] {
+    let Some(pieces) = format_pieces(m, t) else {
+        return refuse(m, e, "an interpolated string that does not decode")
+    }
+    if list.len(pieces) != int.widen(fields.len) + 1 {
+        return refuse(m, e, "an interpolated string that does not decode")
+    }
+    let ptr = literal_list(mut l, pieces[0])
+    for i in 0u64 .. int.widen(fields.len) {
+        let a = m.args[int.widen(fields.start) + i]
+        let ft = type_at(c, a.value)
+        let v = sub(m, c, mut l, a.value)?
+        if l.cur == None {
+            return Ok(None)
+        }
+        if ft == types.STRING {
+            append(m, c, mut l, ptr, v[0], types.U8)
+        } else {
+            push_decimal(mut l, ptr, v[0], types.is_signed(ft))
+        }
+        push_literal(mut l, ptr, pieces[i + 1])
+    }
+    Ok(Some([ptr]))
+}
+
+// Append the elements of the list at `from`, its length read before growth and its data
+// after, to the list at `ptr`.
+fn append(
+    m: source.syntax.Module,
+    c: check.Checked,
+    mut l: Lower,
+    ptr: ir.ValueId,
+    from: ir.ValueId,
+    el: u32,
+) {
+    let size = element_size(m, c, el)
+    let count = read_word(mut l, from, 1)
+    let dst = reserve(mut l, ptr, size, count)
+    let data = read_word(mut l, from, 0)
+    let s = constant(mut l, size)
+    let span = binary_op(mut l, ir.Mul, types.U64, count, s)
+    let _ = runtime(mut l, "move_bytes", [dst, data, span], 0, false)
+}
+
+// Whether the lists at `a` and `b`, of elements `size` bytes each, are equal.
+fn same_list(mut l: Lower, a: ir.ValueId, b: ir.ValueId, size: u64) -> ir.ValueId {
+    let s = constant(mut l, size)
+    one(runtime(mut l, "same_bytes", [a, b, s], 1, false))
+}
+
+// Fail with `Bounds` unless `ok`.
+fn bounds_unless(mut l: Lower, ok: ir.ValueId, ptr: ir.ValueId) {
+    let bad = block(mut l, 0)
+    let fine = block(mut l, 0)
+    branch(mut l, ok, fine, bad)
+    l.cur = Some(bad)
+    let n = read_word(mut l, ptr, 1)
+    let size = constant(mut l, 1)
+    let _ = runtime(mut l, "list_at", [ptr, n, size], 1, true)
+    jump(mut l, fine, list.new())
+    l.cur = Some(fine)
+}
+
+// Fail with `Bounds` unless `at <= len` and `count <= len - at` for the list at `ptr`.
+fn range_within(mut l: Lower, ptr: ir.ValueId, at: ir.ValueId, count: ir.ValueId) {
+    let n = read_word(mut l, ptr, 1)
+    let starts = compare(mut l, ir.Le, types.U64, at, n)
+    bounds_unless(mut l, starts, ptr)
+    let len = read_word(mut l, ptr, 1)
+    let room = binary_op(mut l, ir.Sub, types.U64, len, at)
+    let fits = compare(mut l, ir.Le, types.U64, count, room)
+    bounds_unless(mut l, fits, ptr)
+}
+
+// Fail with `Bounds` when byte `at` of the string at `ptr` continues a scalar.
+fn scalar_boundary(mut l: Lower, ptr: ir.ValueId, at: ir.ValueId) {
+    let n = read_word(mut l, ptr, 1)
+    let inside = compare(mut l, ir.Lt, types.U64, at, n)
+    let look = block(mut l, 0)
+    let fine = block(mut l, 0)
+    branch(mut l, inside, look, fine)
+    l.cur = Some(look)
+    let data = read_word(mut l, ptr, 0)
+    let addr = binary_op(mut l, ir.Add, types.U64, data, at)
+    let at8 = byte_at(mut l, addr)
+    let b = load(mut l, at8)
+    let mask = constant(mut l, 0xC0)
+    let top = binary_op(mut l, ir.BitAnd, types.U64, b, mask)
+    let follow = constant(mut l, 0x80)
+    let starts = compare(mut l, ir.Ne, types.U64, top, follow)
+    bounds_unless(mut l, starts, ptr)
+    jump(mut l, fine, list.new())
+    l.cur = Some(fine)
+}
+
+fn string_slice(
+    m: source.syntax.Module,
+    c: check.Checked,
+    mut l: Lower,
+    ptr: ir.ValueId,
+    lo: ir.ValueId,
+    hi: ir.ValueId,
+) -> ir.ValueId {
+    let header = slice_of(m, c, mut l, ptr, lo, hi, types.U8)
+    scalar_boundary(mut l, ptr, lo)
+    scalar_boundary(mut l, ptr, hi)
+    header
+}
+
+// Overwrite `count` elements of the list at `ptr` from `at` with `x`.
+fn fill_slice(
+    m: source.syntax.Module,
+    c: check.Checked,
+    mut l: Lower,
+    ptr: ir.ValueId,
+    at: ir.ValueId,
+    count: ir.ValueId,
+    el: u32,
+    x: List[ir.ValueId],
+) {
+    range_within(mut l, ptr, at, count)
+    let s = l.slots
+    l.slots += 1
+    let zero = constant(mut l, 0)
+    let at9 = slot_address(mut l, s)
+    emit(mut l, ir.Store(address: at9, value: zero))
+    let head = block(mut l, 0)
+    let body = block(mut l, 0)
+    let exit = block(mut l, 0)
+    jump(mut l, head, list.new())
+    l.cur = Some(head)
+    let at10 = slot_address(mut l, s)
+    let i = load(mut l, at10)
+    let more = compare(mut l, ir.Lt, types.U64, i, count)
+    branch(mut l, more, body, exit)
+    l.cur = Some(body)
+    let k = binary_op(mut l, ir.Add, types.U64, at, i)
+    let size = constant(mut l, element_size(m, c, el))
+    let addr = one(runtime(mut l, "list_at", [ptr, k, size], 1, true))
+    if el == types.U8 {
+        let at11 = byte_at(mut l, addr)
+        emit(mut l, ir.Store(address: at11, value: x[0]))
+    } else {
+        for w in 0u64 .. list.len(x) {
+            store_word(mut l, addr, int.narrow(w), x[w])
+        }
+    }
+    let step = constant(mut l, 1)
+    let next = binary_op(mut l, ir.Add, types.U64, i, step)
+    let at12 = slot_address(mut l, s)
+    emit(mut l, ir.Store(address: at12, value: next))
+    jump(mut l, head, list.new())
+    l.cur = Some(exit)
+}
+
+// Copy every element of the list at `src` over the list at `ptr` from `at`.
+fn copy_from_slice(
+    m: source.syntax.Module,
+    c: check.Checked,
+    mut l: Lower,
+    ptr: ir.ValueId,
+    at: ir.ValueId,
+    src: ir.ValueId,
+    el: u32,
+) {
+    let count = read_word(mut l, src, 1)
+    range_within(mut l, ptr, at, count)
+    let size = constant(mut l, element_size(m, c, el))
+    let data = read_word(mut l, ptr, 0)
+    let skip = binary_op(mut l, ir.Mul, types.U64, at, size)
+    let dst = binary_op(mut l, ir.Add, types.U64, data, skip)
+    let from = read_word(mut l, src, 0)
+    let span = binary_op(mut l, ir.Mul, types.U64, count, size)
+    let _ = runtime(mut l, "move_bytes", [dst, from, span], 0, false)
+}
+
+// A deep copy of a value of type `t`: lists get new storage, records and sums copy each
+// field, plain values are their words.
+fn clone_value(
+    m: source.syntax.Module,
+    c: check.Checked,
+    mut l: Lower,
+    t: u32,
+    v: List[ir.ValueId],
+) -> Option[List[ir.ValueId]] {
+    if types.plain(m, c.tys, c.field_ty, t) {
+        return Some(clone(v))
+    }
+    if types.is_product(c.tys, t) {
+        return clone_fields(m, c, mut l, types.payload(m, c.tys, c.field_ty, t, 0), v, 0)
+    }
+    let tags = types.tags(m, c.tys, t)
+    if tags > 0 {
+        let n = words(m, c, t)
+        let join = block(mut l, n)
+        for k in 0u32 .. tags {
+            let key = constant(mut l, int.widen(k))
+            let is = compare(mut l, ir.Eq, types.U64, v[0], key)
+            let yes = block(mut l, 0)
+            let no = block(mut l, 0)
+            branch(mut l, is, yes, no)
+            l.cur = Some(yes)
+            let mut out: List[ir.ValueId] = [v[0]]
+            let fs = types.payload(m, c.tys, c.field_ty, t, k)
+            list.append(mut out, clone_fields(m, c, mut l, fs, v, 1)?)
+            zeros(mut l, n - list.len(out), mut out)
+            jump(mut l, join, out)
+            l.cur = Some(no)
+        }
+        jump(mut l, join, v)
+        l.cur = Some(join)
+        return Some(params_of(l, join))
+    }
+    let el = list_element(c, t)?
+    let size = element_size(m, c, el)
+    let count = read_word(mut l, v[0], 1)
+    let ptr = with_capacity(mut l, size, count)
+    if types.plain(m, c.tys, c.field_ty, el) {
+        append(m, c, mut l, ptr, v[0], el)
+        return Some([ptr])
+    }
+    let s = l.slots
+    l.slots += 1
+    let zero = constant(mut l, 0)
+    let start = slot_address(mut l, s)
+    emit(mut l, ir.Store(address: start, value: zero))
+    let head = block(mut l, 0)
+    let body = block(mut l, 0)
+    let exit = block(mut l, 0)
+    jump(mut l, head, list.new())
+    l.cur = Some(head)
+    let ha = slot_address(mut l, s)
+    let i = load(mut l, ha)
+    let more = compare(mut l, ir.Lt, types.U64, i, count)
+    branch(mut l, more, body, exit)
+    l.cur = Some(body)
+    let sz = constant(mut l, size)
+    let src = one(runtime(mut l, "list_at", [v[0], i, sz], 1, true))
+    let x = element(m, c, mut l, el, src)
+    let y = clone_value(m, c, mut l, el, x)?
+    let dst = reserve_one(mut l, ptr, size)
+    for w in 0u64 .. list.len(y) {
+        store_word(mut l, dst, int.narrow(w), y[w])
+    }
+    let step = constant(mut l, 1)
+    let ia = slot_address(mut l, s)
+    let again = load(mut l, ia)
+    let next = binary_op(mut l, ir.Add, types.U64, again, step)
+    let na = slot_address(mut l, s)
+    emit(mut l, ir.Store(address: na, value: next))
+    jump(mut l, head, list.new())
+    l.cur = Some(exit)
+    Some([ptr])
+}
+
+// The deep copies of fields `fs`, whose words start at word `from` of `v`.
+fn clone_fields(
+    m: source.syntax.Module,
+    c: check.Checked,
+    mut l: Lower,
+    fs: List[u32],
+    v: List[ir.ValueId],
+    from: u64,
+) -> Option[List[ir.ValueId]] {
+    let mut out: List[ir.ValueId] = list.new()
+    let mut at = from
+    for f in 0u64 .. list.len(fs) {
+        let n = words(m, c, fs[f])
+        let part = slice(v, at, n)
+        list.append(mut out, clone_value(m, c, mut l, fs[f], part)?)
+        at += n
+    }
+    Some(out)
+}
+
+// `Some(v)` when `v` of type `from` is a value of type `to`, else `None`.
+fn try_narrow(mut l: Lower, v: ir.ValueId, from: u32, to: u32) -> List[ir.ValueId] {
+    let w = types.width(to)
+    let signed_to = types.is_signed(to)
+    let below = w - 1
+    let high = if signed_to {
+        (1u64 << below) - 1
+    } else if w >= 64 {
+        18446744073709551615
+    } else {
+        (1u64 << w) - 1
+    }
+    let ok = if types.is_signed(from) {
+        let low_bits = if signed_to {
+            18446744073709551615u64 << below
+        } else {
+            0u64
+        }
+        let low = constant(mut l, low_bits)
+        let above = compare(mut l, ir.Ge, types.I64, v, low)
+        if w >= 64 {
+            above
+        } else {
+            let top = constant(mut l, high)
+            let below = compare(mut l, ir.Le, types.I64, v, top)
+            binary_op(mut l, ir.BitAnd, types.U64, above, below)
+        }
+    } else {
+        let top = constant(mut l, high)
+        compare(mut l, ir.Le, types.U64, v, top)
+    }
+    let zero = constant(mut l, 0)
+    [ok, select(mut l, ok, v, zero)]
+}
+
+// `v` of type `from` cut to the width of `to` and extended by its signedness.
+fn truncate(mut l: Lower, v: ir.ValueId, to: u32) -> ir.ValueId {
+    if types.width(to) >= 64 {
+        return v
+    }
+    let zero = constant(mut l, 0)
+    binary_op(mut l, ir.Shl, to, v, zero)
+}
+
+// `Ok(n)` with the bytes read into the spare capacity of the list at `buf`, or the
+// payload-free error.
+fn stdin_read(mut l: Lower, buf: ir.ValueId) -> List[ir.ValueId] {
+    let n = one(runtime(mut l, "read_stdin", [buf], 1, true))
+    let refused = constant(mut l, 18446744073709551615)
+    let err = compare(mut l, ir.Eq, types.U64, n, refused)
+    let zero = constant(mut l, 0)
+    [err, select(mut l, err, zero, n)]
+}
+
+// `Ok(s)` when the bytes at `b` are UTF-8, else `Error(b)`; both share `b`'s storage.
+fn from_utf8(mut l: Lower, b: ir.ValueId) -> List[ir.ValueId] {
+    let valid = one(runtime(mut l, "utf8_valid", [b], 1, false))
+    let zero = constant(mut l, 0)
+    [compare(mut l, ir.Eq, types.U64, valid, zero), b]
+}
+
+// A list of `size`-byte elements with room for `n` before it grows.
+fn with_capacity(mut l: Lower, size: u64, n: ir.ValueId) -> ir.ValueId {
+    let ptr = one(runtime(mut l, "list_new", list.new(), 1, true))
+    let _ = reserve(mut l, ptr, size, n)
+    let zero = constant(mut l, 0)
+    store_word(mut l, ptr, 1, zero)
+    ptr
+}
+
+// `v` of type `from` as a value of type `to`; Overflow when it is not one.
+fn narrow_value(mut l: Lower, v: ir.ValueId, from: u32, to: u32) -> ir.ValueId {
+    let w = types.width(to)
+    let sf = types.is_signed(from)
+    let st = types.is_signed(to)
+    let wider = if sf == st {
+        w >= types.width(from)
+    } else {
+        !sf && w > types.width(from)
+    }
+    if wider {
+        return v
+    }
+    if sf && st {
+        let low = constant(mut l, 18446744073709551615u64 << w - 1)
+        let biased = wrap(mut l, ir.Sub, v, low)
+        let bound = constant(mut l, (1u64 << w) - 1)
+        let _ = runtime(mut l, "narrow", [biased, bound], 1, true)
+        return v
+    }
+    let high = if st {
+        (1u64 << w - 1) - 1
+    } else if w >= 64 {
+        if sf {
+            9223372036854775807
+        } else {
+            18446744073709551615
+        }
+    } else {
+        (1u64 << w) - 1
+    }
+    let bound = constant(mut l, high)
+    one(runtime(mut l, "narrow", [v, bound], 1, true))
+}

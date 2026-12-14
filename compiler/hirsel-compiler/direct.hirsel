@@ -21,7 +21,17 @@ pub const DROP: u32 = 0
 pub const FIRST_RUNTIME: u32 = 2
 
 pub fn runtime_names() -> List[String] {
-    ["list_new", "list_reserve", "list_at", "narrow", "write_bytes"]
+    [
+        "list_new",
+        "list_reserve",
+        "list_at",
+        "narrow",
+        "write_bytes",
+        "read_stdin",
+        "same_bytes",
+        "utf8_valid",
+        "move_bytes",
+    ]
 }
 
 fn runtime_id(b: ir.Body, r: ir.Range) -> Option[u32] {

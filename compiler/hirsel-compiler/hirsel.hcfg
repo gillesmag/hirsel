@@ -22,6 +22,7 @@ pkg_v1.Package(
         ("intrinsic.hirsel", "intrinsic"),
         ("lower.hirsel", "lower"),
         ("lower_core.hirsel", "lower"),
+        ("lower_text.hirsel", "lower"),
         ("native.hirsel", "native"),
         ("main.hirsel", "main"),
     ],

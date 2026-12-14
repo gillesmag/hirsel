@@ -506,12 +506,7 @@ fn expr(
                 if !source.lex.decode(m.source, source.syntax.token(m, t), mut data, 4294967295) {
                     return refuse(m, e, "a bytes literal that does not decode")
                 }
-                let mut items: List[List[ir.ValueId]] = list.new()
-                for i in 0u64 .. list.len(data) {
-                    let b = constant(mut l, int.widen(data[i]))
-                    list.push(mut items, [b])
-                }
-                new_list(mut l, types.U8, 1, items)
+                [literal_list(mut l, data)]
             }
         }
         Unit(..) => list.new(),
@@ -530,7 +525,8 @@ fn expr(
         }
         Ascribe(value: v, ..) => return expr(m, c, mut l, v),
         Moved(operand: v, ..) => return expr(m, c, mut l, v),
-        Format(..) | Explicit(..) => return refuse(m, e, "outside the subset"),
+        Format(fields: r, token: t) => return format_expr(m, c, mut l, e, r, t),
+        Explicit(..) => return refuse(m, e, "outside the subset"),
         Elements(items: items, ..) => {
             let Some(el) = types.element(c.tys, ty) else {
                 return refuse(m, e, "a list literal of a non-list")
@@ -571,7 +567,23 @@ fn expr(
             let x = one(xs)
             let y = one(ys)
             let n = words(m, c, operand_ty)
-            if (op == source.syntax.EQ || op == source.syntax.NE) && n != 1 {
+            let flat = match list_element(c, operand_ty) {
+                Some(el) => types.plain(m, c.tys, c.field_ty, el),
+                None => false,
+            }
+            if (op == source.syntax.EQ || op == source.syntax.NE) && flat {
+                let size = match list_element(c, operand_ty) {
+                    Some(el) => element_size(m, c, el),
+                    None => 1,
+                }
+                let same = same_list(mut l, x, y, size)
+                if op == source.syntax.NE {
+                    let zero = constant(mut l, 0)
+                    [compare(mut l, ir.Eq, types.U64, same, zero)]
+                } else {
+                    [same]
+                }
+            } else if (op == source.syntax.EQ || op == source.syntax.NE) && n != 1 {
                 let mut all = constant(mut l, 1)
                 for k in 0u64 .. n {
                     let same = compare(mut l, ir.Eq, types.U64, xs[k], ys[k])
@@ -1024,9 +1036,21 @@ fn call_expr(
         }
         return Ok(Some(out))
     }
+    if kind == check.STDIN_READ {
+        let buf = one(sub(m, c, mut l, m.args[int.widen(args.start) + 1].value)?)
+        if l.cur == None {
+            return Ok(None)
+        }
+        return Ok(Some(stdin_read(mut l, buf)))
+    }
     let values = call_args(m, c, mut l, args)?
     if l.cur == None {
         return Ok(None)
+    }
+    let first = if args.len == 0 {
+        types.NO_TYPE
+    } else {
+        type_at(c, m.args[int.widen(args.start)].value)
     }
     let out: List[ir.ValueId] = if kind == check.RECORD || kind == check.EXIT_VALUE {
         values
@@ -1039,14 +1063,19 @@ fn call_expr(
         }
         checked(mut l, int.narrow(c.target[at]), operand, values[0], values[1])
     } else if kind == check.LIST_NEW {
-        runtime(mut l, "list_new", list.new(), 1, true)
+        if list.len(values) == 1 {
+            let Some(el) = list_element(c, ty) else {
+                return refuse(m, e, "capacity of a non-list")
+            }
+            [with_capacity(mut l, element_size(m, c, el), values[0])]
+        } else {
+            runtime(mut l, "list_new", list.new(), 1, true)
+        }
     } else if kind == check.LIST_PUSH {
-        let lt = type_at(c, m.args[int.widen(args.start)].value)
-        let Some(el) = types.element(c.tys, lt) else {
+        let Some(el) = list_element(c, first) else {
             return refuse(m, e, "push to a non-list")
         }
-        let size = constant(mut l, element_size(m, c, el))
-        let addr = one(runtime(mut l, "list_reserve", [values[0], size], 1, true))
+        let addr = reserve_one(mut l, values[0], element_size(m, c, el))
         if el == types.U8 {
             let a = byte_at(mut l, addr)
             emit(mut l, ir.Store(address: a, value: values[1]))
@@ -1059,17 +1088,7 @@ fn call_expr(
     } else if kind == check.LIST_LEN {
         [read_word(mut l, values[0], 1)]
     } else if kind == check.NARROW {
-        let from = c.target[at]
-        if from == ty {
-            values
-        } else if types.is_signed(from) || types.is_signed(ty) {
-            return refuse(m, e, "signed `int.narrow` outside the native subset")
-        } else if types.width(ty) >= types.width(from) {
-            values
-        } else {
-            let bound = constant(mut l, (1u64 << types.width(ty)) - 1)
-            runtime(mut l, "narrow", [values[0], bound], 1, true)
-        }
+        [narrow_value(mut l, values[0], c.target[at], ty)]
     } else if kind == check.SAME_WORDS {
         values
     } else if kind == check.LIST_IS_EMPTY {
@@ -1092,12 +1111,12 @@ fn call_expr(
         fill(m, c, mut l, values[0], values[1], el, slice(values, 2, list.len(values) - 2))
         list.new()
     } else if kind == check.LIST_SLICE {
-        let Some(el) = types.element(c.tys, ty) else {
+        let Some(el) = list_element(c, ty) else {
             return refuse(m, e, "slice of a non-list")
         }
         [slice_of(m, c, mut l, values[0], values[1], values[2], el)]
     } else if kind == check.LIST_APPEND {
-        let Some(el) = types.element(c.tys, type_at(c, m.args[int.widen(args.start)].value)) else {
+        let Some(el) = list_element(c, first) else {
             return refuse(m, e, "append to a non-list")
         }
         append(m, c, mut l, values[0], values[1], el)
@@ -1130,7 +1149,45 @@ fn call_expr(
     } else if kind == check.UTF8_BYTE {
         [utf8_byte(mut l, values[0], values[1])]
     } else if kind == check.WRITE_BYTES {
-        runtime(mut l, "write_bytes", [values[0]], 1, false)
+        let fd = constant(mut l, int.widen(c.target[at]))
+        runtime(mut l, "write_bytes", [values[0], fd], 1, false)
+    } else if kind == check.LIST_CLEAR {
+        let zero = constant(mut l, 0)
+        store_word(mut l, values[0], 1, zero)
+        list.new()
+    } else if kind == check.FILL_SLICE || kind == check.COPY_FROM_SLICE {
+        let Some(el) = list_element(c, first) else {
+            return refuse(m, e, "overwrite of a non-list")
+        }
+        if kind == check.FILL_SLICE {
+            let x = slice(values, 3, list.len(values) - 3)
+            fill_slice(m, c, mut l, values[0], values[1], values[2], el, x)
+        } else {
+            copy_from_slice(m, c, mut l, values[0], values[1], values[2], el)
+        }
+        list.new()
+    } else if kind == check.TRY_NARROW {
+        let Some(to) = types.option_of(c.tys, ty) else {
+            return refuse(m, e, "`int.try_narrow` outside an Option")
+        }
+        try_narrow(mut l, values[0], c.target[at], to)
+    } else if kind == check.TRUNCATE {
+        [truncate(mut l, values[0], ty)]
+    } else if kind == check.UNSIGNED_ABS {
+        if types.is_signed(c.target[at]) {
+            [magnitude(mut l, values[0])]
+        } else {
+            values
+        }
+    } else if kind == check.CLONE {
+        let Some(v) = clone_value(m, c, mut l, ty, values) else {
+            return refuse(m, e, "a clone outside the subset")
+        }
+        v
+    } else if kind == check.STRING_SLICE {
+        [string_slice(m, c, mut l, values[0], values[1], values[2])]
+    } else if kind == check.FROM_UTF8 {
+        from_utf8(mut l, values[0])
     } else {
         return refuse(m, e, "call outside the subset")
     }

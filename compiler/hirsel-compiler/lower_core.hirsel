@@ -4,8 +4,7 @@
 fn new_list(mut l: Lower, el: u32, size: u64, items: List[List[ir.ValueId]]) -> List[ir.ValueId] {
     let ptr = one(runtime(mut l, "list_new", list.new(), 1, true))
     for i in 0u64 .. list.len(items) {
-        let s = constant(mut l, size)
-        let addr = one(runtime(mut l, "list_reserve", [ptr, s], 1, true))
+        let addr = reserve_one(mut l, ptr, size)
         if el == types.U8 {
             let a = byte_at(mut l, addr)
             emit(mut l, ir.Store(address: a, value: items[i][0]))
@@ -152,8 +151,7 @@ fn fill(
     let more = compare(mut l, ir.Lt, types.U64, i, count)
     branch(mut l, more, body, exit)
     l.cur = Some(body)
-    let size = constant(mut l, element_size(m, c, el))
-    let addr = one(runtime(mut l, "list_reserve", [ptr, size], 1, true))
+    let addr = reserve_one(mut l, ptr, element_size(m, c, el))
     if el == types.U8 {
         let b = byte_at(mut l, addr)
         emit(mut l, ir.Store(address: b, value: x[0]))
@@ -202,51 +200,6 @@ fn slice_of(
     store_word(mut l, header, 1, len)
     store_word(mut l, header, 2, len)
     header
-}
-
-// Append the elements of the list at `from`, its length read once, to the list at `ptr`.
-fn append(
-    m: source.syntax.Module,
-    c: check.Checked,
-    mut l: Lower,
-    ptr: ir.ValueId,
-    from: ir.ValueId,
-    el: u32,
-) {
-    let count = read_word(mut l, from, 1)
-    let size = constant(mut l, element_size(m, c, el))
-    let s = l.slots
-    l.slots += 1
-    let zero = constant(mut l, 0)
-    let a = slot_address(mut l, s)
-    emit(mut l, ir.Store(address: a, value: zero))
-    let head = block(mut l, 0)
-    let body = block(mut l, 0)
-    let exit = block(mut l, 0)
-    jump(mut l, head, list.new())
-    l.cur = Some(head)
-    let ha = slot_address(mut l, s)
-    let i = load(mut l, ha)
-    let more = compare(mut l, ir.Lt, types.U64, i, count)
-    branch(mut l, more, body, exit)
-    l.cur = Some(body)
-    let src = one(runtime(mut l, "list_at", [from, i, size], 1, true))
-    let x = element(m, c, mut l, el, src)
-    let dst = one(runtime(mut l, "list_reserve", [ptr, size], 1, true))
-    if el == types.U8 {
-        let b = byte_at(mut l, dst)
-        emit(mut l, ir.Store(address: b, value: x[0]))
-    } else {
-        for k in 0u64 .. list.len(x) {
-            store_word(mut l, dst, int.narrow(k), x[k])
-        }
-    }
-    let step = constant(mut l, 1)
-    let next = binary_op(mut l, ir.Add, types.U64, i, step)
-    let na = slot_address(mut l, s)
-    emit(mut l, ir.Store(address: na, value: next))
-    jump(mut l, head, list.new())
-    l.cur = Some(exit)
 }
 
 // The value of ASCII digit `b` in `radix`, as an `Option[u8]`.

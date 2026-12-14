@@ -30,14 +30,16 @@ fn nibble(d: u8) -> u8 {
     }
 }
 
-// A code member defining runtime symbol `origin`, its instructions starting at `insns`;
-// with `entry`, its first instruction calls that function.
-fn routine(
-    origin: u32,
-    take code: List[u8],
-    take insns: List[u64],
-    entry: Option[u32],
-) -> member.Member {
+// A code member defining runtime symbol `origin`; with `entry`, its first instruction
+// calls that function.
+fn routine(origin: u32, take code: List[u8], entry: Option[u32]) -> Result[member.Member, String] {
+    let Ok(decoded) = direct_check.decode(code) else {
+        return Error("runtime \(origin): undecodable")
+    }
+    let mut insns: List[u64] = list.new()
+    for i in 0u64 .. list.len(decoded) {
+        list.push(mut insns, decoded[i].at)
+    }
     let len = list.len(code)
     let mut returns: List[u64] = list.new()
     for i in 0u64 .. list.len(insns) {
@@ -66,7 +68,7 @@ fn routine(
         }
         None => {}
     }
-    member.Member(
+    Ok(member.Member(
         header: member.Header(
             schema: member.SCHEMA,
             target: member.X86_64Linux,
@@ -99,16 +101,15 @@ fn routine(
             returns: take returns,
             fails: [],
         ),
-    )
+    ))
 }
 
 // call f<entry>; test rdx, rdx; jne fail; mov rdi, rax; mov eax, 231; syscall;
 // fail: mov rdi, rdx; mov eax, 231; syscall.
-fn start(entry: u32) -> member.Member {
+fn start(entry: u32) -> Result[member.Member, String] {
     routine(
         START,
         hex(["E8000000004885D20F850A0000004889C7B8E70000000F054889D7B8E70000000F05"]),
-        [0u64, 5, 8, 14, 17, 22, 24, 27, 32],
         Some(entry),
     )
 }
@@ -117,14 +118,13 @@ fn start(entry: u32) -> member.Member {
 // call f<entry>; test rdx, rdx; jne fail; test rax, rax; jne error; xor edi, edi;
 // mov eax, 231; syscall; error: mov rdi, r11; mov eax, 231; syscall;
 // fail: mov rdi, rdx; mov eax, 231; syscall.
-fn start_result(entry: u32) -> member.Member {
+fn start_result(entry: u32) -> Result[member.Member, String] {
     routine(
         START,
         hex([
             "E8000000004885D20F851C0000004885C00F850900000031FFB8E7000000",
             "0F054C89DFB8E70000000F054889D7B8E70000000F05",
         ]),
-        [0u64, 5, 8, 14, 17, 23, 25, 30, 32, 35, 40, 42, 45, 50],
         Some(entry),
     )
 }
@@ -133,8 +133,8 @@ fn start_result(entry: u32) -> member.Member {
 // in rdi, rsi and rdx and returns its value in rax and its status in rdx, and may change
 // every register but rbp, rsp and r14. A list is a pointer to its data pointer, length
 // and capacity words; memory comes from one anonymous mapping per allocation.
-fn routines(mut out: List[member.Member]) {
-    // list_new: mmap(0, 4096, 3, 0x22, -1, 0), zeroed; Capacity when refused.
+fn routines(mut out: List[member.Member]) -> Result[(), String] {
+    // list_new() -> header pointer
     list.push(
         mut out,
         routine(
@@ -144,93 +144,28 @@ fn routines(mut out: List[member.Member]) {
                 "FFFF4531C9B8090000000F0548B900F0FFFFFFFFFFFF4839C80F870300000031D2C348BA07000000",
                 "00000000C3",
             ]),
-            [0u64, 2, 12, 22, 32, 42, 45, 50, 52, 62, 65, 71, 73, 74, 84],
             None,
-        ),
+        )?,
     )
-    // list_reserve(l, size): at full capacity map twice the capacity (8 at least) and
-    // copy the elements; then the address of element `len`, and `len + 1`.
+    // list_reserve(l, size, count) -> address of the first of `count` new last elements
     list.push(
         mut out,
         routine(
             direct.FIRST_RUNTIME + 1,
             hex([
-                "4989FF4889F34D89F94983C108498B094D89FA4983C210498B124839D10F82A70000004989D54D01",
-                "ED4D85ED0F850A00000049BD08000000000000004989CC4C89E848F7E30F80A20000004889C631FF",
-                "48BA030000000000000049BA220000000000000049B8FFFFFFFFFFFFFFFF4531C9B8090000000F05",
-                "48B900F0FFFFFFFFFFFF4839C80F87620000004989C14889C7498B374C89E048F7E34889C14885C9",
-                "0F8417000000480FB61688174883C7014883C6014883E901E9E0FFFFFF4D890F4D89FA4983C2104D",
-                "892A498B074D89F94983C108498B094989C24889C848F7E34C01D04883C10149890931D2C348BA07",
+                "4989FF4889D34989F44D89F94983C108498B094D89FA4983C210498B124989C84901D80F82EC0000",
+                "004939D00F86C10000004989D54D01ED0F82D70000004D39C50F83030000004D89C548B808000000",
+                "000000004939C50F83030000004989C54C89E849F7E40F80A90000004889C64889C849F7E44989C4",
+                "31FF48BA030000000000000049BA220000000000000049B8FFFFFFFFFFFFFFFF4531C9B809000000",
+                "0F0548B900F0FFFFFFFFFFFF4839C80F87600000004989C14889C7498B374C89E14885C90F841700",
+                "0000480FB61688174883C7014883C6014883E901E9E0FFFFFF4D890F4D89FA4983C2104D892AE909",
+                "0000004889C849F7E44989C4498B074C01E04D89F94983C108498B094801D949890931D2C348BA07",
                 "00000000000000C3",
             ]),
-            [
-                0u64,
-                3,
-                6,
-                9,
-                13,
-                16,
-                19,
-                23,
-                26,
-                29,
-                35,
-                38,
-                41,
-                44,
-                50,
-                60,
-                63,
-                66,
-                69,
-                75,
-                78,
-                80,
-                90,
-                100,
-                110,
-                113,
-                118,
-                120,
-                130,
-                133,
-                139,
-                142,
-                145,
-                148,
-                151,
-                154,
-                157,
-                160,
-                166,
-                170,
-                172,
-                176,
-                180,
-                184,
-                189,
-                192,
-                195,
-                199,
-                202,
-                205,
-                208,
-                212,
-                215,
-                218,
-                221,
-                224,
-                227,
-                231,
-                234,
-                236,
-                237,
-                247,
-            ],
             None,
-        ),
+        )?,
     )
-    // list_at(l, i, size): the address of element `i`; Bounds unless `i < len`.
+    // list_at(l, i, size) -> element address, Bounds when i is not below the length
     list.push(
         mut out,
         routine(
@@ -239,33 +174,89 @@ fn routines(mut out: List[member.Member]) {
                 "4989F84983C008498B084839CE0F830F0000004C8B0F4889F048F7E24C01C831D2C331C048BA0300",
                 "000000000000C3",
             ]),
-            [0u64, 3, 7, 10, 13, 19, 22, 25, 28, 31, 33, 34, 36, 46],
             None,
-        ),
+        )?,
     )
-    // narrow(v, bound): `v`; Overflow when `v > bound`.
+    // narrow(v, bound) -> v, Overflow when v is above bound
     list.push(
         mut out,
         routine(
             direct.FIRST_RUNTIME + 3,
             hex(["4839F70F87060000004889F831D2C331C048BA0100000000000000C3"]),
-            [0u64, 3, 9, 12, 14, 15, 17, 27],
             None,
-        ),
+        )?,
     )
-    // write_bytes(l): write(1, data, len) until done; 0, or 1 on a refused write.
+    // write_bytes(l, fd) -> 0 when every byte reached `fd`, else 1
     list.push(
         mut out,
         routine(
             direct.FIRST_RUNTIME + 4,
             hex([
-                "488B374989F84983C008498B104885D20F8420000000BF01000000B8010000000F054885C00F8E10",
-                "0000004801C64829C2E9D7FFFFFF31C031D2C3B80100000031D2C3",
+                "4989F1488B374989F84983C008498B104885D20F841E0000004C89CFB8010000000F054885C00F8E",
+                "100000004801C64829C2E9D9FFFFFF31C031D2C3B80100000031D2C3",
             ]),
-            [0u64, 3, 6, 10, 13, 16, 22, 27, 32, 34, 37, 43, 46, 49, 54, 56, 58, 59, 64, 66],
             None,
-        ),
+        )?,
     )
+    // read_stdin(l) -> bytes appended from fd 0 into the spare capacity, or -1 when refused
+    list.push(
+        mut out,
+        routine(
+            direct.FIRST_RUNTIME + 5,
+            hex([
+                "4989FF4D89F94983C108498B094D89FA4983C210498B124829CA0F8428000000498B374801CE31FF",
+                "31C00F054885C00F88180000004D89F94983C108498B094801C149890931D2C331C031D2C348B8FF",
+                "FFFFFFFFFFFFFF31D2C3",
+            ]),
+            None,
+        )?,
+    )
+    // same_bytes(a, b, size) -> 1 when the lists have one length and the same bytes, else 0
+    list.push(
+        mut out,
+        routine(
+            direct.FIRST_RUNTIME + 6,
+            hex([
+                "4989F84983C008498B084989F14983C1084D8B114C39D10F853A0000004889C848F7E24889C1488B",
+                "3F488B364885C90F84270000004C0FB6074C0FB60E4D39C80F85110000004883C7014883C6014883",
+                "E901E9D5FFFFFF31C031D2C3B80100000031D2C3",
+            ]),
+            None,
+        )?,
+    )
+    // utf8_valid(l) -> 1 when the list's bytes are UTF-8, else 0
+    list.push(
+        mut out,
+        routine(
+            direct.FIRST_RUNTIME + 7,
+            hex([
+                "488B374989F84983C008498B084885C90F842B010000480FB61E4881FB800000000F830D00000048",
+                "83C6014883E901E9D9FFFFFF41BA8000000041BBBF0000004881FBC20000000F82FC00000041B801",
+                "0000004881FBE00000000F827700000041B8020000004881FBF00000000F832B0000004881FBE000",
+                "00000F850600000041BAA00000004881FBED0000000F854400000041BB9F000000E93900000041B8",
+                "030000004881FBF50000000F83980000004881FBF00000000F850600000041BA900000004881FBF4",
+                "0000000F850600000041BB8F0000004C39C10F86690000004989F14983C101490FB6114C39D20F82",
+                "550000004C39DA0F874C0000004C89C74883EF014885FF0F84250000004983C101490FB6114881E2",
+                "C00000004881FA800000000F85200000004883EF01E9D2FFFFFF4983C0014C01C64C29C1E9CCFEFF",
+                "FFB80100000031D2C331C031D2C3",
+            ]),
+            None,
+        )?,
+    )
+    // move_bytes(dst, src, n): copy `n` bytes, backwards when `dst` is above `src`
+    list.push(
+        mut out,
+        routine(
+            direct.FIRST_RUNTIME + 8,
+            hex([
+                "4889D14839F70F87200000004885C90F843D000000480FB60688074883C7014883C6014883E901E9",
+                "E0FFFFFF4801CF4801CE4885C90F84170000004883EF014883EE01480FB60688074883E901E9E0FF",
+                "FFFF31C031D2C3",
+            ]),
+            None,
+        )?,
+    )
+    Ok(())
 }
 
 /// The raw graph body of every function, in source order.
@@ -339,7 +330,7 @@ pub fn functions(m: source.syntax.Module, c: check.Checked) -> Result[u64, Strin
     let mut members: List[member.Member] = list.new()
     compile_all(m, c, mut members)?
     let n = list.len(members)
-    routines(mut members)
+    routines(mut members)?
     for i in 0u64 .. n {
         if direct_check.references(members[i], members) != Ok(()) {
             return Error("@\(position_of(m, i)): f\(i): reference check refused")
@@ -364,16 +355,16 @@ pub fn image(m: source.syntax.Module, c: check.Checked) -> Result[List[u8], Stri
         && c.tys[int.widen(sig.result)] == types.ResultOf(ok: types.UNIT, err: types.EXIT)
     let mut members: List[member.Member] = list.new()
     if plain {
-        list.push(mut members, start(entry))
+        list.push(mut members, start(entry)?)
     } else if program {
-        list.push(mut members, start_result(entry))
+        list.push(mut members, start_result(entry)?)
     } else {
         return Error(
             "`main` must be `fn main() -> i64` or take standard streams and return `Result[(), Exit]`",
         )
     }
     compile_all(m, c, mut members)?
-    routines(mut members)
+    routines(mut members)?
     for i in 0u64 .. list.len(members) {
         if direct_check.references(members[i], members) != Ok(()) {
             return Error("member \(i): reference check refused")
