@@ -227,7 +227,7 @@ fn ordered_drain(mut rig: W3cRig, mut ledger: OrderedLedger) -> Result[(), Strin
 fn ordered_poll(mut rig: W3cRig, mut ledger: OrderedLedger) -> Result[(), String] {
     let frame = wire_step(mut rig.owner, mut rig.work, WPoll(true))
         ?=> |code| "harness: poll closed with \(code)"
-    let Some(Batch(_, _, _, _, _, _, replies, _)) = frame else {
+    let Some(Batch(_, _, _, _, _, _, replies, _, _)) = frame else {
         return Ok(())
     }
     for reply in replies {
