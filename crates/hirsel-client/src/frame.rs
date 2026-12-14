@@ -34,7 +34,6 @@ pub struct Driver {
     /// The delay before the next dial, when this driver dials again by itself.
     backoff: Option<u64>,
     retry: Option<Instant>,
-    /// The `WaitUntil` operations not yet due, each with its instant.
     timers: Vec<(u64, Instant)>,
     dial_error: Option<DialError>,
     #[cfg(hirsel_tap)]

@@ -1,13 +1,19 @@
 //! Owned-queue laws (CLIENT-SPEC section 6) against a scripted Runner. Expected frames follow the
 //! TS scripted server in core/programs/runner/tests/client.mjs and the charges in RUNNER-SPEC.
 use hirsel_client::bindings::{EntryRole, EntryValidation, PlaceConfiguration};
+use hirsel_client::codec::{Wire, Writer, decode};
+use hirsel_client::frame::Driver;
 use hirsel_client::kernel::ClientState;
+use hirsel_client::live::{Read, Transport};
 use hirsel_client::protocol::{
     Budget, CallCredit, CallStart, Caller, Completion, DriverRequest, EndReason, Entry, Fate,
     FateOutcome, Frame, HostCommand, IntentPhase, Open, Outcome, Page, Publication, PullResult,
     QueueCallItem, QueueLimits, QueuePlacementStatus, QueueReply, QueueResult, Recovery, Refusal,
     ResumeQueue, Server, SettledCursor, StepInput, StepOutput, StoreId, StreamId, Want, WindowWant,
 };
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 hirsel_guard::install!();
 
@@ -57,6 +63,54 @@ fn charge(want: &Want) -> u64 {
     52 + key(want).len() as u64 + ARG.len() as u64
 }
 
+fn queue_place() -> PlaceConfiguration {
+    PlaceConfiguration {
+        digest: Vec::new(),
+        target: "queue".into(),
+        allowance: 0,
+        entries: [recovered(), once()]
+            .into_iter()
+            .map(|want| EntryValidation {
+                want,
+                arguments: anything,
+                result: anything,
+                slots: Vec::new(),
+                role: EntryRole::Call,
+            })
+            .collect(),
+    }
+}
+
+fn welcome(calls: u64) -> Frame {
+    Frame::Welcome(
+        Caller {
+            issuer: 1,
+            subject: b"tester".to_vec(),
+        },
+        1,
+        CallCredit {
+            calls,
+            byte_count: 1 << 20,
+            share_calls: 0,
+            share_bytes: 0,
+        },
+        262_144,
+        65_536,
+        Vec::new(),
+        String::new(),
+        0,
+        RUNNER_TIME,
+        u64::MAX,
+        STORE,
+        BRANCH,
+        QueueLimits {
+            item_bytes: 65_536,
+            positions: 64,
+            retained_bytes: 1 << 20,
+        },
+    )
+}
+
 struct Runner {
     state: ClientState,
     attempt: u64,
@@ -68,21 +122,7 @@ struct Runner {
 
 impl Runner {
     fn open(calls: u64) -> Self {
-        let place = PlaceConfiguration {
-            digest: Vec::new(),
-            target: "queue".into(),
-            allowance: 0,
-            entries: [recovered(), once()]
-                .into_iter()
-                .map(|want| EntryValidation {
-                    want,
-                    arguments: anything,
-                    result: anything,
-                    slots: Vec::new(),
-                    role: EntryRole::Call,
-                })
-                .collect(),
-        };
+        let place = queue_place();
         let mut runner = Self {
             state: ClientState::new(place, NONCE),
             attempt: 0,
@@ -142,33 +182,7 @@ impl Runner {
     fn connect(&mut self, calls: u64) {
         self.step(StepInput::Completed(self.attempt, Completion::Done));
         assert!(matches!(self.sent.pop(), Some(Frame::Hello(..))));
-        self.receive(Frame::Welcome(
-            Caller {
-                issuer: 1,
-                subject: b"tester".to_vec(),
-            },
-            1,
-            CallCredit {
-                calls,
-                byte_count: 1 << 20,
-                share_calls: 0,
-                share_bytes: 0,
-            },
-            262_144,
-            65_536,
-            Vec::new(),
-            String::new(),
-            0,
-            RUNNER_TIME,
-            u64::MAX,
-            STORE,
-            BRANCH,
-            QueueLimits {
-                item_bytes: 65_536,
-                positions: 64,
-                retained_bytes: 1 << 20,
-            },
-        ));
+        self.receive(welcome(calls));
         self.receive(Frame::Placed(Entry::Ready(10)));
         self.receive(Frame::Placed(Entry::Ready(11)));
     }
@@ -726,4 +740,109 @@ fn a_full_queue_waits_before_it_claims_again() {
     runner.step(StepInput::Completed(wait, Completion::Done));
     let again = resume(&runner.take());
     assert_eq!((again.stream, again.epoch), (first.stream, 2));
+}
+
+#[derive(Default)]
+struct Wire15 {
+    inbox: VecDeque<Vec<u8>>,
+    resumes: Vec<ResumeQueue>,
+}
+
+struct Scripted(Arc<Mutex<Wire15>>, Vec<u8>);
+
+impl Scripted {
+    fn answer(wire: &mut Wire15, frame: Frame) {
+        let mut writer = Writer::new(false);
+        frame.write(&mut writer).unwrap();
+        wire.inbox.push_back(writer.finish());
+    }
+}
+
+impl Transport for Scripted {
+    fn read(&mut self, _: usize) -> Read {
+        match self.0.lock().unwrap().inbox.pop_front() {
+            Some(message) => {
+                self.1 = message;
+                Read::Message
+            }
+            None => Read::Idle,
+        }
+    }
+
+    fn message(&self) -> &[u8] {
+        &self.1
+    }
+
+    fn send(&mut self, payload: &[u8]) {
+        let mut wire = self.0.lock().unwrap();
+        match decode::<Frame>(payload).unwrap() {
+            Frame::Hello(..) => {
+                Self::answer(&mut wire, welcome(64));
+                Self::answer(&mut wire, Frame::Placed(Entry::Ready(10)));
+                Self::answer(&mut wire, Frame::Placed(Entry::Ready(11)));
+            }
+            Frame::QueueResume(resume) => {
+                if wire.resumes.is_empty() {
+                    let full = QueuePlacementStatus::QueueFull;
+                    let frame = Frame::QueueReady(resume.stream.clone(), resume.epoch, full);
+                    Self::answer(&mut wire, frame);
+                }
+                wire.resumes.push(resume);
+            }
+            _ => {}
+        }
+    }
+
+    fn wait(&mut self, limit: Duration) {
+        std::thread::sleep(limit.min(Duration::from_millis(1)));
+    }
+
+    fn close(&mut self) {}
+}
+
+#[test]
+fn the_driver_waits_out_a_full_queue_and_claims_again() {
+    // Bug: the shipped driver refused WaitUntil, so a QueueFull answer ended the session
+    // Malformed instead of claiming again. Oracle: CLIENT-SPEC clock driver (WaitUntil completes
+    // Done once the clock reaches it) and TS QueueReady (QueueFull retries with a new epoch).
+    let wire = Arc::new(Mutex::new(Wire15::default()));
+    let shared = wire.clone();
+    let dial = Arc::new(move |_: Option<&[u8]>| {
+        Ok(Box::new(Scripted(shared.clone(), Vec::new())) as Box<dyn Transport>)
+    });
+    let mut driver = Driver::new(queue_place(), NONCE, dial);
+    driver
+        .submit(HostCommand::Open(Open {
+            required: Vec::new(),
+            hard: Budget {
+                bytes: 1 << 20,
+                work: 1024,
+            },
+            reserve: Budget {
+                bytes: 1 << 12,
+                work: 64,
+            },
+        }))
+        .unwrap();
+    let call = HostCommand::Call(
+        b"a".to_vec(),
+        recovered(),
+        ARG.to_vec(),
+        Some(30_000),
+        b"q".to_vec(),
+    );
+    driver.submit(call).unwrap();
+    let budget = Budget {
+        bytes: u64::MAX,
+        work: u64::MAX,
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while wire.lock().unwrap().resumes.len() < 2 && Instant::now() < deadline {
+        driver.next(&budget, Instant::now() + Duration::from_millis(50));
+        assert!(!driver.state().is_ended(), "the session ended");
+    }
+    let wire = wire.lock().unwrap();
+    let epochs: Vec<_> = wire.resumes.iter().map(|resume| resume.epoch).collect();
+    assert_eq!(epochs, [1, 2]);
+    assert_eq!(wire.resumes[0].stream, wire.resumes[1].stream);
 }
