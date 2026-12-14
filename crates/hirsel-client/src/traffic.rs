@@ -95,6 +95,7 @@ impl ClientState {
                     let unknown = self.unknown_fates(false, false);
                     self.publish_local(unknown)?;
                     self.lanes.clear();
+                    self.forget_streams();
                 }
                 self.caller = Some(principal);
                 self.position_domain = Some((store, branch));
@@ -105,6 +106,7 @@ impl ClientState {
                 self.retention = ttl;
                 self.frame_limit = limit as usize;
                 self.item_limit = limits.item_bytes;
+                self.queue_positions = limits.positions;
                 self.argument_limit = argument_limit;
                 self.credit = Some(grant);
                 self.credit_epoch = epoch;
@@ -149,7 +151,7 @@ impl ClientState {
             (
                 Phase::Ready,
                 Frame::Batch(version, _, _, mut groups, stored, local, queued, credit),
-            ) if queued.is_empty() => {
+            ) => {
                 if let Some(grant) = credit
                     && self.credit.as_ref().is_some_and(|current| {
                         grant.calls >= current.calls && grant.byte_count >= current.byte_count
@@ -158,7 +160,9 @@ impl ClientState {
                     self.credit = Some(grant);
                 }
                 self.advance(version)?;
-                let fates = self.settle(stored, local, version)?;
+                let mut fates = self.settle(stored, local, version)?;
+                let (answered, mismatch) = self.answer_queues(queued, version)?;
+                fates.extend(answered);
                 groups.sort_by_key(|group| match group {
                     Group::Complete(wire, ..) | Group::Delta(wire, ..) => *wire,
                 });
@@ -199,13 +203,16 @@ impl ClientState {
                 };
                 self.enqueue(Publication::Batch(batch), bytes, work as u64, effects)?;
                 self.remember(version);
+                if mismatch {
+                    self.end(EndReason::Fenced, effects, Vec::new());
+                }
             }
-            (Phase::Ready, Frame::Reset(version, _, _, stored, local, queued))
-                if queued.is_empty() =>
-            {
+            (Phase::Ready, Frame::Reset(version, _, _, stored, local, queued)) => {
                 let after = self.version;
                 self.advance(version)?;
-                let fates = self.settle(stored, local, version)?;
+                let mut fates = self.settle(stored, local, version)?;
+                let (answered, mismatch) = self.answer_queues(queued, version)?;
+                fates.extend(answered);
                 let handles = self.invalidate(effects);
                 let work = fates.len() as u64;
                 let gap = PublishedGap {
@@ -215,7 +222,14 @@ impl ClientState {
                 };
                 self.enqueue(Publication::Gap(gap), bytes, work, effects)?;
                 self.remember(version);
+                if mismatch {
+                    self.end(EndReason::Fenced, effects, Vec::new());
+                }
             }
+            (Phase::Ready, Frame::QueueReady(stream, epoch, status)) => {
+                self.queue_ready(stream, epoch, status, effects)?;
+            }
+            (Phase::Ready, Frame::Revoked(id)) => self.revoked(id)?,
             (Phase::Ready, Frame::Ended(wire, outcome)) => {
                 if let Some(index) = self.subscription(wire)? {
                     let sub = self.subscriptions.remove(index);
@@ -304,11 +318,12 @@ impl ClientState {
             return Ok(());
         };
         let mut fates = Vec::new();
+        let mut starved = false;
         for index in 0..self.intents.len() {
             let intent = &self.intents[index];
             let marks = intent.marks;
             // A previously sent intent is retried only by the loss transition.
-            if marks.settling || marks.sent {
+            if marks.settling || marks.sent || intent.queue.is_some() {
                 continue;
             }
             let recovery = &self.place.entries[intent.entry].want.recovery;
@@ -356,6 +371,7 @@ impl ClientState {
                     );
                     self.send(window, effects);
                 }
+                starved = true;
                 break;
             }
             let frame = if uses_stream {
@@ -366,6 +382,7 @@ impl ClientState {
                         if !self.in_flight.iter().any(|(_, owed)| *owed == Owed::Clock) {
                             self.effect(DriverRequest::Clock, effects);
                         }
+                        starved = true;
                         break;
                     }
                 };
@@ -424,6 +441,9 @@ impl ClientState {
         if !fates.is_empty() {
             self.publish_local(fates)?;
         }
+        if !starved && self.phase == Phase::Ready {
+            self.dispatch_queues(&credit, effects, keyed_now)?;
+        }
         Ok(())
     }
 
@@ -438,8 +458,8 @@ impl ClientState {
         let fate = Fate {
             intent: intent.id.clone(),
             outcome: match intent.marks.position {
-                None => FateOutcome::LocalRefusal(reason.into()),
-                Some(_) => FateOutcome::LocallyUnknown,
+                None if !intent.marks.marked => FateOutcome::LocalRefusal(reason.into()),
+                _ => FateOutcome::LocallyUnknown,
             },
         };
         if let Some(id) = intent.marks.lane {
@@ -789,6 +809,7 @@ impl ClientState {
         }
         self.phase = Phase::Offline;
         self.entries.clear();
+        self.drop_owners();
         let handles = self.invalidate(effects);
         let fates = self.unknown_fates(true, false);
         for intent in &mut self.intents {

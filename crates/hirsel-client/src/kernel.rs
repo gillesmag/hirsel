@@ -9,14 +9,20 @@ use crate::playout::{RoomPlayback, RoomSample, Tick};
 use crate::protocol::{
     Budget, CallCredit, CallItem, CallStart, Caller, Capability, CapacityEnd, Completion,
     DriverRequest, EndReason, Entry, Fate, FateOutcome, Frame, Group, HostCommand, IntentPhase,
-    LocalItem, Open, Outcome, Page, Part, PendingIntent, Publication, PublishedBatch, PublishedEnd,
-    PublishedGap, PullResult, Recovery, Refusal, StepEffect, StepInput, StepOutput, StoreId,
-    StorePosition, StreamId, Want, WindowWant,
+    LocalItem, Open, Outcome, Page, Part, PendingIntent, ProtocolTuple1, Publication,
+    PublishedBatch, PublishedEnd, PublishedGap, PullResult, QueueBinding, QueueCallItem,
+    QueuePendingSize, QueuePlacementStatus, QueueReply, QueueResult, Recovery, Refusal,
+    ResumeQueue, SettledCursor, StepEffect, StepInput, StepOutput, StoreId, StorePosition,
+    StreamId, Want, WindowWant,
 };
 use std::collections::VecDeque;
 
+#[path = "queues.rs"]
+mod queues;
 #[path = "traffic.rs"]
 mod traffic;
+
+use queues::{OwnedQueue, QueueSend};
 
 const FRAME_HEADER: u64 = 12;
 /// Units and held pages have room for this many before the session's first allocation after
@@ -101,6 +107,10 @@ struct Marks {
     sent: bool,
     retrying: bool,
     settling: bool,
+    /// A send-once intent this session may have written: it never goes out again.
+    marked: bool,
+    /// The send id of the intent's last queue start.
+    send: Option<u64>,
 }
 
 struct Intent {
@@ -110,6 +120,9 @@ struct Intent {
     argument: Vec<u8>,
     deadline: u32,
     marks: Marks,
+    queue: Option<usize>,
+    /// The failure Fate the host pulled, kept until it acknowledges it.
+    retained: Option<FateOutcome>,
 }
 
 struct Unit {
@@ -144,6 +157,7 @@ enum Owed {
     Send,
     Hangup,
     Clock,
+    Wait,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -208,6 +222,12 @@ pub struct ClientState {
     /// The room `Send` frames this connection may have written, and those it has.
     send_credit: u64,
     sends: u64,
+    queues: Vec<OwnedQueue>,
+    queue_sends: Vec<QueueSend>,
+    claiming: Option<usize>,
+    queue_positions: u32,
+    /// The driver's time at its last clock answer.
+    wall: Option<u64>,
     /// Every intent's marks as the running step found them.
     undo: Vec<Marks>,
 }
@@ -253,6 +273,11 @@ impl ClientState {
             last_close_code: None,
             send_credit: 0,
             sends: 0,
+            queues: Vec::new(),
+            queue_sends: Vec::new(),
+            claiming: None,
+            queue_positions: 0,
+            wall: None,
             undo: Vec::new(),
         }
     }
@@ -330,14 +355,20 @@ impl ClientState {
             .iter()
             .map(|intent| PendingIntent {
                 intent: intent.id.clone(),
-                queue: Vec::new(),
+                queue: intent
+                    .queue
+                    .map_or_else(Vec::new, |at| self.queues[at].token.to_vec()),
                 order: intent.order,
                 entry: self.place.entries[intent.entry].want.clone(),
                 arguments: intent.argument.clone(),
-                phase: match intent.marks.position {
-                    Some(position) if intent.marks.sent => IntentPhase::Sent(position),
-                    Some(position) => IntentPhase::Persisted(position),
-                    None => IntentPhase::Queued,
+                phase: match (&intent.retained, intent.marks.position) {
+                    (Some(outcome), _) => IntentPhase::Retained(outcome.clone()),
+                    (None, _) if intent.marks.marked => {
+                        IntentPhase::Sent(intent.marks.send.unwrap_or(0))
+                    }
+                    (None, Some(position)) if intent.marks.sent => IntentPhase::Sent(position),
+                    (None, Some(position)) => IntentPhase::Persisted(position),
+                    (None, None) => IntentPhase::Queued,
                 },
             })
             .collect()
@@ -472,6 +503,7 @@ impl ClientState {
             DriverRequest::Connect => Owed::Connect,
             DriverRequest::Hangup => Owed::Hangup,
             DriverRequest::Clock => Owed::Clock,
+            DriverRequest::WaitUntil(_) => Owed::Wait,
             _ => Owed::Send,
         };
         let operation = self.next_operation;
@@ -533,9 +565,24 @@ impl ClientState {
                 }
                 let head = self.queued.pop_front().unwrap();
                 let settled = fates(&head.publication);
-                if !settled.is_empty() {
-                    self.intents
-                        .retain(|intent| !settled.iter().any(|fate| fate.intent == intent.id));
+                let settles = !settled.is_empty();
+                if settles {
+                    // A queued intent that failed stays, retained, until the host acknowledges it.
+                    for intent in &mut self.intents {
+                        let Some(fate) = settled.iter().find(|fate| fate.intent == intent.id)
+                        else {
+                            continue;
+                        };
+                        if intent.queue.is_some()
+                            && !matches!(fate.outcome, FateOutcome::Runner(Outcome::Returned(_), _))
+                        {
+                            intent.retained = Some(fate.outcome.clone());
+                        }
+                    }
+                    self.intents.retain(|intent| {
+                        intent.retained.is_some()
+                            || !settled.iter().any(|fate| fate.intent == intent.id)
+                    });
                 }
                 let id = self.next_page;
                 self.next_page += 1;
@@ -544,6 +591,9 @@ impl ClientState {
                     id,
                     unit: head.publication,
                 };
+                if settles && self.phase == Phase::Ready {
+                    self.activate(effects, None)?;
+                }
                 return Ok((Some(PullResult::Page(page)), None));
             }
             HostCommand::Release(id) => {
@@ -576,12 +626,14 @@ impl ClientState {
                     }))
                 };
                 match command {
-                    // This kernel stores no intent: a call names no queue and carries its deadline.
+                    // This kernel stores no intent, so each call carries its deadline. A call that
+                    // names a queue needs an entry that declares its recovery.
                     HostCommand::Call(id, want, argument, deadline, queue) => {
-                        let deadline =
-                            deadline.filter(|deadline| *deadline > 0 && queue.is_empty());
+                        let deadline = deadline.filter(|deadline| *deadline > 0);
                         let entry = self.entry_index(&want).filter(|entry| {
-                            self.place.entries[*entry].role.accepts_call()
+                            let config = &self.place.entries[*entry];
+                            config.role.accepts_call()
+                                && (queue.is_empty() || config.want.recovery.is_some())
                                 && !self.intents.iter().any(|intent| intent.id == id)
                         });
                         let (Some(entry), Some(deadline)) = (entry, deadline) else {
@@ -598,6 +650,7 @@ impl ClientState {
                             return over(bytes, count + 1);
                         }
                         (self.place.entries[entry].arguments)(&argument)?;
+                        let queue = (!queue.is_empty()).then(|| self.queue_named(queue));
                         self.intents.push(Intent {
                             id,
                             order: self.next_intent,
@@ -605,6 +658,8 @@ impl ClientState {
                             argument,
                             deadline,
                             marks: Marks::default(),
+                            queue,
+                            retained: None,
                         });
                         self.next_intent += 1;
                     }
@@ -652,8 +707,10 @@ impl ClientState {
                             let marks = intent.marks;
                             intent.id == id
                                 && !marks.sent
+                                && !marks.marked
                                 && marks.position.is_none()
                                 && !marks.settling
+                                && intent.retained.is_none()
                         });
                         if let Some(intent) = queued {
                             intent.marks.settling = true;
@@ -695,8 +752,17 @@ impl ClientState {
                         self.sends += 1;
                         self.send(Frame::Send(wire, peer, message), effects);
                     }
-                    // Nothing is retained here, so there is nothing to acknowledge.
-                    HostCommand::Acknowledge(_) => return refuse(EndReason::Malformed),
+                    HostCommand::Acknowledge(id) => {
+                        let Some(at) = self
+                            .intents
+                            .iter()
+                            .position(|intent| intent.id == id && intent.retained.is_some())
+                        else {
+                            return refuse(EndReason::Malformed);
+                        };
+                        self.intents.remove(at);
+                        self.undo.remove(at);
+                    }
                     HostCommand::Latest(stream) => {
                         if self.latest.is_some() {
                             return refuse(EndReason::Malformed);
@@ -751,7 +817,14 @@ impl ClientState {
                 self.send(Frame::Hello(wants, want, self.bookmark.clone()), effects);
             }
             (Owed::Send | Owed::Hangup, Completion::Done) => {}
+            (Owed::Wait, Completion::Done) => {
+                self.retry_claims();
+                if self.phase == Phase::Ready {
+                    self.activate(effects, None)?;
+                }
+            }
             (Owed::Clock, Completion::Time(ms)) => {
+                self.wall = Some(ms);
                 let anchor = *self.clock_sample.get_or_insert(ms);
                 let now = self.sample.saturating_add(ms - ms.min(anchor));
                 if self.phase == Phase::Ready {
@@ -772,7 +845,11 @@ impl ClientState {
         let mut fates = Vec::new();
         for intent in &mut self.intents {
             let marks = intent.marks;
-            if marks.settling {
+            if marks.settling || intent.retained.is_some() {
+                continue;
+            }
+            // A queued intent survives a loss: its queue is claimed again on the next connection.
+            if intent.queue.is_some() && non_replayable_only {
                 continue;
             }
             if let Some(id) = marks.lane.filter(|_| non_replayable_only) {
@@ -783,7 +860,7 @@ impl ClientState {
                     lane.occupied = false;
                 }
             }
-            let unknown = marks.sent || marks.position.is_some();
+            let unknown = marks.sent || marks.marked || marks.position.is_some();
             if !unknown && !include_queued {
                 continue;
             }

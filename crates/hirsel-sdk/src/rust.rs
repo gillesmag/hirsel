@@ -33,6 +33,10 @@ const KERNEL: &[(&str, &str)] = &[
         include_str!("../../hirsel-client/src/traffic.rs"),
     ),
     (
+        "src/queues.rs",
+        include_str!("../../hirsel-client/src/queues.rs"),
+    ),
+    (
         "src/lanes.rs",
         include_str!("../../hirsel-client/src/lanes.rs"),
     ),
