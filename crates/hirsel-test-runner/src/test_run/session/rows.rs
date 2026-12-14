@@ -81,7 +81,10 @@ impl Units {
                     );
                 }
                 let mut row = serde_json::json!({"definition":test.to_string(),"passed":passed,"source":source,"status":outcome.output.status.code(),"stdout":String::from_utf8_lossy(&outcome.output.stdout),"timed_out":outcome.timed_out,"wall_ms":wall_ms,"original_wall_ms":original_wall_ms});
-                if outcome.host_nondeterministic {
+                if outcome.incomplete() {
+                    row["incomplete"] = true.into();
+                    row["verdict"] = "incomplete".into();
+                } else if outcome.host_nondeterministic {
                     row["verdict"] = "host-nondeterministic".into();
                 }
                 if let Some(sim) = &outcome.sim {

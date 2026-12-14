@@ -205,7 +205,7 @@ impl TestSession {
             eprintln!("hirsel: could not record the failed tests for --failed: {error}");
         }
         let summary = Summary::from_rows(&rows);
-        let failed = summary.failed != 0 || summary.timed_out != 0;
+        let failed = summary.failed != 0 || summary.timed_out != 0 || summary.incomplete != 0;
         drop(timing);
         // Native builds and failed selections write after planning. Publish
         // their packs before the caller can report completion and exit.

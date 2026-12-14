@@ -78,6 +78,26 @@ impl Reporter for Output {
             println!("pass {source} {label}{corpus_note}{laws_note}{host_note} ({wall_ms:.3} ms)");
             return;
         }
+        if outcome.incomplete() {
+            let mut reason = "incomplete (SimOutsideWait)".to_owned();
+            if !outcome.output.stderr.is_empty() {
+                reason.push_str(": ");
+                reason.push_str(
+                    &String::from_utf8_lossy(&outcome.output.stderr)
+                        .lines()
+                        .collect::<Vec<_>>()
+                        .join(" | "),
+                );
+            }
+            println!(
+                "incomplete {source} {label}{corpus_note}{laws_note}: {reason} ({wall_ms:.3} ms)"
+            );
+            for line in String::from_utf8_lossy(&outcome.output.stdout).lines() {
+                println!("  stdout: {line}");
+            }
+            println!("  repro: {repro}");
+            return;
+        }
         if let (Some(recorded), Some(detail)) = (&outcome.recorded, outcome.nondeterminism()) {
             println!(
                 "fail {source} {label}{corpus_note}{laws_note}: nondeterministic, {detail} ({wall_ms:.3} ms)"
@@ -203,7 +223,14 @@ impl Reporter for Output {
                 );
             } else {
                 let diagnostics: Vec<Diagnostic> = diagnostics_from_rows(rows);
-                let message = format!("{} failed, {} timed out", summary.failed, summary.timed_out);
+                let message = if summary.incomplete != 0 {
+                    format!(
+                        "{} failed, {} timed out, {} incomplete",
+                        summary.failed, summary.timed_out, summary.incomplete
+                    )
+                } else {
+                    format!("{} failed, {} timed out", summary.failed, summary.timed_out)
+                };
                 env.fail_with_exit(
                     code,
                     Refusal::new(
@@ -235,11 +262,24 @@ pub(crate) fn write_terminal(
     out: &mut impl Write,
     rows: &[serde_json::Value],
 ) -> io::Result<()> {
-    writeln!(
-        out,
-        "test result: {} passed, {} failed, {} timed out, {} cached, {} not run",
-        summary.passed, summary.failed, summary.timed_out, summary.cached, summary.not_run
-    )?;
+    if summary.incomplete == 0 {
+        writeln!(
+            out,
+            "test result: {} passed, {} failed, {} timed out, {} cached, {} not run",
+            summary.passed, summary.failed, summary.timed_out, summary.cached, summary.not_run
+        )?;
+    } else {
+        writeln!(
+            out,
+            "test result: {} passed, {} failed, {} timed out, {} incomplete, {} cached, {} not run",
+            summary.passed,
+            summary.failed,
+            summary.timed_out,
+            summary.incomplete,
+            summary.cached,
+            summary.not_run
+        )?;
+    }
     for row in rows
         .iter()
         .filter(|row| row["passed"] == false && row["refusal"] == true)

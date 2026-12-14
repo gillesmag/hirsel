@@ -162,6 +162,10 @@ impl FailureSignature {
     }
 }
 
+fn is_outside_wait_capture(capture: &SimCapture) -> bool {
+    capture.outcome == super::SIM_CAPTURE_OUTSIDE_WAIT
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn capture_and_minimize(
     test: &DefPath,
@@ -173,8 +177,14 @@ pub(super) fn capture_and_minimize(
     explicit_replay_token: Option<&str>,
     budget: Duration,
 ) -> Option<SimFailureInfo> {
+    if initial_outcome.is_sim_outside_wait() {
+        return None;
+    }
     let target_sig = FailureSignature::of(initial_outcome);
-    let initial_capture = run_with_capture(test, base_spec, None, None).map(|(_, cap)| cap)?;
+    let (initial_cap_outcome, initial_capture) = run_with_capture(test, base_spec, None, None)?;
+    if initial_cap_outcome.is_sim_outside_wait() || is_outside_wait_capture(&initial_capture) {
+        return None;
+    }
     let original_preemptions = initial_capture.preemptions;
 
     if let Some(existing_token) = explicit_replay_token {
@@ -240,7 +250,11 @@ pub(super) fn capture_and_minimize(
         };
         let (outcome, cap) =
             run_with_capture(test, base_spec, Some(&payload), Some(skew_mode.as_str()))?;
-        (!outcome.passed() && FailureSignature::of(&outcome) == target_sig).then_some(cap)
+        (!outcome.passed()
+            && !outcome.is_sim_outside_wait()
+            && !is_outside_wait_capture(&cap)
+            && FailureSignature::of(&outcome) == target_sig)
+            .then_some(cap)
     };
 
     best_overrides = ddmin_reduce(
@@ -273,7 +287,11 @@ pub(super) fn capture_and_minimize(
                 };
                 let (outcome, cap) =
                     run_with_capture(test, base_spec, Some(&payload), Some(skew_mode.as_str()))?;
-                if !outcome.passed() && FailureSignature::of(&outcome) == target_sig {
+                if !outcome.passed()
+                    && !outcome.is_sim_outside_wait()
+                    && !is_outside_wait_capture(&cap)
+                    && FailureSignature::of(&outcome) == target_sig
+                {
                     best_capture = cap;
                     Some(best_capture.step_count)
                 } else {
@@ -315,9 +333,13 @@ pub(super) fn capture_and_minimize(
         base_spec,
         Some(&final_payload_for_token),
         Some(final_skew_mode.as_str()),
-    ) && !outcome.passed()
-    {
-        best_capture = cap;
+    ) {
+        if outcome.is_sim_outside_wait() || is_outside_wait_capture(&cap) {
+            return None;
+        }
+        if !outcome.passed() {
+            best_capture = cap;
+        }
     }
 
     let token = SimScheduleToken {

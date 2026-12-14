@@ -198,6 +198,9 @@ impl Runner {
     }
 }
 
+pub(crate) const SIM_OUTSIDE_WAIT: &str = "SimOutsideWait";
+pub(crate) const SIM_CAPTURE_OUTSIDE_WAIT: &str = "outside-wait";
+
 #[derive(Debug)]
 pub struct TestOutcome {
     pub definition: DefPath,
@@ -222,6 +225,22 @@ impl TestOutcome {
             && self.recorded.is_none()
             && self.sweep_failure.is_none()
             && self.unobserved_laws().is_none()
+    }
+
+    pub fn is_sim_outside_wait(&self) -> bool {
+        !self.timed_out
+            && self.output.status.code() == Some(102)
+            && matches!(
+                self.outcome_record
+                    .as_deref()
+                    .and_then(hirsel_observation_format::outcome::decode),
+                Some(hirsel_observation_format::outcome::OutcomeRecord::RunStop { name })
+                    if name == SIM_OUTSIDE_WAIT
+            )
+    }
+
+    pub fn incomplete(&self) -> bool {
+        self.is_sim_outside_wait()
     }
 
     pub fn unobserved_laws(&self) -> Option<&str> {

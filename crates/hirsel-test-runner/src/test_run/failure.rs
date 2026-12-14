@@ -100,6 +100,9 @@ fn of_run(outcome: &TestOutcome) -> Value {
             _ => failure("failure", None, None),
         },
         Some(102) => match decoded {
+            Some(OutcomeRecord::RunStop { name }) if name == super::SIM_OUTSIDE_WAIT => {
+                failure("incomplete", None, Some(name))
+            }
             Some(OutcomeRecord::RunStop { name }) => failure("run_stop", None, Some(name)),
             _ => failure("run_stop", None, None),
         },
@@ -207,7 +210,12 @@ pub fn write_failure_groups(out: &mut impl Write, rows: &[Value]) -> io::Result<
     let mut groups: Vec<_> = groups.into_iter().collect();
     groups.sort_unstable_by_key(|(_, group)| group.first);
     for ((test, engine, kind, site, detail), group) in groups {
-        write!(out, "  failure group {test}")?;
+        let label = if kind == "incomplete" {
+            "incomplete group"
+        } else {
+            "failure group"
+        };
+        write!(out, "  {label} {test}")?;
         if let Some(engine) = engine {
             write!(out, " ({engine})")?;
         }
@@ -270,6 +278,7 @@ pub fn diagnostics_from_rows(rows: &[Value]) -> Vec<Diagnostic> {
             "not_started" => RefusalCode::NotStarted,
             "nondeterministic" => RefusalCode::Nondeterministic,
             "unobserved" => RefusalCode::UnobservedLaws,
+            "incomplete" => RefusalCode::Unproved,
             "stopped" => RefusalCode::LaunchFailed,
             "Overflow" | "Bounds" | "Division" | "Unwrap" | "Fail" | "Cancelled" | "Capacity"
             | "OutOfTime" | "Stack" | "failure" => RefusalCode::RuntimeFailure,
@@ -423,11 +432,17 @@ pub(super) fn quote(word: &str) -> String {
     }
 }
 
+fn is_zero(value: &usize) -> bool {
+    *value == 0
+}
+
 #[derive(Default, serde::Serialize)]
 pub struct Summary {
     pub passed: usize,
     pub failed: usize,
     pub timed_out: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub incomplete: usize,
     pub cached: usize,
     pub not_run: usize,
 }
@@ -440,6 +455,8 @@ impl Summary {
                 summary.not_run += 1;
             } else if row["timed_out"] == true {
                 summary.timed_out += 1;
+            } else if row["incomplete"] == true {
+                summary.incomplete += 1;
             } else if row["passed"] == false {
                 summary.failed += 1;
             } else if row["source"] == Source::Cached.as_str() {

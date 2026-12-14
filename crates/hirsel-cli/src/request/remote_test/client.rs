@@ -259,7 +259,14 @@ fn report(
                 hirsel_envelope::RefusalCode::TestFailed
             };
             let message = terminal.diagnostic.clone().unwrap_or_else(|| {
-                format!("{} failed, {} timed out", summary.failed, summary.timed_out)
+                if summary.incomplete != 0 {
+                    format!(
+                        "{} failed, {} timed out, {} incomplete",
+                        summary.failed, summary.timed_out, summary.incomplete
+                    )
+                } else {
+                    format!("{} failed, {} timed out", summary.failed, summary.timed_out)
+                }
             });
             env.fail_with_exit(
                 terminal.status,
@@ -276,9 +283,14 @@ fn report(
         crate::test_output::emit_test_envelope(env)?;
     } else {
         for row in &rows {
-            let category = match (row["not_run"].as_bool(), row["passed"].as_bool()) {
-                (Some(true), _) => "not run",
-                (_, Some(true)) => "pass",
+            let category = match (
+                row["not_run"].as_bool(),
+                row["incomplete"].as_bool(),
+                row["passed"].as_bool(),
+            ) {
+                (Some(true), _, _) => "not run",
+                (_, Some(true), _) => "incomplete",
+                (_, _, Some(true)) => "pass",
                 _ => "fail",
             };
             let name = row["definition"].as_str().unwrap_or_default();
@@ -446,10 +458,14 @@ impl Runner {
         let valid_status = match terminal.status {
             0 => {
                 summary.passed + summary.cached != 0
-                    && summary.failed + summary.timed_out + summary.not_run == 0
+                    && summary.failed + summary.timed_out + summary.incomplete + summary.not_run
+                        == 0
                     && terminal.diagnostic.is_none()
             }
-            1 => summary.failed + summary.timed_out != 0 || terminal.diagnostic.is_some(),
+            1 => {
+                summary.failed + summary.timed_out + summary.incomplete != 0
+                    || terminal.diagnostic.is_some()
+            }
             2 => terminal.diagnostic.is_some(),
             _ => false,
         };

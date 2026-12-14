@@ -561,10 +561,12 @@ impl Execution {
     }
 
     pub(super) fn publish(self, outcome: &mut super::TestOutcome, laws: bool) -> io::Result<()> {
-        let complete = matches!(
-            (&outcome.laws, laws),
-            (LawReport::Off, false) | (LawReport::Observed(_), true)
-        ) && !matches!(outcome.coverage, RunCoverage::Unobserved(_));
+        let complete = !outcome.incomplete()
+            && matches!(
+                (&outcome.laws, laws),
+                (LawReport::Off, false) | (LawReport::Observed(_), true)
+            )
+            && !matches!(outcome.coverage, RunCoverage::Unobserved(_));
         outcome.recorded = self.finish(
             &outcome.output,
             outcome.timed_out,

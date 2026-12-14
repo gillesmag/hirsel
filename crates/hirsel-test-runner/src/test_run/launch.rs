@@ -107,6 +107,25 @@ pub struct Ran {
 }
 
 impl Ran {
+    #[cfg(test)]
+    pub(super) fn from_exit_record(
+        exit_code: i32,
+        stderr: Vec<u8>,
+        outcome_record: Option<Vec<u8>>,
+    ) -> Self {
+        Self {
+            status: exit_code << 8,
+            stdout: Vec::new(),
+            stderr,
+            timed_out: false,
+            wall_time: Duration::from_millis(1),
+            laws: LawReport::Off,
+            coverage: RunCoverage::Off,
+            sweep_failure: None,
+            outcome_record,
+        }
+    }
+
     pub(super) fn outcome(self, test: &DefPath) -> TestOutcome {
         use std::os::unix::process::ExitStatusExt;
         TestOutcome {

@@ -2,6 +2,8 @@ use super::cache::Execution;
 pub use super::failure::Summary;
 mod finish;
 mod rows;
+#[cfg(test)]
+mod tests;
 pub use finish::{Reporter, json_report};
 
 pub fn summarize(rows: &[serde_json::Value]) -> Summary {
@@ -255,7 +257,7 @@ impl Unit {
             (Phase::Run(tape, execution, sim_ctx), Some(mut outcome)) => {
                 if let Some(sim_ctx) = sim_ctx {
                     outcome.host_nondeterministic = sim_ctx.host_nondeterministic;
-                    if !outcome.passed() {
+                    if !outcome.passed() && !outcome.is_sim_outside_wait() {
                         outcome.sim = super::sim_minimize::capture_and_minimize(
                             test,
                             &sim_ctx.spec,
