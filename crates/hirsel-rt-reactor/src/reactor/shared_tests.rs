@@ -314,6 +314,46 @@ fn an_exhausted_buffer_ring_loses_and_reorders_nothing_on_each_backend() {
     );
 }
 
+fn a_wrapped_ring_tail_loses_and_reorders_nothing(sockets: &mut Sockets, _: Backend) -> Trace {
+    let set = sockets.shared_open();
+    let (socket, mut peer) = pair();
+    join(sockets, set, socket, 3);
+    // Far more than 65,536 sixteen-byte buffers, so the ring's u16 tail wraps.
+    let sent = pattern(20 * 65536, 4);
+    let writer = std::thread::spawn(move || {
+        peer.write_all(&sent).unwrap();
+    });
+    let mut trace = Trace::default();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let mut buffer = [0; 16];
+    while trace.closed.is_empty() {
+        assert!(std::time::Instant::now() < deadline, "the stream stalled");
+        loop {
+            match sockets.shared_take(set, &mut buffer) {
+                SharedTaken::Empty => break,
+                piece => trace.take(piece, &buffer),
+            }
+        }
+        turn(sockets);
+    }
+    writer.join().unwrap();
+    assert_eq!(trace.closed, [3]);
+    assert!(
+        trace.bytes(3) == pattern(20 * 65536, 4),
+        "bytes were lost, repeated or reordered across the tail wrap"
+    );
+    assert_eq!(sockets.shared_buffers_out(), 0, "a taken buffer stayed out");
+    trace
+}
+
+#[test]
+fn a_wrapped_ring_tail_loses_and_reorders_nothing_on_each_backend() {
+    on_each_backend(
+        small_ring(4, 16),
+        a_wrapped_ring_tail_loses_and_reorders_nothing,
+    );
+}
+
 fn a_busy_socket_does_not_starve_a_quiet_one(sockets: &mut Sockets, backend: Backend) -> Trace {
     let set = sockets.shared_open();
     let (busy, mut busy_peer) = pair();

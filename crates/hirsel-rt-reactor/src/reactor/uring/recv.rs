@@ -10,7 +10,7 @@
 //! from the thread that took its bytes, or from the ring's owner when the
 //! socket was removed first. Giving a buffer back is a store to the ring's
 //! tail, which the kernel only reads, so any thread may do it under the
-//! pool's lock. When the ring runs dry the kernel ends the receive with
+//! receives lock. When the ring runs dry the kernel ends the receive with
 //! `ENOBUFS` and leaves the bytes in the socket. Such receives wait in a
 //! queue, and each buffer given back arms the oldest of them: it takes that
 //! buffer and, if it wants more, goes to the back, so a socket that always
@@ -76,8 +76,8 @@ struct Pool {
     data: Mapping,
     entries: u16,
     bytes: u32,
-    /// The next tail; its lock orders the threads giving buffers back.
-    tail: Mutex<u16>,
+    /// The next tail. Only the holder of `&mut Pool` writes the ring.
+    tail: u16,
 }
 
 impl Pool {
@@ -96,12 +96,12 @@ impl Pool {
                 .ring
                 .register_buffer_ring(ring.base as u64, u32::from(entries), GROUP)?
         };
-        let pool = Pool {
+        let mut pool = Pool {
             ring,
             data,
             entries,
             bytes,
-            tail: Mutex::new(0),
+            tail: 0,
         };
         for id in 0..entries {
             pool.give(id);
@@ -109,11 +109,10 @@ impl Pool {
         Ok(pool)
     }
 
-    fn give(&self, id: u16) {
-        let mut tail = self.tail.lock().unwrap_or_else(|e| e.into_inner());
-        let at = (*tail & (self.entries - 1)) as usize * ENTRY_BYTES;
+    fn give(&mut self, id: u16) {
+        let at = (self.tail & (self.entries - 1)) as usize * ENTRY_BYTES;
         // SAFETY: the entry lies inside the ring mapping, the kernel reads it
-        // only after the tail store below, and the lock excludes other
+        // only after the tail store below, and `&mut self` excludes other
         // writers. Entry 0's reserved word is the tail and is not written.
         unsafe {
             let entry = self.ring.base.add(at);
@@ -122,8 +121,8 @@ impl Pool {
                 .write(self.data.base.add(id as usize * self.bytes as usize) as u64);
             entry.add(8).cast::<u32>().write(self.bytes);
             entry.add(12).cast::<u16>().write(id);
-            *tail = tail.wrapping_add(1);
-            (*self.ring.base.add(TAIL_AT).cast::<AtomicU16>()).store(*tail, Ordering::Release);
+            self.tail = self.tail.wrapping_add(1);
+            (*self.ring.base.add(TAIL_AT).cast::<AtomicU16>()).store(self.tail, Ordering::Release);
         }
     }
 
@@ -165,7 +164,7 @@ pub(in crate::reactor) struct Receives {
 impl Receives {
     fn give(&mut self, id: u16) {
         self.out -= 1;
-        self.pool.as_ref().unwrap().give(id);
+        self.pool.as_mut().unwrap().give(id);
     }
 }
 
