@@ -131,3 +131,55 @@ pub fn edit_pack_locations[T](
 ) -> T {
     edit(mut state.locations)
 }
+
+@test
+fn disk_test_cut_preserves_shared_frames_inside_retired_ranges() -> Result[(), types.Failure] {
+    let mut installed = new_page_locations()
+    let width = 32u64
+    let payload = 1025 * width
+    types
+        .capacity(disk_index_put(
+        mut installed.packs,
+        1,
+        pages.PagePack(class: 0, frames: 1025, live: payload, payload_bytes: payload, index: 0),
+        pack_edge_charge,
+    ))?
+    let mut children: List[u64] = list.new()
+    for i in 1u64 ..= 1025u64 {
+        let stamp = i * 3
+        let place = page_layout.LocatedFrame(
+            pack: 1,
+            offset: 72 + 48 * (i - 1),
+            logical: 32,
+            wire: 32,
+            checksum: i,
+            stamp,
+        )
+        if i == 1025 {
+            add_location(mut installed, place, 0, 32, replace(mut children, list.new()))?
+        } else {
+            add_location(mut installed, place, 0, 32, list.new())?
+            list.push(mut children, stamp)
+            if i == 127 || i == 516 {
+                add_page_source(mut installed, stamp, HolderSource(1, 1, 0))?
+            }
+        }
+    }
+    let head = HolderSource(0, 1, 0)
+    add_page_source(mut installed, 3075, head)?
+    let mut candidate = share_page_locations(installed)
+    remove_page_source(mut candidate, 3075, head)?
+    assert(disk_index_len(installed.frames) == 1025)
+    assert(option.unwrap(disk_index_get(installed.packs, 1)).live == payload)
+    assert(disk_index_len(candidate.frames) == 2 && disk_index_len(candidate.members) == 2)
+    assert(candidate.images == 64 && option.unwrap(disk_index_get(candidate.packs, 1)).live == 64)
+    assert(location_storage_charge(candidate) == scan_location_storage_charge(candidate))
+    for stamp in [381u64, 1548u64] {
+        let survivor = option.unwrap(disk_index_get(candidate.frames, stamp))
+        assert(list.len(survivor.incoming) == 1 && survivor.incoming[0u64] == HolderSource(1, 1, 0))
+        assert(option.is_some(disk_index_get(candidate.members, (1u64, stamp))))
+    }
+    assert(candidate.frames.ids - installed.frames.ids < 512)
+    assert(candidate.members.ids - installed.members.ids < 512)
+    Ok(())
+}

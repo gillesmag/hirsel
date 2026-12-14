@@ -537,3 +537,141 @@ fn ordered_turn_append_across_leaves(c: Clock) -> Result[(), Error] waits {
     }
     Ok(())
 }
+
+@test
+fn ordered_turn_cut_retires_dense_pack(
+    d: Dir,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+) -> Result[(), Error] waits {
+    let dir = disk_test_directory(d)
+    let mut options = csim_publication_options()
+    options.limits = Some(small_place_limits())
+    options.resident_limit = 16777216
+    options.pack_bytes = 1048576
+    options.checkpoint_bytes = 88000
+    options.journal_limit = options.checkpoint_bytes + small_place_limits().frame
+    let mut db = open_funded(tasks, dir, c, r, options)?
+    let mut decl = declare(db, Migrate)?
+    let acc = declare_table_with(mut decl, "balances", std.codec.key_u32(), std.codec.of_u64())?
+    let rows = finish(mut decl, take acc)?
+    let _ = seal(mut db, take decl)?
+    for batch in 0u32 .. 16u32 {
+        let seeded = run(
+            mut db,
+            None,
+            (copy_env(rows), batch),
+            fn(mut tx, env) -> Result[(), Error] {
+                for i in 0u32 .. 1024u32 {
+                    put(mut tx, env.0, env.1 * 1024u32 + i, 100000u64)?
+                }
+                Ok(())
+            },
+        )?
+        let Committed(done) = seeded else {
+            fail("seed refused")
+        }
+        durable(mut db, done.ticket)?
+    }
+    let stream = law_stream_name(b"0123456789abcdef", keyed_time(db))
+    let binding = queue_binding([9u8; 16], [1u8; 16])
+    let QueueReady(
+        owner,
+        None,
+        None,
+    ) = resume_queue(mut db, stream, binding, 1, 1, None, None, true)? else {
+        fail("queue refused")
+    }
+    let entry = prior_fixture_value(273)
+    let plan = Plan(n_e: 131072, s_e: 1u64 << 24, reply_max: 6, trace: None)
+    let _ = checkpoint(mut db)?
+    assert(manage_journal_groups(mut db))
+    let first = db.accounting.checkpointed
+    for p in 0u64 .. 256u64 {
+        let digest = request_digest(entry, types.key_word(p))
+        let a: u32 = int.narrow((p % 128) * 64)
+        let b = a + 8192u32
+        let edits = manifest.pack_locations(disk_state(db).packs).packs.ids
+        let _ = begin_turn_batch(mut db)?
+        let TurnCommitted(
+            receipt,
+            _,
+        ) = result
+            .unwrap(serve_ordered_in_turn(
+            mut db,
+            owner,
+            p,
+            digest,
+            entry,
+            6,
+            plan,
+            scoped fn(mut draft: BodyDraft, writes: WriteIndexes) -> Result[Bytes, Bytes] {
+                apply_body(
+                    mut draft,
+                    writes,
+                    scoped fn(mut tx: Tx) -> Result[Bytes, Bytes] {
+                        if let Error(_) = put(mut tx, rows, a, 99999u64 - p) {
+                            return Error(b"first")
+                        }
+                        if let Error(_) = put(mut tx, rows, b, 100001u64 + p) {
+                            return Error(b"second")
+                        }
+                        Ok(b"result")
+                    },
+                )
+            },
+        )) else {
+            fail("ordered transfer refused")
+        }
+        flush_turn_batch(mut db)?
+        let _ = submit_journal_group(mut db, true)?
+        durable(mut db, receipt.ticket)?
+        assert(db.accounting.checkpointed == first + (p + 1) / 128)
+        if p % 128 == 127 {
+            let known = manifest.pack_locations(disk_state(db).packs)
+            let count = manifest.disk_index_len(known.frames)
+            let writes = known.packs.ids - edits
+            // Each inventory edit stamps at least one node. Retiring a
+            // dense pack must cost fewer edits than its individual leaves.
+            if count < 64 || writes >= count / 2 {
+                fail("inline cut stamped \(writes) inventory nodes for \(count) frames")
+            }
+            assert(
+                manifest.location_storage_charge(known)
+                    == manifest.scan_location_storage_charge(known),
+            )
+            assert(queue_accounting(disk_state(db)).uncovered == 0)
+            let _ = law_compare_locations(db)?
+        }
+        if p < 255 {
+            let issue = queue_issue_committed(clone(owner), p, receipt.ticket)
+            assert(queue_issued(mut db, issue)?)
+            assert(queue_cursor(mut db, owner, Some(p))?)
+        }
+    }
+    close_without_cut(take db)?
+    options.create = false
+    let mut reopened = open_funded(tasks, dir, c, r, options)?
+    let balances = table(mut reopened, "balances", std.codec.key_u32(), std.codec.of_u64())?
+    let QueueReady(
+        resumed,
+        Some(254u64),
+        Some(255u64),
+    ) = resume_queue(mut reopened, stream, binding, 2, 2, Some(254u64), Some(255u64), false)? else {
+        fail("lost window")
+    }
+    let digest = request_digest(entry, types.key_word(255))
+    let QueueDuplicate(0u8, raw) = admit_queue(mut reopened, resumed, 255, digest, entry, 6)? else {
+        fail("lost reply")
+    }
+    assert(raw == b"result")
+    let rd = reader(reopened)?
+    let at = snapshot(reopened)
+    for p in 128u64 .. 256u64 {
+        let a: u32 = int.narrow((p % 128) * 64)
+        assert(get(rd, at, balances, a)? == Some(99999u64 - p))
+        assert(get(rd, at, balances, a + 8192u32)? == Some(100001u64 + p))
+    }
+    close(take reopened)
+}
