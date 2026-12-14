@@ -27,6 +27,18 @@ pub(super) fn exported(
     result: &[u8],
     recovery: Option<Recovery>,
 ) -> Exported {
+    let wire = exported_wire(module, name, kind, args, result, recovery);
+    Exported::read(&mut Reader::new(&wire)).unwrap()
+}
+
+pub(super) fn exported_wire(
+    module: &str,
+    name: &str,
+    kind: EntryKind,
+    args: &[u8],
+    result: &[u8],
+    recovery: Option<Recovery>,
+) -> Vec<u8> {
     let mut wire = Vec::new();
     wire.extend_from_slice(&(kind as u32).to_le_bytes());
     blob(
@@ -52,7 +64,7 @@ pub(super) fn exported(
     wire.extend_from_slice(&args_fp.to_le_bytes());
     wire.extend_from_slice(&result_fp.to_le_bytes());
     blob(&mut wire, &[1; 32]);
-    Exported::read(&mut Reader::new(&wire)).unwrap()
+    wire
 }
 
 pub(super) fn slot(
@@ -62,12 +74,14 @@ pub(super) fn slot(
     key: &[u8],
     key_json: &[u8],
     row: &[u8],
+    disclosed: bool,
 ) {
     blob(out, name.as_bytes());
     out.extend_from_slice(&kind.to_le_bytes());
     for schema in [key, key_json, row] {
         blob(out, schema);
     }
+    out.push(u8::from(disclosed));
 }
 
 pub(super) fn query_result(value: u8, count: u32) -> Vec<u8> {
@@ -89,8 +103,8 @@ pub(super) fn room_result(peers: u32, state_max: u32, message_max: u32) -> Vec<u
     result
 }
 
-/// Declares disclosure and retention, which this Describe layout does not carry.
-pub(super) fn declare(entry: &mut Exported, disclosed: &[&str], retention: Retention) {
+/// Declares retention, which this Describe layout does not carry.
+pub(super) fn retain(entry: &mut Exported, retention: Retention) {
     let (EntryBinding::Query(query)
     | EntryBinding::Room { query, .. }
     | EntryBinding::Event { query, .. }) = &mut entry.binding
@@ -98,11 +112,6 @@ pub(super) fn declare(entry: &mut Exported, disclosed: &[&str], retention: Reten
         panic!("only a subscribable entry declares slots");
     };
     query.retention = retention;
-    for slot in &mut query.slots {
-        if disclosed.contains(&slot.name.as_str()) {
-            slot.disclosure = Disclosure::Disclosed;
-        }
-    }
 }
 
 /// The local board: a disclosed `cards` table, an opaque `comments` table, a pinnable cut and a
@@ -117,6 +126,7 @@ pub(super) fn board_entries() -> Vec<Exported> {
             &[4, 0, 0, 0, 0, 6],
             &scalar(6),
             &scalar(13),
+            name == "cards",
         );
     }
     let mut cards = exported(
@@ -127,11 +137,7 @@ pub(super) fn board_entries() -> Vec<Exported> {
         &result,
         None,
     );
-    declare(
-        &mut cards,
-        &["cards"],
-        Retention::Pinnable { max_bytes: 1048576 },
-    );
+    retain(&mut cards, Retention::Pinnable { max_bytes: 1048576 });
     let move_card = exported(
         "kanban",
         "move_card",

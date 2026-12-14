@@ -9,8 +9,8 @@ use sha2::{Digest, Sha256};
 
 const DESCRIBE_MAGIC: usize = u32::MAX as usize;
 
-// This Describe layout carries no disclosure or retention declaration, so every slot is opaque
-// and every query result keeps the default Cached retention.
+// This Describe layout carries no retention declaration, so every query result keeps the default
+// Cached retention.
 const DECLARED_RETENTION: Retention = Retention::Cached;
 
 impl Exported {
@@ -165,6 +165,11 @@ fn read_slots(r: &mut Reader<'_>) -> Result<Vec<QuerySlot>, Error> {
         };
         let key_json = Schema::read(r.blob()?)?;
         let row = Schema::read(r.blob()?)?;
+        let disclosure = match r.byte()? {
+            0 => Disclosure::Opaque,
+            1 => Disclosure::Disclosed,
+            _ => return Err("Malformed: slot disclosure".into()),
+        };
         if !key.is_key() || row.is_key() || key_json.is_key() {
             return Err("Malformed: slot needs an ordered key schema and a value schema".into());
         }
@@ -174,7 +179,7 @@ fn read_slots(r: &mut Reader<'_>) -> Result<Vec<QuerySlot>, Error> {
             name,
             key,
             row,
-            disclosure: Disclosure::Opaque,
+            disclosure,
         });
     }
     Ok(slots)

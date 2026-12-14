@@ -293,6 +293,7 @@ fn sdk_manifest_round_trips_the_packed_consumer() {
         json!([{
             "name": "items",
             "kind": "table",
+            "disclosure": "opaque",
             "key": {"key": true, "root": [6], "definitions": []},
             "key_json": {"key": false, "root": [6], "definitions": []},
             "value": {

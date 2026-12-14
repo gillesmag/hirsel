@@ -7,7 +7,8 @@ mod http_contract;
 mod native_exports;
 
 use describe_wire::{
-    blob, board_entries, declare, entry, exported, query_result, room_result, scalar, slot,
+    blob, board_entries, entry, exported, exported_wire, query_result, retain, room_result, scalar,
+    slot,
 };
 
 /// Whitespace-insensitive containment: line breaks belong to the printer, so
@@ -96,6 +97,41 @@ fn namespace_entries() -> Vec<Exported> {
 }
 
 #[test]
+fn describe_reads_each_slot_disclosure_byte() {
+    for (byte, expected) in [
+        (0, Some(Disclosure::Opaque)),
+        (1, Some(Disclosure::Disclosed)),
+        (2, None),
+    ] {
+        let mut result = query_result(0, 1);
+        slot(
+            &mut result,
+            "cards",
+            0,
+            &[4, 0, 0, 0, 0, 6],
+            &scalar(6),
+            &scalar(13),
+            false,
+        );
+        *result.last_mut().unwrap() = byte;
+        let wire = exported_wire("m", "cards", EntryKind::Query, &scalar(0), &result, None);
+        let read = Exported::read(&mut Reader::new(&wire));
+        match expected {
+            Some(disclosure) => {
+                let EntryBinding::Query(query) = read.unwrap().binding else {
+                    panic!("a query entry binds a query");
+                };
+                assert_eq!(query.slots[0].disclosure, disclosure);
+            }
+            None => assert_eq!(
+                read.err().unwrap().to_string(),
+                "Malformed: slot disclosure"
+            ),
+        }
+    }
+}
+
+#[test]
 fn sdk_generation_preserves_identity_fingerprints_and_entry_kinds() {
     let mut result = query_result(0, 2);
     slot(
@@ -105,8 +141,9 @@ fn sdk_generation_preserves_identity_fingerprints_and_entry_kinds() {
         &[4, 0, 0, 0, 0, 6],
         &scalar(6),
         &scalar(13),
+        false,
     );
-    slot(&mut result, "other", 1, &[], &scalar(0), &scalar(5));
+    slot(&mut result, "other", 1, &[], &scalar(0), &scalar(5), false);
     let query = exported("m", "rows", EntryKind::Query, &scalar(6), &result, None);
     let computed = exported(
         "m",
@@ -718,6 +755,7 @@ fn sdk_hirsel_generates_typed_bindings_without_server_bodies() {
         &[4, 0, 0, 0, 0, 18, 2, 0, 0, 0, 5, 21, 13],
         &[3, 0, 0, 0, 0, 18, 2, 0, 0, 0, 5, 13],
         &scalar(13),
+        true,
     );
     slot(
         &mut result,
@@ -726,14 +764,11 @@ fn sdk_hirsel_generates_typed_bindings_without_server_bodies() {
         &[4, 0, 0, 0, 0, 18, 2, 0, 0, 0, 13, 12],
         &[3, 0, 0, 0, 0, 18, 2, 0, 0, 0, 13, 12],
         &scalar(6),
+        false,
     );
-    slot(&mut result, "counter", 1, &[], &scalar(0), &scalar(6));
+    slot(&mut result, "counter", 1, &[], &scalar(0), &scalar(6), true);
     let mut query = exported("main", "board", EntryKind::Query, &scalar(0), &result, None);
-    declare(
-        &mut query,
-        &["ranked", "counter"],
-        Retention::Pinnable { max_bytes: 4096 },
-    );
+    retain(&mut query, Retention::Pinnable { max_bytes: 4096 });
 
     let mut ev_result = Vec::new();
     blob(&mut ev_result, b"hirsel.event.v1");

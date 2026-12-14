@@ -261,11 +261,14 @@ fn describe_projection_has_one_source() {
     ] {
         blob(&mut result, schema);
     }
+    result.push(1);
     blob(&mut result, b"count");
     result.extend_from_slice(&1u32.to_le_bytes());
     blob(&mut result, &[]);
     blob(&mut result, UNIT_SCHEMA);
     blob(&mut result, &[3, 0, 0, 0, 0, 5]);
+    result.push(0);
+    let row_at = result.len() - 2;
 
     let current = Releases::for_member("app");
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -273,7 +276,7 @@ fn describe_projection_has_one_source() {
     let codec = Arc::new(Schema::read(hirsel_bundled::FRAME_SCHEMA).unwrap());
     let schema = |op, key| json!({"root": [op], "definitions": [], "key": key});
     for (row_op, fp) in [(5, 0xae8bd5fe0607a0d1u64), (1, 0x1d4cfb64db4ae739)] {
-        *result.last_mut().unwrap() = row_op;
+        result[row_at] = row_op;
         let description = describe(&result, fp).unwrap();
         hirsel_sdk::write_with_frame(&description, hirsel_bundled::FRAME_SCHEMA, &bindings)
             .unwrap();
@@ -285,8 +288,8 @@ fn describe_projection_has_one_source() {
         assert_eq!(
             entry["slots"],
             json!([
-                {"name": "rows", "kind": "table", "key": schema(6, true), "key_json": schema(6, false), "value": schema(13, false)},
-                {"name": "count", "kind": "cell", "key": schema(0, true), "key_json": schema(0, false), "value": schema(row_op, false)}
+                {"name": "rows", "kind": "table", "disclosure": "disclosed", "key": schema(6, true), "key_json": schema(6, false), "value": schema(13, false)},
+                {"name": "count", "kind": "cell", "disclosure": "opaque", "key": schema(0, true), "key_json": schema(0, false), "value": schema(row_op, false)}
             ])
         );
         current
