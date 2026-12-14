@@ -50,13 +50,15 @@ pub const FIRST_COMPOSITE: u64 = 20
 
 /// A type table row. Rows below FIRST_COMPOSITE are the fixed types above. A tuple is a
 /// chain of rows: its first item, then the row of the tuple of the rest, or NO_TYPE. A
-/// callable's parameters are the row of their tuple, or NO_TYPE for none.
+/// callable's parameters are the row of their tuple, or NO_TYPE for none. An inline array
+/// is `count` elements held in place.
 pub type TypeRow: key =
     Fixed
     | RecordOf(u32)
     | SumOf(u32)
     | ListOf(u32)
     | DequeOf(u32)
+    | InlineOf(element: u32, count: u64)
     | OptionOf(u32)
     | ResultOf(ok: u32, err: u32)
     | TupleOf(head: u32, rest: u32)
@@ -135,6 +137,7 @@ pub fn type_text(m: source.syntax.Module, tys: List[TypeRow], t: u32) -> String 
             SumOf(x) => check.token_text(m, m.sums[int.widen(x)].name),
             ListOf(e) => "List[\(type_text(m, tys, e))]",
             DequeOf(e) => "Deque[\(type_text(m, tys, e))]",
+            InlineOf(element: e, count: n) => "Inline[\(type_text(m, tys, e)), \(n)]",
             OptionOf(e) => "Option[\(type_text(m, tys, e))]",
             ResultOf(ok: o, err: e) => "Result[\(type_text(m, tys, o)), \(type_text(m, tys, e))]",
             TupleOf(..) => {
@@ -170,7 +173,8 @@ pub fn type_text(m: source.syntax.Module, tys: List[TypeRow], t: u32) -> String 
 
 /// The machine words a value of type `t` occupies: one per scalar, list or record field
 /// leaf, none for `()`, `Never`, the standard streams and their errors, and for a sum, `Option` or
-/// `Result` a tag word, then the words of its largest payload. A payload takes the words
+/// `Result` a tag word, then the words of its largest payload. An inline array is its
+/// elements' words in order, a `u8` element included. A payload takes the words
 /// after the tag; the words after a smaller payload are zero. A callable is two words: the
 /// index of the function it calls and the address of its captured words, or zero.
 pub fn words(m: source.syntax.Module, tys: List[TypeRow], field_ty: List[u32], t: u32) -> u64 {
@@ -211,6 +215,7 @@ pub fn words(m: source.syntax.Module, tys: List[TypeRow], field_ty: List[u32], t
             1 + most
         }
         ListOf(_) | DequeOf(_) => 1,
+        InlineOf(element: e, count: n) => n * words(m, tys, field_ty, e),
         OptionOf(e) => 1 + words(m, tys, field_ty, e),
         ResultOf(ok: o, err: e) => {
             let a = words(m, tys, field_ty, o)
@@ -332,6 +337,7 @@ pub fn plain(m: source.syntax.Module, tys: List[TypeRow], field_ty: List[u32], t
             true
         }
         ListOf(_) | DequeOf(_) => false,
+        InlineOf(element: e, ..) => plain(m, tys, field_ty, e),
         CallableOf(..) => false,
         TupleOf(head: h, rest: r) => {
             plain(m, tys, field_ty, h) && (r == NO_TYPE || plain(m, tys, field_ty, r))
@@ -448,6 +454,17 @@ pub fn element(tys: List[TypeRow], t: u32) -> Option[u32] {
     }
     match tys[int.widen(t)] {
         ListOf(e) => Some(e),
+        _ => None,
+    }
+}
+
+/// The element type and length of an inline array type.
+pub fn inline_parts(tys: List[TypeRow], t: u32) -> Option[(u32, u64)] {
+    if int.widen(t) < FIRST_COMPOSITE {
+        return None
+    }
+    match tys[int.widen(t)] {
+        InlineOf(element: e, count: n) => Some((e, n)),
         _ => None,
     }
 }

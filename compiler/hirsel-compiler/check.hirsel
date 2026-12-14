@@ -518,6 +518,14 @@ fn resolve_type(
                 let e = resolve_type(m, mut c, unit, args[0])?
                 return Ok(intern(mut c, types.DequeOf(e)))
             }
+            if spelled(m, n, "Inline") && arity == 2 {
+                let e = resolve_type(m, mut c, unit, args[0])?
+                if !types.plain(m, c.tys, c.field_ty, e) {
+                    return Error(refuse(m, n, "an Inline element must be plain"))
+                }
+                let count = inline_length(m, n, args[1])?
+                return Ok(intern(mut c, types.InlineOf(element: e, count: count)))
+            }
             if spelled(m, n, "Result") && arity == 2 {
                 let o = resolve_type(m, mut c, unit, args[0])?
                 let e = resolve_type(m, mut c, unit, args[1])?
@@ -535,6 +543,32 @@ fn resolve_type(
             }
             Ok(t)
         }
+    }
+}
+
+// The length argument of an `Inline` type: an integer literal, whose suffix is not part of
+// the type.
+fn inline_length(
+    m: source.syntax.Module,
+    at: u32,
+    a: source.syntax.TypeId,
+) -> Result[u64, Refusal] {
+    let Named(name: n, args: r) = source.syntax.type_expr_of(m, a) else {
+        return Error(refuse(m, at, "an Inline length must be an integer literal"))
+    }
+    let k = source.syntax.token(m, n)
+    if k.kind != source.lex.INTEGER || r.len != 0 {
+        return Error(refuse(m, n, "an Inline length must be an integer literal"))
+    }
+    let suffix = source.number.suffix_type(m.source, k.span)
+    let ty = if suffix == 0 {
+        source.number.U64
+    } else {
+        suffix
+    }
+    match source.number.integer(m.source, k, ty, false) {
+        Ok(v) => Ok(source.number.word(v)),
+        Error(_) => Error(refuse(m, n, "an Inline length must be an integer literal")),
     }
 }
 
@@ -972,11 +1006,24 @@ pub fn expr(
         Field(base: b, name: n) => field(m, mut c, e, b, n, want)?,
         Index(base: b, index: i, token: t) => {
             let lt = expr(m, mut c, b, types.NO_TYPE)?
-            let Some(el) = types.element(c.tys, lt) else {
-                return Error(refuse(m, t, "indexing needs a list, found \(text(m, c, lt))"))
+            let el = match types.element(c.tys, lt) {
+                Some(el) => el,
+                None => match types.inline_parts(c.tys, lt) {
+                    Some((el, _)) => el,
+                    None => {
+                        return Error(refuse(m, t, "indexing needs a list, found \(text(m, c, lt))"))
+                    }
+                },
             }
-            let it = expr(m, mut c, i, types.U64)?
-            expect(m, c, i, it, types.U64)?
+            let iw = if untyped(m, i) || contextual(m, i) {
+                types.U64
+            } else {
+                types.NO_TYPE
+            }
+            let it = expr(m, mut c, i, iw)?
+            if it != types.NEVER && (!types.is_integer(it) || types.is_signed(it)) {
+                expect(m, c, i, it, types.U64)?
+            }
             el
         }
         If(condition: x, yes: y, no: n, token: t) => {
@@ -1199,6 +1246,17 @@ pub fn expr(
             ..,
         ) => return Error(refuse(m, t, "explicit call types are outside the subset")),
         Elements(items: items, token: t) => {
+            if let Some((el, n)) = types.inline_parts(c.tys, want) {
+                if int.widen(items.len) != n {
+                    return Error(refuse(m, t, "an Inline[_, \(n)] literal needs \(n) elements"))
+                }
+                for i in 0u64 .. n {
+                    let a = arg(m, items, i)
+                    let got = expr(m, mut c, a.value, el)?
+                    expect(m, c, a.value, got, el)?
+                }
+                return Ok(set(mut c, e, want))
+            }
             no_alloc(m, c, t)?
             let mut el = match types.element(c.tys, want) {
                 Some(w) => w,

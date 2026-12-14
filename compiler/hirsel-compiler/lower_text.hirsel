@@ -360,6 +360,52 @@ fn same_fields(
     Some(all)
 }
 
+// Element `idx` of an inline array of `n` elements of type `el` whose words are `xs`: the
+// words in a frame region, then the element's words read from it.
+fn inline_at(
+    m: source.syntax.Module,
+    c: check.Checked,
+    mut l: Lower,
+    xs: List[ir.ValueId],
+    idx: ir.ValueId,
+    el: u32,
+    n: u64,
+) -> List[ir.ValueId] {
+    let first = slots_for(mut l, list.len(xs))
+    for j in 0u64 .. list.len(xs) {
+        let a = slot_address(mut l, first - int.narrow(j))
+        emit(mut l, ir.Store(address: a, value: xs[j]))
+    }
+    let held = slot_address(mut l, first)
+    let base = value(mut l)
+    emit(mut l, ir.Locate(result: base, address: held))
+    let w = words(m, c, el)
+    let addr = inline_element(mut l, base, idx, w, n)
+    let mut out: List[ir.ValueId] = list.new()
+    for k in 0u64 .. w {
+        let v = read_word(mut l, addr, int.narrow(k))
+        list.push(mut out, v)
+    }
+    out
+}
+
+// The address of element `idx` of the inline array at `base`, `n` elements of `w` words;
+// `Bounds` unless `idx < n`.
+fn inline_element(mut l: Lower, base: ir.ValueId, idx: ir.ValueId, w: u64, n: u64) -> ir.ValueId {
+    let count = constant(mut l, n)
+    let inside = compare(mut l, ir.Lt, types.U64, idx, count)
+    let bad = block(mut l, 0)
+    let fine = block(mut l, 0)
+    branch(mut l, inside, fine, bad)
+    l.cur = Some(bad)
+    let cleanup = l.fail
+    close(mut l, ir.Raise(cause: ir.Bounds, cleanup: cleanup))
+    l.cur = Some(fine)
+    let size = constant(mut l, 8 * w)
+    let offset = binary_op(mut l, ir.Mul, types.U64, idx, size)
+    binary_op(mut l, ir.Add, types.U64, base, offset)
+}
+
 // Fail with `Bounds` unless `ok`.
 fn bounds_unless(mut l: Lower, ok: ir.ValueId, ptr: ir.ValueId) {
     let bad = block(mut l, 0)

@@ -534,6 +534,17 @@ fn expr(
         Moved(operand: v, ..) => return expr(m, c, mut l, v),
         Format(fields: r, token: t) => return format_expr(m, c, mut l, e, r, t),
         Explicit(..) => return refuse(m, e, "outside the subset"),
+        Elements(items: items, ..) if types.inline_parts(c.tys, ty) != None => {
+            let mut out: List[ir.ValueId] = list.new()
+            for i in 0u64 .. int.widen(items.len) {
+                let v = sub(m, c, mut l, m.args[int.widen(items.start) + i].value)?
+                if l.cur == None {
+                    return Ok(None)
+                }
+                list.append(mut out, v)
+            }
+            out
+        }
         Elements(items: items, ..) => {
             let Some(el) = types.element(c.tys, ty) else {
                 return refuse(m, e, "a list literal of a non-list")
@@ -609,14 +620,19 @@ fn expr(
             }
         }
         Index(base: b, index: i, ..) => {
-            let ptr = one(sub(m, c, mut l, b)?)
+            let xs = sub(m, c, mut l, b)?
             let idx = one(sub(m, c, mut l, i)?)
             if l.cur == None {
                 return Ok(None)
             }
-            let size = constant(mut l, element_size(m, c, ty))
-            let addr = one(runtime(mut l, "list_at", [ptr, idx, size], 1, true))
-            element(m, c, mut l, ty, addr)
+            match types.inline_parts(c.tys, type_at(c, b)) {
+                Some((el, n)) => inline_at(m, c, mut l, xs, idx, el, n),
+                None => {
+                    let size = constant(mut l, element_size(m, c, ty))
+                    let addr = one(runtime(mut l, "list_at", [one(xs), idx, size], 1, true))
+                    element(m, c, mut l, ty, addr)
+                }
+            }
         }
         If(condition: x, yes: y, no: n, ..) => {
             let cond = one(sub(m, c, mut l, x)?)
@@ -1339,6 +1355,17 @@ fn place(
         Index(base: b, index: i, ..) => {
             let Some(p) = place(m, c, mut l, b)? else {
                 return Ok(None)
+            }
+            if let Some((el, n)) = types.inline_parts(c.tys, type_at(c, b)) {
+                let held = spot(mut l, p, 0)
+                let base = value(mut l)
+                emit(mut l, ir.Locate(result: base, address: held))
+                let idx = one(sub(m, c, mut l, i)?)
+                if l.cur == None {
+                    return Ok(None)
+                }
+                let at = inline_element(mut l, base, idx, words(m, c, el), n)
+                return Ok(Some(Place(local: p.local, at: Some(at), offset: 0, byte: false)))
             }
             let a = spot(mut l, p, 0)
             let ptr = load(mut l, a)
