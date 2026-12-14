@@ -1330,39 +1330,6 @@ fn http_accepts_events(req: std.http.Request) -> bool {
     false
 }
 
-fn copy_http_claim_request(
-    req: std.http.Request,
-    body: Bytes,
-    headers_wanted: List[String],
-    claim_bytes: u64,
-) -> Option[ClaimRequest] {
-    let copied = bound bytes claim_bytes {
-        isolate(
-            scoped fn() -> ClaimRequest {
-                let mut headers: List[(String, Bytes)] = list.new()
-                let mut i = 0u64
-                while let Some((name, value)) = std.http.header_at(req, i) {
-                    for listed in headers_wanted {
-                        if std.http1.equal_ascii(name, string.as_bytes(listed)) {
-                            list.push(
-                                mut headers,
-                                (string.from(listed), std.http.copy_bytes(value)),
-                            )
-                            break
-                        }
-                    }
-                    i += 1
-                }
-                ClaimRequest(headers: take headers, body: std.http.copy_bytes(body))
-            },
-        )
-    }
-    match take copied {
-        Ok(Ok(Ok(take request))) => Some(take request),
-        _ => None,
-    }
-}
-
 fn http_keyed_handler[A: send](
     req: std.http.Request,
     mut resp: std.http.Responder,
@@ -1397,28 +1364,26 @@ fn http_keyed_handler[A: send](
         Some(seed) => seed.handle,
         None => 0u64,
     }
-    let classified = match copy_http_claim_request(
+    let classified = match (claims.derive)(
+        handle,
+        name,
         req,
         body,
-        registered.headers,
-        registered.claim_bytes,
+        conn.tasks,
+        conn.clock,
+        horizon,
     ) {
-        Some(
-            take request,
-        ) => match (claims.derive)(handle, name, take request, conn.tasks, conn.clock, horizon) {
-            Ok(take derived) => take derived,
-            Error(OutOfBytes(_)) => {
-                std.http.request_binding(mut resp, Refused)
-                return Ok(Reply(
-                    http_reply(503u16, "", false, Some(routes.policy.binding_retry_s), false)?,
-                ))
-            },
-            Error(take fault) => {
-                std.http.request_binding(mut resp, Refused)
-                return Ok(Reply(http_fault(fault, false)?))
-            },
+        Ok(take derived) => take derived,
+        Error(OutOfBytes(_)) => {
+            std.http.request_binding(mut resp, Refused)
+            return Ok(Reply(
+                http_reply(503u16, "", false, Some(routes.policy.binding_retry_s), false)?,
+            ))
         },
-        None => Error(Rejected),
+        Error(take fault) => {
+            std.http.request_binding(mut resp, Refused)
+            return Ok(Reply(http_fault(fault, false)?))
+        },
     }
     if host.mono_ns(conn.clock) >= horizon {
         return Ok(Reply(http_refusal(Deadline, retry_s)?))

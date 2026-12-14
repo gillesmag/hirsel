@@ -507,7 +507,6 @@ type HttpKeyedInfo: shareable + send {
     policy: Option[store.KeyedPolicy],
     claim_identity: Bytes,
     headers: List[String],
-    claim_bytes: u64,
     claim_steps: u64,
 }
 
@@ -584,7 +583,6 @@ fn http_reg_data[G: send, H: shareable + inert + send](r: Registry[G, H]) -> Htt
                 policy: clone(reg.policy),
                 claim_identity: clone(code.identity(reg.claim.f)),
                 headers: clone(reg.claim.headers),
-                claim_bytes: reg.claim.claim_bytes,
                 claim_steps: reg.claim.claim_steps,
             ),
         )
@@ -800,15 +798,52 @@ fn claim_job_reply[G: send](take work: (ClaimJob[G], ClaimCompletionSignal)) wai
     completion.sent = true
 }
 
+fn copy_claim_request(
+    req: std.http.Request,
+    body: Bytes,
+    headers_wanted: List[String],
+    claim_bytes: u64,
+) -> Option[ClaimRequest] {
+    let copied = bound bytes claim_bytes {
+        isolate(
+            scoped fn() -> ClaimRequest {
+                let mut headers: List[(String, Bytes)] = list.new()
+                let mut i = 0u64
+                while let Some((name, value)) = std.http.header_at(req, i) {
+                    for listed in headers_wanted {
+                        if std.http1.equal_ascii(name, string.as_bytes(listed)) {
+                            list.push(
+                                mut headers,
+                                (string.from(listed), std.http.copy_bytes(value)),
+                            )
+                            break
+                        }
+                    }
+                    i += 1
+                }
+                ClaimRequest(headers: take headers, body: std.http.copy_bytes(body))
+            },
+        )
+    }
+    match take copied {
+        Ok(Ok(Ok(take request))) => Some(take request),
+        _ => None,
+    }
+}
+
 fn derive_claim_request[G: send](
     mint: Sender[MintRequest[(), G]],
     claim: Claim[G],
-    take request: ClaimRequest,
+    req: std.http.Request,
+    body: Bytes,
     tasks: Tasks,
     clock: Clock,
     deadline: u64,
 ) -> Result[Result[Claimed, BindRefusal], Fault] waits {
     let seed = ask_mint(mint, ())?
+    let Some(take request) = copy_claim_request(req, body, claim.headers, claim.claim_bytes) else {
+        return Ok(Error(Rejected))
+    }
     let job = ClaimJob(
         seed: take seed,
         derive: claim.f,
@@ -846,7 +881,8 @@ type HttpClaimOps: send {
     derive: own[send] fn(
         u64,
         Bytes,
-        take ClaimRequest,
+        std.http.Request,
+        Bytes,
         Tasks,
         Clock,
         u64,
@@ -897,7 +933,8 @@ fn http_claim_factory[G: send](
                 derive: fn(
                     handle: u64,
                     name: Bytes,
-                    take request: ClaimRequest,
+                    req: std.http.Request,
+                    body: Bytes,
                     tasks: Tasks,
                     clock: Clock,
                     deadline: u64,
@@ -909,7 +946,7 @@ fn http_claim_factory[G: send](
                     let Some(claim) = map.get(gen_claims, name) else {
                         return Ok(Error(Rejected))
                     }
-                    derive_claim_request(sender, claim, take request, tasks, clock, deadline)
+                    derive_claim_request(sender, claim, req, body, tasks, clock, deadline)
                 },
             ))
         },
@@ -925,7 +962,8 @@ fn http_claim_ops_from_map[G: send](
         derive: fn(
             _handle: u64,
             name: Bytes,
-            take request: ClaimRequest,
+            req: std.http.Request,
+            body: Bytes,
             tasks: Tasks,
             clock: Clock,
             deadline: u64,
@@ -933,7 +971,7 @@ fn http_claim_ops_from_map[G: send](
             let Some(claim) = map.get(claims, name) else {
                 return Ok(Error(Rejected))
             }
-            derive_claim_request(mint, claim, take request, tasks, clock, deadline)
+            derive_claim_request(mint, claim, req, body, tasks, clock, deadline)
         },
     )
 }
