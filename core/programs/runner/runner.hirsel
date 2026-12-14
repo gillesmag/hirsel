@@ -512,8 +512,9 @@ type Recipient: send {
     to: WirePort
 }
 
+// A row answer names its owner and its profiling Request id (NO_REQUEST when unmarked).
 type CallAnswer: send =
-    CallAnswer(u64, DeliveryRow)
+    CallAnswer(u64, u64, DeliveryRow)
     | RelayAnswer(RelayDone)
     | OrderedAnswer(QueueDelivery)
 
@@ -743,6 +744,7 @@ pub fn post(m: Mailbox) -> PublisherPost {
 
 type Worker: send {
     p: u64,
+    request: u64,
     digest: store.RequestDigest,
     version: u64,
     outcome: DeliveryOutcome,

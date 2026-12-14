@@ -13,14 +13,15 @@ fn group_answers(
     if list.len(group) == 1u64 {
         let mut single = take group
         match list.pop(mut single) {
-            Some(
-                QueuedBatch(take deliveries),
-            ) => return Owed(
-                spans: list.new(),
-                outcomes: list.new(),
-                relay: list.new(),
-                queued: take deliveries,
-            ),
+            Some(QueuedBatch(take deliveries)) => {
+                queued_released(deliveries)
+                return Owed(
+                    spans: list.new(),
+                    outcomes: list.new(),
+                    relay: list.new(),
+                    queued: take deliveries,
+                )
+            },
             Some(take only) => {
                 list.push(mut single, take only)
                 return group_answers_slow(mut busy, ports, db, take single)
@@ -51,6 +52,7 @@ fn group_answers_slow(
                 continue
             },
             QueuedBatch(take deliveries) => {
+                queued_released(deliveries)
                 if list.len(answers.queued) == 0u64 {
                     answers.queued = take deliveries
                 } else {
@@ -67,6 +69,7 @@ fn group_answers_slow(
         }
         let Worker(
             p: p,
+            request: request,
             version: version,
             outcome: take outcome,
             first: take first,
@@ -80,10 +83,14 @@ fn group_answers_slow(
             owe_answer(
                 mut answers,
                 ports,
-                call_answer(take recipient, stream, p, clone(outcome), false),
+                call_answer(take recipient, request, stream, p, clone(outcome), false),
             )
         }
-        owe_answer(mut answers, ports, call_answer(take last, stream, p, take outcome, false))
+        owe_answer(
+            mut answers,
+            ports,
+            call_answer(take last, request, stream, p, take outcome, false),
+        )
     }
     take answers
 }
@@ -175,8 +182,8 @@ fn delivery_bytes(outcome: DeliveryOutcome) -> u64 {
 
 fn answer_bytes(answer: CallAnswer) -> u64 {
     match answer {
-        CallAnswer(_, DeliveryRow(outcome: value, ..)) => delivery_bytes(value),
-        CallAnswer(_, LocalDelivery(_, value, _)) => delivery_bytes(value),
+        CallAnswer(_, _, DeliveryRow(outcome: value, ..)) => delivery_bytes(value),
+        CallAnswer(_, _, LocalDelivery(_, value, _)) => delivery_bytes(value),
         RelayAnswer(done) => delivery_bytes(done.outcome),
         OrderedAnswer(done) => DONE_POSITION_BYTES + list.len(done.payload),
     }
@@ -639,9 +646,11 @@ fn settle_event_claim[G: send, H: shareable + inert + send](
                 }
                 for take req in waiters {
                     let owner = latest.read(req.identity).number
+                    let request = call_prof_id(req)
                     let Request(stream: take stream, p: p, origin: take from, ..) = take req
                     let answer = call_answer_with_expiry(
                         CallWaiter(owner: owner, origin: take from),
+                        request,
                         stream,
                         p,
                         Immediate(clone(outcome)),

@@ -35,7 +35,8 @@ fn retire_head_caller[G: send, H: shareable + inert + send](mut hd: Head[G, H], 
     let mut at = 0u64
     while at < list.len(hd.waiting) {
         if hd.waiting[at].req.caller == caller {
-            let _ = list.remove(mut hd.waiting, at)
+            let Waiting(req: take dropped, ..) = list.remove(mut hd.waiting, at)
+            request_dropped(call_prof_id(dropped))
         } else {
             at += 1u64
         }

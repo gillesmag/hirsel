@@ -392,6 +392,7 @@ fn worker[G: send, H: shareable + inert + send](
     store.record_wait_call(hd.db, version, t, q.flight.dispatched)
     flight_complete(mut hd.ports.recorder, q.flight, q.deadline, true, false)
     let owner = latest.read(q.identity).number
+    let request = call_prof_id(q)
     let Request(stream: take stream, p: p, digest: d, origin: take from, ..) = take q
     let first = CallWaiter(owner: owner, origin: take from)
     let named: Bytes = clone(stream)
@@ -400,6 +401,7 @@ fn worker[G: send, H: shareable + inert + send](
         take named,
         Worker(
             p: p,
+            request: request,
             digest: d,
             version: version,
             outcome: take o,
@@ -609,10 +611,18 @@ fn execute_local[G: send, H: shareable + inert + send](
         Ordered(take recipient) => ordered_answer(take recipient, Immediate(take outcome)),
         Wire(
             take credit,
-        ) => CallAnswer(owner, LocalDelivery(id, Immediate(take outcome), take credit)),
+        ) => CallAnswer(
+            owner,
+            local_request_id(id),
+            LocalDelivery(id, Immediate(take outcome), take credit),
+        ),
         Hooked(take item) => {
             let (take credit, _) = box.unbox(take item)
-            CallAnswer(owner, LocalDelivery(id, Immediate(take outcome), take credit))
+            CallAnswer(
+                owner,
+                local_request_id(id),
+                LocalDelivery(id, Immediate(take outcome), take credit),
+            )
         },
         Relayed(
             take recipient,
@@ -729,9 +739,11 @@ fn publish_reply_with_expiry[G: send, H: shareable + inert + send](
         deadline,
     )
     let owner = latest.read(q.identity).number
+    let request = call_prof_id(q)
     let Request(stream: take stream, p: p, origin: take from, ..) = take q
     let answer = call_answer_with_expiry(
         CallWaiter(owner: owner, origin: take from),
+        request,
         stream,
         p,
         Immediate(take o),
@@ -1165,6 +1177,7 @@ fn ordered_delivery_committed(
     take raw: Bytes,
 ) -> QueueDelivery {
     let QueueRecipient(
+        request,
         wake: take wake,
         owner: take owner,
         writer: take writer,
@@ -1174,6 +1187,7 @@ fn ordered_delivery_committed(
     ) = take recipient
     let issue = store.queue_issue_committed(take owner, p, ticket)
     QueueDelivery(
+        request,
         wake: take wake,
         to: take to,
         position: Numbered(take issue),

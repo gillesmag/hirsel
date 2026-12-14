@@ -1048,6 +1048,7 @@ fn test_zero_mutation_behind_latch(
     let first = CallWaiter(owner: who, origin: Wire(None))
     let held_worker = Worker(
         p: 0u64,
+        request: NO_REQUEST,
         digest: req_digest,
         version: v,
         outcome: Immediate(Returned(clone(reply_payload))),

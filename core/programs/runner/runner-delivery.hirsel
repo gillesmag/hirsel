@@ -281,16 +281,18 @@ fn append_front_receipts(
 
 fn call_answer(
     take waiter: CallWaiter,
+    request: u64,
     stream: Bytes,
     p: u64,
     take outcome: DeliveryOutcome,
     replayed: bool,
 ) -> CallAnswer {
-    call_answer_with_expiry(take waiter, stream, p, take outcome, replayed, None)
+    call_answer_with_expiry(take waiter, request, stream, p, take outcome, replayed, None)
 }
 
 fn call_answer_with_expiry(
     take waiter: CallWaiter,
+    request: u64,
     stream: Bytes,
     p: u64,
     take outcome: DeliveryOutcome,
@@ -304,12 +306,14 @@ fn call_answer_with_expiry(
             take credit,
         ) => CallAnswer(
             owner,
+            request,
             DeliveryRow(stream: clone(stream), p: p, outcome: take outcome, credit: take credit),
         ),
         Hooked(take item) => {
             let (take credit, _) = box.unbox(take item)
             CallAnswer(
                 owner,
+                request,
                 DeliveryRow(stream: clone(stream), p, outcome: take outcome, credit: take credit),
             )
         },

@@ -276,6 +276,7 @@ fn build_cross_run_requests(
                             refusal: take refusal,
                         ),
                     ) => Ordered(QueueRecipient(
+                        request: NO_REQUEST,
                         wake: None,
                         refusal: take refusal,
                         owner: store.queue_owner_placeholder(),
@@ -351,6 +352,7 @@ fn build_cross_run_requests(
                             refusal: take refusal,
                         ),
                     ) => Ordered(QueueRecipient(
+                        request: NO_REQUEST,
                         wake: None,
                         refusal: take refusal,
                         owner: store.queue_owner_placeholder(),

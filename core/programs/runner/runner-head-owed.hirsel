@@ -134,8 +134,7 @@ fn owe_to(mut owed: Owed, owner: u64, to: WirePort, take row: DeliveryRow) {
 
 fn owe_answer(mut owed: Owed, ports: HeadPorts, take answer: CallAnswer) {
     match take answer {
-        CallAnswer(owner, take row) => {
-            let request = reply_prof_id(row)
+        CallAnswer(owner, request, take row) => {
             let mut reason = prof.REASON_NONE
             let last = list.len(owed.spans)
             if last != 0u64 && owed.spans[last - 1u64].owner == owner {
@@ -147,20 +146,13 @@ fn owe_answer(mut owed: Owed, ports: HeadPorts, take answer: CallAnswer) {
             } else {
                 reason = prof.REASON_ABANDONED
             }
-            if let Some(id) = request {
-                prof.mark(
-                    prof.STAGE_REQUEST,
-                    prof.EDGE_END,
-                    prof.ENTITY_REQUEST,
-                    id,
-                    1u64,
-                    0u64,
-                    reason,
-                )
-            }
+            request_ended(request, reason)
         },
         RelayAnswer(take done) => list.push(mut owed.relay, take done),
-        OrderedAnswer(take done) => list.push(mut owed.queued, take done),
+        OrderedAnswer(take done) => {
+            request_ended(done.request, prof.REASON_NONE)
+            list.push(mut owed.queued, take done)
+        },
     }
 }
 
@@ -306,6 +298,7 @@ type QueueDecision: send =
     | RetireSend
 
 type QueueRecipient: send {
+    request: u64,
     wake: Option[WirePort],
     refusal: Option[Refusal],
     owner: store.QueueOwner,
@@ -322,6 +315,7 @@ type QueueRecipient: send {
 }
 
 type QueueDelivery: send {
+    request: u64,
     wake: Option[WirePort],
     to: Option[Sender[QueueStaged]],
     position: QueueOutputPosition,
@@ -340,6 +334,7 @@ fn queue_origin(
     let CreditParts(owner: take writer, head: take head, digest) = take parts
     let reply_max = writer.reply_max
     Ordered(QueueRecipient(
+        request: NO_REQUEST,
         wake: None,
         refusal: None,
         owner: take owner,
@@ -366,6 +361,7 @@ fn ordered_answer(take recipient: QueueRecipient, take outcome: DeliveryOutcome)
 
 fn ordered_queue_bytes(take recipient: QueueRecipient, take raw: Bytes) -> CallAnswer {
     let QueueRecipient(
+        request,
         wake: take wake,
         owner: take owner,
         local,
@@ -384,6 +380,7 @@ fn ordered_queue_bytes(take recipient: QueueRecipient, take raw: Bytes) -> CallA
         AwaitQueueDecision => QueueStatus(take owner, position),
     }
     OrderedAnswer(QueueDelivery(
+        request,
         wake: take wake,
         to: take to,
         position: take selected,
@@ -407,6 +404,7 @@ fn queue_publish_cross(mut queued: List[QueueDelivery], version: u64, mut cross:
             payload: take payload,
             credit: take credit,
             cross: take cross_meta,
+            ..,
         ) = take answer
         if let Some(meta) = cross_meta {
             push_cross_ordered(mut cross, meta, take position, take payload, version)
