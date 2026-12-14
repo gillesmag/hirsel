@@ -323,7 +323,7 @@ pub fn stage(
             &resolution,
             Some(&id),
             libraries,
-            true,
+            false,
         )
         .map_err(|error| {
             crate::package_audit::surface(error, &mut hirsel_guard::output::stderr().lock())

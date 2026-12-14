@@ -88,3 +88,113 @@ fn test_dependencies_are_scoped_to_test_files_and_the_test_lock() {
         assert!(err.contains("dependency `probe` is test-only"), "{err}");
     }
 }
+
+#[test]
+fn staging_a_toolchain_package_checks_only_production_sources_and_bindings() {
+    let law = PackageLaw::new();
+    let toolchain = |dir: &str, name: &str, fields: &str| {
+        law.write(
+            &format!("stage/{dir}/hirsel.hcfg"),
+            format!(
+                "pkg_v1.Package(name: {name:?}, version: \"1.0.0\", charge: ChargeV1, {fields})\n"
+            ),
+        );
+    };
+    toolchain(
+        "claim_rule",
+        "claim_rule",
+        r#"sources: [("claim_rule.hirsel", "claim_rule")], dependencies: [],"#,
+    );
+    law.write(
+        "stage/claim_rule/claim_rule.hirsel",
+        "pub fn rule() -> u64 { 1u64 }\n",
+    );
+    law.library(
+        "stage/helper",
+        "fixture.test/helper",
+        "1.0.0",
+        "pub fn probe() -> u64 { 7u64 }\n",
+        "",
+    );
+    toolchain(
+        "fleet_kernel",
+        "fleet_kernel",
+        r#"sources: [("kernel.hirsel", "kernel")],
+        dependencies: [
+            ("claim_rule", Path(package: "claim_rule", major: 1, path: "../claim_rule", authority: [])),
+            ("std", Toolchain(package: "std", major: 1, authority: [])),
+        ],
+        tests: Some(Tests(
+            sources: [("kernel_law.hirsel", "kernel")], root_limit: None, grants: [], runs: [],
+            dependencies: Some([
+                ("helper", Path(package: "fixture.test/helper", major: 1,
+                    path: "../helper", authority: [])),
+            ]),
+        )),"#,
+    );
+    law.write(
+        "stage/fleet_kernel/kernel.hirsel",
+        "pub fn rule() -> u64 { claim_rule.rule() }\n",
+    );
+    law.write(
+        "stage/fleet_kernel/kernel_law.hirsel",
+        "@test\nfn probe() -> Result[(), ()] { assert(helper.probe() == 7u64); Ok(()) }\n",
+    );
+    // The same libraries root tools/toolchain-dist/toolchain_programs.py stages.
+    let libraries = law.path("libraries");
+    std::fs::create_dir_all(libraries.join("programs")).unwrap();
+    for name in ["core", "std"] {
+        std::os::unix::fs::symlink(law.libraries.join(name), libraries.join(name)).unwrap();
+    }
+    for name in ["claim_rule", "fleet_kernel"] {
+        let staged = law.path(&format!("stage/{name}"));
+        std::os::unix::fs::symlink(staged, libraries.join("programs").join(name)).unwrap();
+    }
+    let package = law.path("stage/fleet_kernel");
+    let stage = || {
+        law.tool(&[
+            "--stage-toolchain-package",
+            package.to_str().unwrap(),
+            libraries.to_str().unwrap(),
+        ])
+    };
+    let manifest = package.join("hirsel.hcfg");
+    let original = std::fs::read(&manifest).unwrap();
+    law.write("stage/fleet_kernel/hirsel.hcfg", PackageLaw::pass(stage()));
+
+    PackageLaw::pass(law.run(&[
+        "pack",
+        "stage/fleet_kernel",
+        "--libraries",
+        libraries.to_str().unwrap(),
+        "--output",
+        "kernel.hpkg",
+    ]));
+    let bytes = std::fs::read(law.path("kernel.hpkg")).unwrap();
+    let archive =
+        hirsel_pkg::package_content::PackageArchive::decode_as(bytes.into(), true).unwrap();
+    let head = &archive.entries[&archive.head].content;
+    assert_eq!(
+        head.files.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["kernel.hirsel"]
+    );
+    assert_eq!(
+        head.bindings.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["claim_rule", "std"]
+    );
+    assert!(
+        archive
+            .entries
+            .values()
+            .all(|entry| entry.content.id.name != "fixture.test/helper")
+    );
+
+    std::fs::write(&manifest, original).unwrap();
+    law.write(
+        "stage/fleet_kernel/kernel.hirsel",
+        "pub fn rule() -> u64 { helper.probe() }\n",
+    );
+    let (status, out, err) = stage();
+    assert_ne!(status, Some(0), "{out}\n{err}");
+    assert!(err.contains("LANG-7"), "{err}");
+}
