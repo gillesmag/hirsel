@@ -36,11 +36,12 @@ interface Folded {
 // wait for a Complete. A success with no position is in every image that is current and not due
 // when its Fate publishes. Anything else applies over the image.
 function standing(intent: Folded, proof: Proof | undefined, current: boolean, blocked: boolean): Standing | undefined {
+  const through = proof?.get(intent.queue);
   if (intent.position !== undefined) {
-    const through = proof?.get(intent.queue);
     if (through === undefined) { if (intent.sent || intent.decided) return 'withheld'; }
     else if (through !== null && intent.position <= through) return;
   } else if (intent.decided && current) return;
+  else if (intent.sent && through === undefined) return 'withheld';
   return blocked ? 'withheld' : intent.decided ? 'decided' : 'open';
 }
 
@@ -213,7 +214,7 @@ export function signals(session: PreviewSession, {previews: registry = {}, onErr
       const known = previews.get(id), {phase} = intent;
       if (known) {
         if (phase.tag === 'Persisted' || phase.tag === 'Sent') known.position = phase.value;
-        known.sent ||= phase.tag === 'Sent';
+        known.sent ||= phase.tag === 'Sent' || phase.tag === 'Preparing';
         continue;
       }
       if (dropped.has(id)) continue;
@@ -224,7 +225,7 @@ export function signals(session: PreviewSession, {previews: registry = {}, onErr
       if (!preview) { dropped.add(id); continue; }
       const {args} = decoded!;
       previews.set(id, {id, project: projection => preview(args, projection, live), order: intent.order,
-        queue: intentKey(intent.queue), sent: phase.tag === 'Sent', decided: false,
+        queue: intentKey(intent.queue), sent: phase.tag === 'Sent' || phase.tag === 'Preparing', decided: false,
         ...((phase.tag === 'Persisted' || phase.tag === 'Sent') && {position: phase.value})});
     }
     for (const [id, preview] of previews) if (!preview.decided && !unsettled.has(id)) previews.delete(id);

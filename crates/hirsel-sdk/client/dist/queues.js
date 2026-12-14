@@ -739,7 +739,7 @@ export class Queues {
          * @type {IntentPhase}
          */
         const phase = !record.delivery && record.retained ? { tag: 'Retained', value: fateOutcome(record.retained) }
-            : p === undefined ? { tag: 'Queued' } : dispatched || record.sent ? { tag: 'Sent', value: p } : { tag: 'Persisted', value: p };
+            : p === undefined ? record.sent ? { tag: 'Preparing' } : { tag: 'Queued' } : dispatched || record.sent ? { tag: 'Sent', value: p } : { tag: 'Persisted', value: p };
         return { intent: intentBytes(record.intent), queue: intentBytes(record.queue), order: record.order, entry: record.want,
             arguments: record.args, phase };
     }
@@ -749,9 +749,8 @@ export class Queues {
      */
     dispatchedOne(item) {
         const noteSent = this.host.noteSent, { record } = item;
-        if (noteSent) {
-            if (record.position !== undefined)
-                noteSent(record.intent, record.position, item.call.pendingRow);
+        if (noteSent && record.position !== undefined) {
+            noteSent(record.intent, record.position, item.call.pendingRow);
             this.schedule(item);
             return;
         }
@@ -763,25 +762,23 @@ export class Queues {
      */
     dispatched(items, count = items.length) {
         const noteSent = this.host.noteSent;
-        if (noteSent) {
-            for (let i = 0; i < count; i++) {
-                const item = items[i], { record } = item;
-                if (record.position !== undefined)
-                    noteSent(record.intent, record.position, item.call.pendingRow);
-                this.schedule(item);
-            }
-            return;
-        }
         /**
          * @type {Array<{intent: bigint; phase: IntentPhase}>}
          */
         const updates = [];
         for (let i = 0; i < count; i++) {
-            const { record } = items[i];
-            if (record.position !== undefined)
+            const item = items[i], { record } = item;
+            if (record.position === undefined) {
+                if (record.sent)
+                    updates.push({ intent: record.intent, phase: { tag: 'Preparing' } });
+            }
+            else if (noteSent)
+                noteSent(record.intent, record.position, item.call.pendingRow);
+            else
                 updates.push({ intent: record.intent, phase: { tag: 'Sent', value: record.position } });
         }
-        this.host.reduce({ tag: 'IntentPhases', updates });
+        if (updates.length !== 0 || !noteSent)
+            this.host.reduce({ tag: 'IntentPhases', updates });
         for (let i = 0; i < count; i++)
             this.schedule(items[i]);
     }

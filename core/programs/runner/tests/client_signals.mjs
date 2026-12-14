@@ -210,6 +210,33 @@ export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,ba
       await settle();
       assert.equal(at(view),10,'a sent intent restored offline is withheld until an image proves its queue');
     },
+    async 'L-4j_restored_once_sent'() {
+      const once={identity:bytes(2),args_fp:3n,result_fp:4n,recovery:some({tag:'Unrecovered'})};
+      const query={...want,identity:bytes(3),recovery:{tag:'None'}};
+      const options={wants:[want,once,query],kinds:['transact','transact','query'],
+        stubs:[{key:'main/board',args:raw},{key:'main/once',args:raw},{key:'main/q',args:raw}]};
+      let sent=0;
+      const first=seeded(await setup(new Memory(),{...options,prepare:server=>{server.onLocal=()=>{sent++;};}}));await ready(first);
+      first.client.subscribe(query,bytes(1));await settle();
+      const written=new Promise(resolve=>{first.storage.onImage=resolve;});
+      first.server.emit(first.server.sockets[0],batch(1n,[complete(0,[row(0,1,10)])]));await written;
+      void first.client.call(once,bytes(0),x=>x).catch(()=>{});await settle();
+      assert.equal(sent,1);
+      await first.client.close();await settle();
+      const track=h=>{
+        const committed=h.client.subscribe(query,bytes(1));
+        return signals(h.client,{previews:{'main/once':(_,projection)=>bump(committed)(projection)},onError:error=>{throw error;}})
+          .track(committed,()=>{});
+      };
+      const offline=await setup(first.storage,{...options,prepare:server=>{server.welcome=false;}});
+      const parked=track(offline);await settle();
+      assert.equal(at(parked),10,'a sent Once restored offline is withheld until an image proves its queue');
+      await offline.client.close();await settle();
+      const h=await setup(first.storage,{...options,prepare:server=>{server.onClaim=()=>{};}});await ready(h);
+      const view=track(h);await settle();
+      h.server.emit(h.server.sockets.at(-1),batch(2n,[complete(0,[row(0,1,11)])]));await settle();
+      assert.equal(at(view),11,'a Complete before the queue is ready may hold the sent Once already');
+    },
     async 'L-D3a_queue_order'() {
       const {sub,call,server,emit,done}=await board();
       const first=call(projection=>projection.put(sub,0,bytes(1),row(0,1,11)));

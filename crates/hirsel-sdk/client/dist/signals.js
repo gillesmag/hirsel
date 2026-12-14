@@ -44,8 +44,8 @@ import { fatePositions } from './publication.js';
  * @returns {Standing | undefined}
  */
 function standing(intent, proof, current, blocked) {
+    const through = proof?.get(intent.queue);
     if (intent.position !== undefined) {
-        const through = proof?.get(intent.queue);
         if (through === undefined) {
             if (intent.sent || intent.decided)
                 return 'withheld';
@@ -55,6 +55,8 @@ function standing(intent, proof, current, blocked) {
     }
     else if (intent.decided && current)
         return;
+    else if (intent.sent && through === undefined)
+        return 'withheld';
     return blocked ? 'withheld' : intent.decided ? 'decided' : 'open';
 }
 const byOrder = (/**
@@ -320,7 +322,7 @@ export function signals(session, { previews: registry = {}, onError } = {}) {
             if (known) {
                 if (phase.tag === 'Persisted' || phase.tag === 'Sent')
                     known.position = phase.value;
-                known.sent ||= phase.tag === 'Sent';
+                known.sent ||= phase.tag === 'Sent' || phase.tag === 'Preparing';
                 continue;
             }
             if (dropped.has(id))
@@ -344,7 +346,7 @@ export function signals(session, { previews: registry = {}, onError } = {}) {
              */
             (decoded));
             previews.set(id, { id, project: projection => preview(args, projection, live), order: intent.order,
-                queue: intentKey(intent.queue), sent: phase.tag === 'Sent', decided: false,
+                queue: intentKey(intent.queue), sent: phase.tag === 'Sent' || phase.tag === 'Preparing', decided: false,
                 ...((phase.tag === 'Persisted' || phase.tag === 'Sent') && { position: phase.value }) });
         }
         for (const [id, preview] of previews)
