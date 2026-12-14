@@ -44,6 +44,9 @@ pub(super) fn try_run(
     compiler: hirsel_core_ids::CompilerIdentity,
     args: &[String],
 ) -> Result<Option<Outcome>, Box<dyn std::error::Error>> {
+    if let Some(request) = crate::app_bundle::image_request(args)? {
+        return super::run_compiler(compiler, request, None, false).map(Some);
+    }
     if let [command, left, right, stores @ ..] = args
         && command == "--compare-pack-stores"
     {

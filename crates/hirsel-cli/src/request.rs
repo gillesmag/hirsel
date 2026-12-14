@@ -66,7 +66,7 @@ fn run_compiler_request(
     let inspect_foreign = inspection
         .as_ref()
         .and_then(crate::inspect::Inspection::foreign_module);
-    let dir_rebind = rebind::read(&invocation.options)?;
+    let (dir_rebind, assets, ceiling) = rebind::read(&invocation.options)?;
     let test_repro = test_command::repro(&invocation);
     let positional = invocation.positional.map(PathBuf::from);
     let dir = positional.or_else(|| inspect_foreign.map(|_| PathBuf::from(".")));
@@ -524,9 +524,8 @@ fn run_compiler_request(
     if command == "image" && image.is_some() {
         return Err("image production takes sources, not an image".into());
     }
-    let mut manifest_runs = None;
-    let mut refusal_cases = Vec::new();
-    let mut package_owner = None;
+    let (mut manifest_runs, mut refusal_cases) = (None, Vec::new());
+    let (mut package_owner, mut manifest_entry) = (None, None);
     let mut request = if let Some(manifest) = manifest {
         CheckRequest {
             inputs: serde_json::from_slice(&dispatch::watch::read_input(&manifest)?)?,
@@ -552,7 +551,8 @@ fn run_compiler_request(
         package_owner = Some(app.package.package.clone());
         manifest_runs = app.tests.take();
         refusal_cases = std::mem::take(&mut app.refusal_cases);
-        rebind::program_grants(command, !dir_rebind.is_empty(), &mut app, &mut grants)?;
+        let rebinding = (!dir_rebind.is_empty(), ceiling.as_deref());
+        manifest_entry = rebind::program_grants(command, rebinding, &mut app, &mut grants)?;
         let program = native_command
             || installed.is_some()
             || inspection.is_some()
@@ -680,7 +680,7 @@ fn run_compiler_request(
     };
     let variant = (source_core, source_std, core_product.is_some());
     let recordable = output::is_recordable(
-        dir_rebind.is_empty(),
+        dir_rebind.is_empty() && assets.is_empty() && ceiling.is_none(),
         sizing_check.is_none(),
         command,
         archive.is_some() || pack_check || output_kind == OutputKind::Module,
@@ -803,9 +803,9 @@ fn run_compiler_request(
     }
     let rebound_run = rebind::run(
         command,
-        &dir_rebind,
+        (&dir_rebind, &assets),
         &product,
-        selected_entry.as_ref(),
+        (selected_entry.as_ref(), manifest_entry.as_ref()),
         prepared.as_mut(),
     )?;
     let grant_lines = command == "run" && !grants.foreign.is_empty();

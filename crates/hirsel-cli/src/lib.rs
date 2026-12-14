@@ -4,6 +4,8 @@
 #[macro_use]
 extern crate hirsel_cli_output;
 
+pub mod app_bundle;
+pub mod app_dev;
 mod cache_cli;
 pub mod call;
 pub mod cli_tools;

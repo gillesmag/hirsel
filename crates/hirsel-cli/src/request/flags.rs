@@ -193,7 +193,10 @@ impl CompilerFlags {
                 }
                 Opt::ListTests => flags.test_schedule.list = true,
                 Opt::TestOutputs(value) => flags.test_schedule.outputs = Some(PathBuf::from(value)),
-                Opt::LinkOnly | Opt::RebindDir(_) => {}
+                Opt::LinkOnly
+                | Opt::RebindDir(_)
+                | Opt::AppImageAsset(_)
+                | Opt::AppImageCeiling(_) => {}
                 Opt::CheckAgainst(_) => {}
                 Opt::ExplainTests => flags.test_explain = true,
                 Opt::TestSince(value) => flags.test_since = Some(value),
