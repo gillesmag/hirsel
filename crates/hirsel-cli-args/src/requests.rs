@@ -796,6 +796,8 @@ pub enum CompilerOption {
     NoCacheWrite,
     TestOutputs(String),
     RebindDir(String),
+    AppImageAsset(String),
+    AppImageCeiling(String),
     TestExact(String),
     TestJobs(String),
     TestTimeout(String),

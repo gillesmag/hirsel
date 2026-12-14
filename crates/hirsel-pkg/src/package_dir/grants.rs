@@ -35,6 +35,22 @@ impl Grants {
         }
     }
 
+    /// Bind the invocation's Exec grants over these: a profile an invocation binding names
+    /// leaves the binding that named it here, and a binding left naming no profile is dropped,
+    /// so every profile has exactly one binding and the invocation's wins.
+    pub fn bind_exec(&mut self, invocation: Vec<crate::exec_binding::ExecBinding>) {
+        let taken: BTreeSet<String> = invocation
+            .iter()
+            .flat_map(|b| b.request.names.iter().cloned())
+            .collect();
+        for binding in &mut self.exec {
+            binding.request.names.retain(|name| !taken.contains(name));
+        }
+        self.exec
+            .retain(|binding| !binding.request.names.is_empty());
+        self.exec.extend(invocation);
+    }
+
     fn unique_called(&self, parameter: &str) -> Result<(), String> {
         if self.hub_entries.contains_key(parameter)
             || self.delegated_places.contains_key(parameter)

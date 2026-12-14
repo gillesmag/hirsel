@@ -622,59 +622,6 @@ fn app_revalidate_before_effects() {
 }
 
 #[test]
-fn app_program_argument_binding() {
-    let p = Project::new();
-    let source = r#"pub fn compose() -> app.App {
-        let client = app.program("client", "cli")
-        let daemon = app.program("daemon", "other")
-        let ep = app.program_endpoint(daemon, "rpc", app.Stream)
-        app.new("demo", [
-            app.entry(client),
-            app.default(client),
-            app.local_program(daemon),
-            app.expose(ep),
-            app.program_argument(client, "endpoint", ep),
-        ])
-    }"#;
-    let dev = p.plan(source, Command::Dev).unwrap();
-    assert_eq!(dev.own.foreground.as_deref(), Some("client"));
-    assert_eq!(dev.own.providers, ["daemon"]);
-    assert_eq!(dev.connect.bindings.len(), 1);
-    assert_eq!(dev.connect.bindings[0].consumer, "client");
-    assert_eq!(dev.connect.bindings[0].slot, "endpoint");
-    assert_eq!(dev.connect.bindings[0].provider, "daemon");
-    assert_eq!(dev.connect.bindings[0].delivery, Kind::Argument);
-    assert_eq!(dev.connect.bindings[0].source, Binding::Session);
-
-    assert!(
-        p.plan(source, Command::Run)
-            .unwrap_err()
-            .message
-            .contains("missing binding")
-    );
-    assert!(
-        p.plan(&source.replace("app.expose(ep),", ""), Command::Dev)
-            .unwrap_err()
-            .message
-            .contains("missing or incompatible export")
-    );
-    let duplicate = source.replace(
-        r#"app.program_argument(client, "endpoint", ep),"#,
-        r#"app.program_argument(client, "endpoint", ep), app.program_argument(client, "endpoint", ep),"#,
-    );
-    let conflict = p.plan(&duplicate, Command::Dev).unwrap_err();
-    assert!(conflict.message.contains("conflicting destination"));
-    assert_eq!(conflict.sites.len(), 2);
-    assert_ne!(conflict.sites[0].start, conflict.sites[1].start);
-
-    let build = p.plan(source, Command::Build).unwrap();
-    assert_eq!(build.selected, ["client"]);
-    assert!(build.ship.input_digest.contains_key("client"));
-    assert!(!build.ship.input_digest.contains_key("daemon"));
-    assert!(build.release.roots.is_empty());
-}
-
-#[test]
 fn app_dev_carries_checked_classes_without_implicit_release() {
     let p = Project::new();
     let source = r#"pub fn compose() -> app.App {
@@ -984,6 +931,8 @@ fn app_class_ceiling_excludes_store_dir_and_effective_grants_bind_explicitly() {
     assert!(deploy.unresolved.is_empty(), "{:?}", deploy.unresolved);
 }
 
+#[path = "app/dev_selection.rs"]
+mod dev_selection;
 #[path = "app/edge_claim.rs"]
 mod edge_claim;
 #[path = "app/multi_place.rs"]

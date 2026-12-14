@@ -45,8 +45,12 @@ impl ExecBinding {
     }
 
     pub fn digest(&self) -> Result<[u8; 32], String> {
+        let load = || match &self.base {
+            PolicyBase::Workdir(dir) => self.request.load_from(dir),
+            PolicyBase::Cwd | PolicyBase::Installed => self.request.load(),
+        };
         self.policy
-            .map_or_else(|| self.request.load().map(|policy| policy.digest), Ok)
+            .map_or_else(|| load().map(|policy| policy.digest), Ok)
     }
 
     pub fn seal_policy(&mut self) -> Result<(), String> {

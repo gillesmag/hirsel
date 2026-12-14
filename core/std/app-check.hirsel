@@ -599,6 +599,25 @@ pub fn project(a: App, s: Selection) -> Projection {
             }
         }
     }
+    // A local program that exports nothing has no consumer to pull it into the selection,
+    // so the default dev selection starts it beside the entry it was declared with.
+    if cmd == Dev && list.is_empty(s.members) && !list.is_empty(entries) {
+        for i in 0 .. n {
+            let r = view rows[i]
+            if r.kind == LocalProgram && !list.contains(selected, r.key) {
+                let mut headless = true
+                for export_row in rows {
+                    if (export_row.kind == Export || export_row.kind == ProgramExport)
+                        && export_row.key == r.key {
+                        headless = false
+                    }
+                }
+                if headless {
+                    list.push(mut selected, string.from(r.key))
+                }
+            }
+        }
+    }
     let mut hosted_root = false
     for r in rows {
         if r.kind == Host {

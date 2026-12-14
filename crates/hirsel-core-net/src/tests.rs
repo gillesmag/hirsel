@@ -805,3 +805,38 @@ fn exec_installed_profiles_refuse_escapes_and_unbound_bytes() {
         "{refusal}"
     );
 }
+
+/// Launch "Child environments": a grant reads the four ready-channel names `hirsel dev`
+/// hands a development tool, and no grant reads any other toolchain, activation or loader
+/// name, even one it lists exactly.
+#[test]
+fn env_grants_read_the_dev_ready_names_and_no_other_reserved_name() {
+    let dev = [
+        "HIRSEL_DEV_READY",
+        "HIRSEL_DEV_SESSION",
+        "HIRSEL_DEV_GENERATION",
+        "HIRSEL_DEV_INPUT",
+    ];
+    let others = [
+        "HIRSEL_DEV_OTHER",
+        "HIRSEL_DEV_",
+        "HIRSEL_HOME",
+        "HIRSEL_NETWORK_SETTINGS",
+        "LISTEN_FDS",
+        "LD_PRELOAD",
+    ];
+    let exact = EnvPatterns::parse(&dev.join(",")).unwrap();
+    let prefix = EnvPatterns::parse("HIRSEL_DEV_*").unwrap();
+    let listed = EnvPatterns::parse(&others.join(",")).unwrap();
+    let toolchain = EnvPatterns::parse("HIRSEL_*,LISTEN_*").unwrap();
+    let unrelated = EnvPatterns::parse("APP_*").unwrap();
+    for name in dev {
+        assert!(exact.covers(name) && prefix.covers(name), "{name}");
+        assert!(!unrelated.covers(name), "{name}");
+    }
+    for name in others {
+        for grant in [&exact, &prefix, &listed, &toolchain] {
+            assert!(!grant.covers(name), "{name} under {}", grant.text());
+        }
+    }
+}

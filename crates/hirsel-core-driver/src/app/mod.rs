@@ -186,8 +186,15 @@ pub struct Release {
     pub packages: BTreeMap<String, String>,
 }
 
+/// The package sources a plan was discovered with, which its revalidation reads again.
 #[derive(Clone)]
-pub(super) struct StoredSources(pub(super) hirsel_pkg_registry::package_sources::PackageSources);
+pub struct StoredSources(pub(super) hirsel_pkg_registry::package_sources::PackageSources);
+
+impl StoredSources {
+    pub fn new(sources: hirsel_pkg_registry::package_sources::PackageSources) -> Self {
+        Self(sources)
+    }
+}
 
 impl std::fmt::Debug for StoredSources {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -219,11 +226,12 @@ pub struct CheckedPlan {
     pub root_limits: BTreeMap<String, u64>,
     pub unresolved: Vec<String>,
     #[serde(skip)]
-    pub(super) sources: StoredSources,
+    pub sources: StoredSources,
 }
 
 mod discovery;
 mod inventory;
+pub use inventory::grant_text;
 mod plan;
 pub use discovery::{Capture, Discovery, discover, discover_with_sources};
 mod eval;

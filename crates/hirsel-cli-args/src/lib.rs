@@ -182,6 +182,7 @@ commands! {
         [DevStream] Dev(DevOption), Tail: DevMember as Repeatable, DevPort as Once, Setting as Repeatable, SettingsFile as Once,
             HELP, SourceCore, SourceStd, Dir as Repeatable, Grant as Repeatable, Backend, Runtime, Libraries, Fresh,
             Store, Link, DevRecord, NoReload, PlatformHost, Json;
+        exits Finite [Interrupted] forwards;
     #[first_day]
     "deploy", "deploy [DIR|FILE] [--source ROOT | --recipe R] [--plan [--offline]] [--plan-out FILE] [--approve held|all|@FILE] [--wait[=DURATION]] [--request-id D]", "Submit a release to a pinned group, or propose its creation.";
         [Deploy] Deploy(DeployOption), One: HELP, Recipe as Once, SourceDir as Once, CodeStore as Once, Setting as Repeatable, Plan as Once, PlanOut as Once, DeployApprove as Once, Offline as Once, Wait as Once, RequestId as Once, Context as Once, GroupName as Once, Json as Once;
@@ -744,6 +745,8 @@ pub use values::{catalog_id, operation_id, store_request_id, wait_duration};
 
 #[cfg(test)]
 hirsel_guard::install!();
+#[cfg(test)]
+mod exits_tests;
 #[cfg(test)]
 mod tape_prune_tests;
 #[cfg(test)]

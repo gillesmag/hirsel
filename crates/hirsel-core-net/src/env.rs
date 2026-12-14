@@ -92,6 +92,15 @@ pub const TEST_SIM_SEED: &str = "HIRSEL_TEST_SIM_SEED";
 /// The replay record `hirsel test --property-corpus` hands a property through `Env`.
 pub const TEST_PROPERTY_CORPUS: &str = "HIRSEL_TEST_PROPERTY_CORPUS";
 
+/// The loopback address of the private channel `hirsel dev` hands a development tool.
+pub const DEV_READY: &str = "HIRSEL_DEV_READY";
+/// The dev session a development tool announces readiness to.
+pub const DEV_SESSION: &str = "HIRSEL_DEV_SESSION";
+/// The tool generation a development tool announces readiness for.
+pub const DEV_GENERATION: &str = "HIRSEL_DEV_GENERATION";
+/// The declared input or route a development tool serves.
+pub const DEV_INPUT: &str = "HIRSEL_DEV_INPUT";
+
 /// Whether `name` is one of the toolchain's own (a `HIRSEL_` or `LISTEN_` name), which a
 /// launcher sets for the one child it starts and never passes on from its own environment.
 pub fn toolchain_name(name: &str) -> bool {
@@ -99,10 +108,13 @@ pub fn toolchain_name(name: &str) -> bool {
 }
 
 /// Whether no `Env` grant reads `name` (launch.md "Child environments"): the toolchain's
-/// own names but the two `hirsel test` hands the program, and the loader's.
+/// own names but the two `hirsel test` and the four `hirsel dev` hand the program, and the
+/// loader's.
 fn reserved(name: &str) -> bool {
-    !matches!(name, TEST_SIM_SEED | TEST_PROPERTY_CORPUS)
-        && (toolchain_name(name) || LOADER_PREFIXES.iter().any(|p| name.starts_with(p)))
+    !matches!(
+        name,
+        TEST_SIM_SEED | TEST_PROPERTY_CORPUS | DEV_READY | DEV_SESSION | DEV_GENERATION | DEV_INPUT
+    ) && (toolchain_name(name) || LOADER_PREFIXES.iter().any(|p| name.starts_with(p)))
 }
 
 /// Exact name admitted from an embedding host, including during tests.

@@ -154,7 +154,15 @@ pub fn path_rule(path: &str, suffix: &str) -> Result<(), String> {
 }
 
 pub struct ProgramGrants {
-    grants: Grants,
+    declared: Vec<cfg::Grant>,
+}
+
+impl ProgramGrants {
+    /// The manifest's `program.grants`, refused here if they do not decode.
+    pub fn new(declared: Vec<cfg::Grant>) -> Result<Self, String> {
+        grants::decode(declared.iter().cloned())?;
+        Ok(Self { declared })
+    }
 }
 
 fn manifest_base_dir(manifest_path: &Path) -> io::Result<Option<PathBuf>> {
@@ -622,6 +630,11 @@ impl PackageDir {
         }
     }
 
+    pub fn narrow_program_grants(&mut self, keep: impl FnMut(&cfg::Grant) -> bool) {
+        if let Some(program) = &mut self.program {
+            program.declared.retain(keep);
+        }
+    }
     pub fn program_grants(&mut self, command: &str, grants: &mut Grants) -> Result<(), String> {
         if !matches!(command, "build" | "run") {
             return Ok(());
@@ -641,9 +654,21 @@ impl PackageDir {
                     .into(),
             );
         }
-        let mut manifest = program.grants;
+        let mut manifest = grants::decode(program.declared)?;
+        // A run reads the package's own Exec policies from its directory, wherever it is
+        // invoked; a built image keeps the launch-relative base it is installed with.
+        if command == "run"
+            && let Some(dir) = &self.manifest
+        {
+            let dir = std::path::absolute(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            for binding in &mut manifest.exec {
+                if binding.base == crate::exec_binding::PolicyBase::Cwd {
+                    binding.base = crate::exec_binding::PolicyBase::Workdir(dir.clone());
+                }
+            }
+        }
         manifest.foreign.append(&mut grants.foreign);
-        manifest.exec.append(&mut grants.exec);
+        manifest.bind_exec(std::mem::take(&mut grants.exec));
         *grants = manifest;
         Ok(())
     }
@@ -810,13 +835,9 @@ impl ResolvedDirectory<'_> {
         let program = selected_member
             .and_then(|member| {
                 let grants = member.package.program.as_ref()?.grants.as_ref()?;
-                Some(
-                    grants::decode(grants.iter().cloned())
-                        .map_err(|e| {
-                            io::Error::other(format!("{}: {e}", member.manifest_path.display()))
-                        })
-                        .map(|grants| ProgramGrants { grants }),
-                )
+                Some(ProgramGrants::new(grants.clone()).map_err(|e| {
+                    io::Error::other(format!("{}: {e}", member.manifest_path.display()))
+                }))
             })
             .transpose()?;
         Ok(PackageDir {

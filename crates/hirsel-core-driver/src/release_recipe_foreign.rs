@@ -454,14 +454,9 @@ fn bindings(
         let mut policy = None;
         let values = match kind {
             GrantKind::Exec => match options.exec_grants.get(index) {
-                // A recipe's group starts in its content store or Place directory, which
-                // is no installation (launch.md "Installed directories").
-                Some(grant) if grant.base == hirsel_pkg::exec_binding::PolicyBase::Installed => {
-                    return Err(NativeStop::Entry(format!(
-                        "{}: a release recipe's group has no installation",
-                        grant.grant()
-                    )));
-                }
+                // The recipe seals the policy without its base: the image this build
+                // assembles takes the configured base (an installed binding reads beneath
+                // its installation root), and a group the launcher starts has none.
                 Some(grant) => {
                     policy = Some(ContentHash(grant.digest().map_err(NativeStop::Entry)?));
                     std::iter::once(grant.request.file.clone())

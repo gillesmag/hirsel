@@ -151,6 +151,58 @@ pub fn grant_units(recipe: &Recipe) -> BTreeSet<String> {
     units
 }
 
+/// Drop the package grants that no parameter of an entry other than the package's own asks
+/// for: each capability kind the entry never names, and each named grant whose parameter it
+/// lacks. Exec and Foreign grants, which the invocation may add, are kept for
+/// `refuse_unmatched_grants`, as are directory and Loader grants while the entry takes any.
+pub fn keep_entry_grants(parameters: &[EntryParameter], options: &mut NativeOptions) {
+    let mut counts = [0usize; GRANT_NAMES.len()];
+    for tag in parameters
+        .iter()
+        .filter_map(|p| hirsel_pkg::grant::kind_of_type(&p.ty))
+    {
+        counts[usize::from(tag)] += 1;
+    }
+    let named = |name: &str, ty: &str| parameters.iter().any(|p| p.name == name && p.ty == ty);
+    for (tag, count) in counts.iter().enumerate() {
+        if *count == 0 {
+            options.grant_mask &= !(1 << tag);
+        }
+    }
+    let none = |kind: GrantKind| counts[kind as usize] == 0;
+    if none(GrantKind::Dir) {
+        options.directories.clear();
+    }
+    if none(GrantKind::Loader) {
+        options.loader_pools.clear();
+    }
+    if none(GrantKind::Net) {
+        options.net_rules.clear();
+        options.unix_roots.clear();
+    }
+    if none(GrantKind::Env) {
+        options.env_patterns = None;
+    }
+    if none(GrantKind::Cores) {
+        options.cores = None;
+    }
+    options
+        .hub_entries
+        .retain(|name, _| named(name, "core@1/places/Hub"));
+    options
+        .delegated_places
+        .retain(|name, _| named(name, "core@1/places/Places"));
+    options
+        .child_calls
+        .retain(|slot, _| named(slot, "core@1/places/ChildCall"));
+    options
+        .secret_grants
+        .retain(|grant| named(grant.parameter(), "core@1/core/Secret"));
+    options
+        .cred_grants
+        .retain(|grant| named(grant.parameter(), "core@1/core/Cred"));
+}
+
 /// CAP-4: a grant with no matching parameter of the entry.
 pub(crate) fn refuse_unmatched_grants(
     entry: &str,

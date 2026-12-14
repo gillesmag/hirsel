@@ -273,3 +273,51 @@ fn suite_grant_deltas_expand_loopback_after_applying_typed_changes() {
     assert_eq!(removed.directories, ["fixtures"]);
     assert_eq!(runs.package.grants.net_rules, expected.rules);
 }
+
+#[test]
+fn run_reads_manifest_exec_policy_from_the_package_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("profiles.hcfg"),
+        format!(
+            r#"exec_v1.Policy(install: None, profiles: [("index", Profile(image: "/usr/bin/indexer", sha256: "{}", argv0: "indexer", args: [[]], env: [], dirs: [("work", "/tmp")]))])"#,
+            "0".repeat(64)
+        ),
+    )
+    .unwrap();
+    // The invocation's working directory is elsewhere; only the package holds the policy.
+    assert!(!Path::new("profiles.hcfg").exists());
+    let bound = |command: &str, invocation: &[&str]| {
+        let mut app = PackageDir::convention(dir.path()).unwrap();
+        app.manifest = Some(dir.path().to_owned());
+        app.program = Some(
+            ProgramGrants::new(vec![cfg::Grant::Exec {
+                policy: "profiles.hcfg".into(),
+                profiles: vec!["index".into()],
+            }])
+            .unwrap(),
+        );
+        let mut grants = Grants::default();
+        for grant in invocation {
+            grants.grant(grant).unwrap();
+        }
+        app.program_grants(command, &mut grants).unwrap();
+        grants.exec
+    };
+    let run = bound("run", &[]);
+    assert_eq!(
+        run[0].base,
+        crate::exec_binding::PolicyBase::Workdir(dir.path().to_owned())
+    );
+    assert!(run[0].digest().is_ok(), "{:?}", run[0].digest());
+    // A built image keeps the launch-relative base, and an invocation binding stays the
+    // invoker's own.
+    assert_eq!(
+        bound("build", &[])[0].base,
+        crate::exec_binding::PolicyBase::Cwd
+    );
+    let replaced = bound("run", &["Exec=other.hcfg index"]);
+    assert_eq!(replaced.len(), 1);
+    assert_eq!(replaced[0].base, crate::exec_binding::PolicyBase::Cwd);
+    assert_eq!(replaced[0].request.file, "other.hcfg");
+}

@@ -28,6 +28,27 @@ pub(super) fn identity(domain: &str, value: &impl serde::Serialize) -> String {
     .to_string()
 }
 
+/// A manifest grant as `requested_grants` and an `app.grants` ceiling spell it.
+pub fn grant_text(g: &Grant) -> String {
+    match g {
+        Grant::Secret {
+            parameter,
+            source,
+            policy,
+        } => {
+            let name = match source {
+                cfg::Binding::Sealed(name) => name.as_str(),
+                _ => "[redacted]",
+            };
+            format!("Secret {parameter} {name} {policy}")
+        }
+        Grant::Cred {
+            parameter, policy, ..
+        } => format!("Cred {parameter} {policy}"),
+        other => format!("{other:?}"),
+    }
+}
+
 pub(super) struct Package {
     pub id: String,
     pub entries: BTreeMap<String, Vec<(String, String)>>,
@@ -37,28 +58,8 @@ pub(super) struct Package {
 }
 
 impl Package {
-    fn format_grant(g: &Grant) -> String {
-        match g {
-            Grant::Secret {
-                parameter,
-                source,
-                policy,
-            } => {
-                let name = match source {
-                    cfg::Binding::Sealed(name) => name.as_str(),
-                    _ => "[redacted]",
-                };
-                format!("Secret {parameter} {name} {policy}")
-            }
-            Grant::Cred {
-                parameter, policy, ..
-            } => format!("Cred {parameter} {policy}"),
-            other => format!("{other:?}"),
-        }
-    }
-
     pub fn requested(&self) -> Vec<String> {
-        self.grants.iter().map(Self::format_grant).collect()
+        self.grants.iter().map(grant_text).collect()
     }
 
     /// Exclude the identity-bound Store `Dir` slot from class ceilings while keeping
@@ -74,7 +75,7 @@ impl Package {
                 }
                 true
             })
-            .map(Self::format_grant)
+            .map(grant_text)
             .collect()
     }
     pub fn check(&self, r: &Fact, function: &str) -> Result<(), String> {
@@ -379,7 +380,9 @@ fn asset_path_rule(path: &str) -> Result<(), String> {
         if component.is_empty() || component.len() > 255 {
             return Err("component over 255 bytes".into());
         }
-        let mut bytes = component.bytes();
+        // A served tree keeps dotfiles such as `.well-known`; only `.` and `..` are refused.
+        let name = component.strip_prefix('.').unwrap_or(component);
+        let mut bytes = name.bytes();
         let first = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'+';
         if !bytes.next().is_some_and(first) || !bytes.all(|b| first(b) || b".-".contains(&b)) {
             return Err(format!("bad component {component:?}"));

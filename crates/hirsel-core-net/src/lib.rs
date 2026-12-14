@@ -16,8 +16,8 @@ pub mod pq_exchange;
 pub mod tcp_options;
 pub mod udp;
 pub use env::{
-    EnvPatterns, EnvSnapshot, ReservedEnv, ReservedEnvRefusal, TEST_PROPERTY_CORPUS, TEST_SIM_SEED,
-    toolchain_name,
+    DEV_GENERATION, DEV_INPUT, DEV_READY, DEV_SESSION, EnvPatterns, EnvSnapshot, ReservedEnv,
+    ReservedEnvRefusal, TEST_PROPERTY_CORPUS, TEST_SIM_SEED, toolchain_name,
 };
 pub use hirsel_resolver as resolver;
 pub use hirsel_resolver::{Name, Pattern, ResolveRule, StsSource, pool};

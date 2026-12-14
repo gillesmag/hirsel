@@ -461,6 +461,16 @@ impl Evaluator {
 
 impl CheckedPlan {
     fn desired_digest(&self) -> String {
+        hirsel_core_ids::ContentHash::of_parts(
+            "hirsel.app.desired.v1",
+            [self.desired_bytes().as_slice()],
+        )
+        .to_string()
+    }
+
+    /// The canonical desired-state bytes a host registration carries. Their identity under
+    /// `hirsel.app.desired.v1` is `desired_state_digest`. Workspace paths never enter them.
+    pub fn desired_bytes(&self) -> Vec<u8> {
         let hosted_files = self
             .ship
             .files
@@ -472,10 +482,8 @@ impl CheckedPlan {
             .iter()
             .filter(|(k, _)| self.release.packages.contains_key(*k))
             .collect::<BTreeMap<_, _>>();
-        identity(
-            "hirsel.app.desired.v1",
-            &(&self.key, &self.release, hosted_files, hosted_grants),
-        )
+        serde_json::to_vec(&(&self.key, &self.release, hosted_files, hosted_grants))
+            .expect("serializable app facts")
     }
 
     /// Populate effective grants only from verified operator settings/attestation,
