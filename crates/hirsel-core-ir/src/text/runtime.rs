@@ -319,6 +319,10 @@ pub(super) fn telemetry(name: &str) -> Option<RtOp> {
         "telemetry_add" => RtOp::TelemetryAdd,
         "telemetry_drain" => RtOp::TelemetryDrain,
         "telemetry_cell" => RtOp::TelemetryCell,
+        "prof_mark" => RtOp::ProfMark,
+        "prof_link" => RtOp::ProfLink,
+        "prof_unit_state" => RtOp::ProfUnitState,
+        "prof_count" => RtOp::ProfCount,
         _ => return None,
     })
 }
@@ -539,6 +543,10 @@ pub fn rt(op: RtOp) -> String {
         RtOp::TelemetryAdd => "rt.telemetry_add".into(),
         RtOp::TelemetryDrain => "rt.telemetry_drain".into(),
         RtOp::TelemetryCell => "rt.telemetry_cell".into(),
+        RtOp::ProfMark => "rt.prof_mark".into(),
+        RtOp::ProfLink => "rt.prof_link".into(),
+        RtOp::ProfUnitState => "rt.prof_unit_state".into(),
+        RtOp::ProfCount => "rt.prof_count".into(),
         RtOp::Mldsa65Verify => "rt.mldsa65_verify".into(),
         RtOp::Argon2id => "rt.argon2id".into(),
         RtOp::FailCauses => "rt.fail_causes".into(),

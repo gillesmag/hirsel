@@ -231,6 +231,10 @@ fn check(module: &Module, budget: &Debit<'_>, checks: Checks) -> Result<(), Erro
                             | RtOp::TelemetryAdd
                             | RtOp::TelemetryDrain
                             | RtOp::TelemetryCell
+                            | RtOp::ProfMark
+                            | RtOp::ProfLink
+                            | RtOp::ProfUnitState
+                            | RtOp::ProfCount
                             | RtOp::Sha1Blocks
                             | RtOp::Sha1Compress
                             | RtOp::Sha256Blocks

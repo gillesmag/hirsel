@@ -531,6 +531,9 @@ intervals, so overlapping intervals of one stage count once, with their
 count, summed width and bytes. `stage_limit` ranks the stages by busy time
 and gives occupancy over `join_window_ns`, cost per item (busy time divided
 by width) and cost per interval. A sync of width 40 adds its time once.
+`stage_duration` summarizes each `(stage, entity_kind)` pair's closed
+interval durations (`min_ns`, nearest-rank `p50_ns`/`p95_ns`/`p99_ns`,
+`max_ns`, `total_ns`), per-item vs per-interval cost and `boundary_intervals`.
 
 `request_stage_span` splits each closed `request` interval among the closed
 intervals of the request, its members and the transitive containers of
@@ -561,15 +564,27 @@ queued, `running` from when a worker enters it,
 stack was given back, `wake` otherwise) and ends the last slice when it is
 done. The Unit ID is its pool key; a task's `unit_id` is its scheduler.
 `unit_state_breakdown` sums each state and cause and reports `pending_ns`,
-the time spent with eligible work pending. `counter_rate` gives each counter
-per second of the join window and per completed request.
+the time spent with eligible work pending. `unit_state_summary` pivots each
+Unit's non-overlapping closed slice totals (`running_ns`, `runnable_ns`,
+`blocked_ns`, `idle_ns`, `pending_ns`, `blocked_pending_ns`) and `open_slices`.
+`counter_rate` gives each counter per second of the join window and per
+completed request.
 
 A writer that drops records keeps a gap per cause: `lost` when both chunks
 await the drain and `omitted` when a record exceeds a chunk. It stores the
 gap as a Gap record ahead of its next stored record, or at retirement when
 there is room. `runtime_gap` holds those rows. `loss_ledger` lists located
-gaps, interval boundaries, open Unit slices and, as `unlocated`, footer
-drops no Gap record located. Chunks never overwrite stored records.
+gaps, interval boundaries, open Unit slices, `unlocated` footer drops and
+`truncated` streams (missing `END`). Chunks never overwrite stored records.
+Any non-empty `loss_ledger` degrades `quality.verdict` with explicit
+warnings and surfaces in `prof summary`, `prof stages`, `prof units` and
+`prof losses`.
+
+Hirsel code can emit join records through `core.prof::{mark, link,
+unit_state, count}` (`hirsel_core_prof_mark`, `hirsel_core_prof_link`,
+`hirsel_core_prof_unit_state`, `hirsel_core_prof_count`). Each call is
+`noalloc`, takes no step, and compiles to an empty no-op in the default
+runtime archive.
 
 ## Tape replay
 

@@ -170,6 +170,10 @@ impl Node {
             | RtOp::LifecycleSession
             | RtOp::StartupScratch
             | RtOp::CtBarrier
+            | RtOp::ProfMark
+            | RtOp::ProfLink
+            | RtOp::ProfUnitState
+            | RtOp::ProfCount
             | RtOp::TryAesRound
             | RtOp::TryClmul
             | RtOp::Crc32

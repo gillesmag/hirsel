@@ -454,6 +454,51 @@ SELECT stage, busy_ns, intervals, items, bytes,
        row_number() OVER (ORDER BY busy_ns DESC, stage) AS rank
 FROM stage_busy WHERE stage <> 'request';
 
+CREATE VIEW stage_duration AS
+WITH keys AS (
+    SELECT DISTINCT stage, entity_kind FROM stage_interval
+),
+closed AS (
+    SELECT stage, entity_kind, duration_ns, width, bytes,
+           row_number() OVER (PARTITION BY stage, entity_kind ORDER BY duration_ns, id) AS rank,
+           count(*) OVER (PARTITION BY stage, entity_kind) AS n
+    FROM stage_interval
+    WHERE boundary IS NULL
+),
+stats AS (
+    SELECT stage, entity_kind,
+           count(*) AS intervals,
+           sum(width) AS items,
+           sum(bytes) AS bytes,
+           sum(duration_ns) AS total_ns,
+           min(duration_ns) AS min_ns,
+           max(CASE WHEN rank = (50 * n + 99) / 100 THEN duration_ns END) AS p50_ns,
+           max(CASE WHEN rank = (95 * n + 99) / 100 THEN duration_ns END) AS p95_ns,
+           max(CASE WHEN rank = (99 * n + 99) / 100 THEN duration_ns END) AS p99_ns,
+           max(duration_ns) AS max_ns,
+           sum(duration_ns) * 1.0 / nullif(sum(width), 0) AS per_item_ns,
+           sum(duration_ns) * 1.0 / count(*) AS per_interval_ns
+    FROM closed
+    GROUP BY stage, entity_kind
+),
+boundaries AS (
+    SELECT stage, entity_kind, count(*) AS boundary_intervals
+    FROM stage_interval
+    WHERE boundary IS NOT NULL
+    GROUP BY stage, entity_kind
+)
+SELECT k.stage, k.entity_kind,
+       coalesce(s.intervals, 0) AS intervals,
+       coalesce(s.items, 0) AS items,
+       coalesce(s.bytes, 0) AS bytes,
+       coalesce(s.total_ns, 0) AS total_ns,
+       s.min_ns, s.p50_ns, s.p95_ns, s.p99_ns, s.max_ns,
+       s.per_item_ns, s.per_interval_ns,
+       coalesce(b.boundary_intervals, 0) AS boundary_intervals
+FROM keys k
+LEFT JOIN stats s ON s.stage = k.stage AND s.entity_kind = k.entity_kind
+LEFT JOIN boundaries b ON b.stage = k.stage AND b.entity_kind = k.entity_kind;
+
 CREATE VIEW request_latency AS
 SELECT entity_id AS request_id, start_ns, end_ns, duration_ns,
        row_number() OVER (ORDER BY duration_ns, entity_id) AS rank,
@@ -481,6 +526,19 @@ SELECT unit_id, state, cause, count(*) AS slices, sum(duration_ns) AS ns,
        sum(end_ns IS NULL) AS open_slices
 FROM unit_state_slice GROUP BY unit_id, state, cause;
 
+CREATE VIEW unit_state_summary AS
+SELECT unit_id,
+       count(*) AS slices,
+       coalesce(sum(duration_ns), 0) AS total_ns,
+       coalesce(sum(CASE WHEN state = 'running' THEN duration_ns ELSE 0 END), 0) AS running_ns,
+       coalesce(sum(CASE WHEN state = 'runnable' THEN duration_ns ELSE 0 END), 0) AS runnable_ns,
+       coalesce(sum(CASE WHEN state = 'blocked' THEN duration_ns ELSE 0 END), 0) AS blocked_ns,
+       coalesce(sum(CASE WHEN state = 'idle' THEN duration_ns ELSE 0 END), 0) AS idle_ns,
+       coalesce(sum(CASE WHEN pending > 0 THEN duration_ns ELSE 0 END), 0) AS pending_ns,
+       coalesce(sum(CASE WHEN state = 'blocked' AND pending > 0 THEN duration_ns ELSE 0 END), 0) AS blocked_pending_ns,
+       sum(end_ns IS NULL) AS open_slices
+FROM unit_state_slice GROUP BY unit_id;
+
 CREATE VIEW counter_rate AS
 SELECT counter, sum(value) AS total,
        sum(value) * 1e9 / nullif((SELECT value FROM run_meta WHERE key = 'join_window_ns'), 0) AS per_s,
@@ -507,4 +565,7 @@ SELECT 'footer', 'unlocated', NULL,
        (SELECT coalesce(sum(lost), 0) FROM runtime_loss_footer)
          - (SELECT coalesce(sum(count), 0) FROM runtime_gap), NULL, NULL
 WHERE (SELECT coalesce(sum(lost), 0) FROM runtime_loss_footer)
-         > (SELECT coalesce(sum(count), 0) FROM runtime_gap);
+         > (SELECT coalesce(sum(count), 0) FROM runtime_gap)
+UNION ALL
+SELECT 'stream', 'truncated', NULL, 1, NULL, NULL
+WHERE coalesce((SELECT value FROM run_meta WHERE key = 'runtime_trace_complete'), 1) = 0;

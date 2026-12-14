@@ -406,6 +406,9 @@ pub(crate) fn query(invocation: Request<ProfileQueryOption>) -> Result<()> {
         },
         "prof annotate" => Query::Annotate { target: operand()? },
         "prof peak-mem" => Query::PeakMem,
+        "prof stages" => Query::Stages,
+        "prof units" => Query::Units,
+        "prof losses" => Query::Losses,
         "prof callers" => Query::Callers {
             target: operand()?,
             depth,
@@ -455,4 +458,35 @@ pub(crate) fn export(invocation: Request<ProfileExportOption>) -> Result<()> {
         input: input.into(),
         out: out.into(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use hirsel_cli_args::{Action, Invocation, ProfileQueryOption, parse};
+
+    #[test]
+    fn prof_v7_query_subcommands_parse_limit_and_json() {
+        for subcommand in ["stages", "units", "losses"] {
+            let args = vec![
+                "prof".to_owned(),
+                subcommand.to_owned(),
+                "run.hprof".to_owned(),
+                "--limit".to_owned(),
+                "42".to_owned(),
+                "--json".to_owned(),
+            ];
+            let Action::Invoke(Invocation::ProfileQuery(req)) =
+                parse(args).expect("parse prof subcommand")
+            else {
+                panic!("expected ProfileQuery for prof {subcommand}");
+            };
+            assert_eq!(req.command.name, format!("prof {subcommand}"));
+            assert_eq!(req.positional.as_deref(), Some("run.hprof"));
+            assert!(req.options.contains(&ProfileQueryOption::Json));
+            assert!(
+                req.options
+                    .contains(&ProfileQueryOption::ProfRows("42".to_owned()))
+            );
+        }
+    }
 }

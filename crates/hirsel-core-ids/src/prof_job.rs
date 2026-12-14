@@ -89,6 +89,9 @@ pub enum Query {
     Tail,
     Schema,
     PeakMem,
+    Stages,
+    Units,
+    Losses,
     Top {
         by: By,
         event: Option<String>,

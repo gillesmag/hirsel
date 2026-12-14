@@ -202,6 +202,10 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::TelemetryAdd
         | RtOp::TelemetryDrain
         | RtOp::TelemetryCell
+        | RtOp::ProfMark
+        | RtOp::ProfLink
+        | RtOp::ProfUnitState
+        | RtOp::ProfCount
         | RtOp::DescribeEmit
         | RtOp::Flow(_)
         | RtOp::FrontSession

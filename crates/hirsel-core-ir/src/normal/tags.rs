@@ -626,6 +626,10 @@ tags!(RtOp {
     188 => SpawnUnitOn { x, r },
     189 => GuestExit,
     190 => GuestTrap,
+    191 => ProfMark,
+    192 => ProfLink,
+    193 => ProfUnitState,
+    194 => ProfCount,
 });
 
 tags!(Wait {

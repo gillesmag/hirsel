@@ -33,6 +33,10 @@ pub(super) fn neutral_runtime(op: RtOp) -> bool {
             | RtOp::TelemetryAdd
             | RtOp::TelemetryDrain
             | RtOp::TelemetryCell
+            | RtOp::ProfMark
+            | RtOp::ProfLink
+            | RtOp::ProfUnitState
+            | RtOp::ProfCount
             | RtOp::Mldsa65Verify
             | RtOp::CauseNext
             | RtOp::CauseValue

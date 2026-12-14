@@ -84,6 +84,8 @@ fn builtin_arity(module: &str, name: &str) -> Option<(usize, usize)> {
         ("telemetry", "dim") => (1, 1),
         ("telemetry", "drain") => (1, 4),
         ("telemetry", "cell") => (0, 4),
+        ("prof", "mark") => (0, 7),
+        ("prof", "link" | "unit_state" | "count") => (0, 4),
         ("sha1", "blocks") | ("sha1" | "sha256" | "sha512", "block") => (0, 2),
         ("sha256" | "sha512", "blocks") | ("sha1" | "sha256" | "sha512", "compress") => (0, 4),
         ("argon2", "pooled_id") => (0, 7),
@@ -319,6 +321,21 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 "dim" => Some(self.key_operation(key_glue::KeyOp::Dim, types[0], vals, n)),
                 _ => Some(self.telemetry(f, name, types, vals, n)?),
             };
+        }
+        if module == ["prof"] {
+            let op = match name {
+                "mark" => RtOp::ProfMark,
+                "link" => RtOp::ProfLink,
+                "unit_state" => RtOp::ProfUnitState,
+                "count" => RtOp::ProfCount,
+                _ => return None,
+            };
+            let args: Vec<_> = vals
+                .iter()
+                .map(|v| (*v).map(Arg::Value))
+                .collect::<Option<_>>()?;
+            self.runtime_row(op, &args, n)?;
+            return Some(None);
         }
         if module == ["sha1"] && name == "blocks" {
             return Some(self.sha1_blocks(vals[0]?, vals[1]?, n));

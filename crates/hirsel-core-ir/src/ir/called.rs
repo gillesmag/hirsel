@@ -142,6 +142,10 @@ fn no_callback(op: RtOp) -> bool {
             | TelemetryAdd
             | TelemetryDrain
             | TelemetryCell
+            | ProfMark
+            | ProfLink
+            | ProfUnitState
+            | ProfCount
             | FailCauses
             | GuestExit
             | GuestTrap

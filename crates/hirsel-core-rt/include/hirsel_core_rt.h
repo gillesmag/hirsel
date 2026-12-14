@@ -143,6 +143,19 @@ void hirsel_core_telemetry_add(uint32_t cell, uint64_t n);
 uint64_t hirsel_core_telemetry_drain(uint64_t region, uint64_t sink, uint8_t *data, uint64_t cap);
 uint64_t hirsel_core_telemetry_cell(uint64_t region, uint64_t sink, uint64_t cell);
 
+/* Passive profiling join markers (HIRSOBS4 kinds 24-27). Empty no-ops in the
+   default runtime archive; emit bounded-ID records when the profiling runtime
+   archive is linked and capture is active. */
+void hirsel_core_prof_mark(uint64_t stage, uint64_t edge, uint64_t entity_kind,
+                           uint64_t entity_id, uint64_t width, uint64_t bytes,
+                           uint64_t reason);
+void hirsel_core_prof_link(uint64_t member_kind, uint64_t member_id,
+                           uint64_t container_kind, uint64_t container_id);
+void hirsel_core_prof_unit_state(uint64_t unit, uint64_t state, uint64_t cause,
+                                 uint64_t pending);
+void hirsel_core_prof_count(uint64_t counter, uint64_t entity_kind,
+                            uint64_t entity_id, uint64_t value);
+
 /* Signature verification. Returns 1 for a valid signature, 0 otherwise.
    Empty ranges are never read. No context or failure status. */
 uint64_t hirsel_core_mldsa65_verify(const uint8_t *key, uint64_t key_len,

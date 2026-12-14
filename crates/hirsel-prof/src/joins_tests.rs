@@ -606,3 +606,224 @@ fn join_records_refuse_codes_outside_their_vocabulary() {
         assert_eq!(error.as_deref(), Some(message));
     }
 }
+
+fn finish_profile(path: &std::path::Path, stream: Stream) {
+    let raw = path.with_extension("observations");
+    std::fs::write(&raw, stream.finish()).unwrap();
+    let writer = ProfileWriter::create(path).unwrap();
+    Observation::read(&raw)
+        .unwrap()
+        .store(writer.connection())
+        .unwrap();
+    writer
+        .finish(&crate::RunMeta {
+            capture_mode: "run",
+            target: "x86_64-unknown-linux-gnu",
+            cmdline: "[\"fixture\"]",
+            build_id: "",
+            image_digest: "",
+            symbol_tier: "offsets_only",
+            clock: "CLOCK_MONOTONIC",
+            primary_event: "cycles",
+            primary_unit: "cycles",
+            freq_hz: 997,
+            fallback_reason: "",
+            start_ns: 0,
+            duration_ns: 1_000,
+            samples_lost: 0,
+        })
+        .unwrap();
+}
+
+#[test]
+fn stage_duration_unit_summary_and_cli_queries_expose_v7_views_and_gaps() {
+    let mut s = Stream::new(4 * MARK_BYTES);
+    for id in 1..=2 {
+        interval(&mut s, (1, 1), (id * 10, 200), Stage::Request, request(id));
+        link(&mut s, id * 10, request(id), (Entity::Group, 5));
+    }
+    s.drain();
+    marked(
+        &mut s,
+        2,
+        50,
+        Stage::LogSync,
+        Edge::Begin,
+        (Entity::Sync, 9),
+        0,
+        MarkReason::None,
+    );
+    marked(
+        &mut s,
+        2,
+        150,
+        Stage::LogSync,
+        Edge::End,
+        (Entity::Sync, 9),
+        20,
+        MarkReason::Commit,
+    );
+    link(&mut s, 50, (Entity::Group, 5), (Entity::Sync, 9));
+    // Unclosed interval on another stage + counter.
+    mark(&mut s, 2, 160, Stage::Cut, Edge::Begin, (Entity::Batch, 3));
+    s.record(2, 150, Kind::Counter, &[10, Entity::Sync as u64, 9, 1]);
+    // Unit state breakdown with pending blocked time and an open idle slice.
+    unit(&mut s, 1, 100, 7, UnitState::Running, UnitCause::None, 0);
+    unit(&mut s, 1, 120, 7, UnitState::Blocked, UnitCause::Wake, 0);
+    unit(&mut s, 1, 140, 7, UnitState::Blocked, UnitCause::Wake, 2);
+    unit(&mut s, 1, 190, 7, UnitState::Runnable, UnitCause::None, 2);
+    unit(&mut s, 1, 200, 7, UnitState::Idle, UnitCause::None, 0);
+    // Force a writer gap by filling both chunks without draining, then draining.
+    for ts in 1..=10 {
+        mark(
+            &mut s,
+            4,
+            300 + ts * 10,
+            Stage::Serve,
+            Edge::Point,
+            request(100 + ts),
+        );
+    }
+    s.drain();
+    mark(&mut s, 4, 500, Stage::Serve, Edge::Point, request(200));
+
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path().join("v7.hprof");
+    finish_profile(&profile, s);
+
+    let stages = crate::query(&profile, crate::Query::Stages, 20).unwrap();
+    assert_eq!(stages.quality["verdict"], "degraded");
+    let warnings = stages.quality["warnings"].as_array().unwrap();
+    for expected in [
+        "lost_runtime_events",
+        "incomplete_stage_intervals",
+        "open_unit_slices",
+    ] {
+        assert!(
+            warnings.contains(&serde_json::json!(expected)),
+            "missing warning {expected} in {warnings:?}"
+        );
+    }
+    assert!(stages.quality["loss_ledger_entries"].as_u64().unwrap() >= 3);
+    assert!(stages.quality["loss_ledger_total"].as_u64().unwrap() >= 4);
+
+    let durations = stages.result["durations"]["rows"].as_array().unwrap();
+    let sync_row = durations
+        .iter()
+        .find(|row| row[0] == "log_sync" && row[1] == "sync")
+        .expect("log_sync duration row");
+    assert_eq!(sync_row[2], 1); // intervals
+    assert_eq!(sync_row[3], 20); // items
+    assert_eq!(sync_row[5], 100); // total_ns
+    assert_eq!(sync_row[11], 5.0); // per_item_ns
+    assert_eq!(sync_row[12], 100.0); // per_interval_ns
+    assert_eq!(sync_row[13], 0); // boundary_intervals
+
+    let cut_row = durations
+        .iter()
+        .find(|row| row[0] == "cut" && row[1] == "batch")
+        .expect("open-only cut stage still surfaced in stage_duration");
+    assert_eq!(cut_row[2], 0);
+    assert_eq!(cut_row[13], 1);
+
+    let units = crate::query(&profile, crate::Query::Units, 20).unwrap();
+    let unit_rows = units.result["units"]["rows"].as_array().unwrap();
+    assert_eq!(unit_rows.len(), 1);
+    assert_eq!(unit_rows[0][0], 7); // unit_id
+    assert_eq!(unit_rows[0][2], 100); // total_ns = 20 + 10 + 70
+    assert_eq!(unit_rows[0][3], 20); // running_ns
+    assert_eq!(unit_rows[0][4], 10); // runnable_ns
+    assert_eq!(unit_rows[0][5], 70); // blocked_ns
+    assert_eq!(unit_rows[0][6], 0); // idle_ns (open)
+    assert_eq!(unit_rows[0][7], 60); // pending_ns (50 blocked + 10 runnable)
+    assert_eq!(unit_rows[0][8], 50); // blocked_pending_ns
+    assert_eq!(unit_rows[0][9], 1); // open_slices
+
+    let losses = crate::query(&profile, crate::Query::Losses, 20).unwrap();
+    assert!(
+        !losses.result["ledger"]["rows"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!losses.result["gaps"]["rows"].as_array().unwrap().is_empty());
+
+    let summary = crate::query(&profile, crate::Query::Summary, 5).unwrap();
+    assert!(summary.result["stages"].is_object());
+    assert!(summary.result["units"].is_object());
+    assert!(summary.result["losses"].is_object());
+
+    let schema = crate::query(&profile, crate::Query::Schema, 100).unwrap();
+    let names: Vec<&str> = schema.result["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    for required in [
+        "stage_interval",
+        "entity_link",
+        "unit_state_slice",
+        "runtime_counter",
+        "runtime_gap",
+        "stage_limit",
+        "stage_duration",
+        "unit_state_breakdown",
+        "unit_state_summary",
+        "counter_rate",
+        "loss_ledger",
+    ] {
+        assert!(names.contains(&required), "schema missing {required}");
+    }
+}
+
+#[test]
+fn truncated_stream_is_surfaced_in_loss_ledger_and_quality() {
+    let mut s = Stream::new(64 * 1024);
+    mark(&mut s, 1, 10, Stage::Serve, Edge::Point, request(1));
+    let mut bytes = s.finish();
+    // Strip the trailing END record (20-byte header, 0 payload) to simulate truncation.
+    bytes.truncate(bytes.len() - HEADER_BYTES);
+    let dir = tempfile::tempdir().unwrap();
+    let raw = dir.path().join("truncated.observations");
+    std::fs::write(&raw, bytes).unwrap();
+    let profile = dir.path().join("truncated.hprof");
+    let writer = ProfileWriter::create(&profile).unwrap();
+    Observation::read(&raw)
+        .unwrap()
+        .store(writer.connection())
+        .unwrap();
+    writer
+        .finish(&crate::RunMeta {
+            capture_mode: "run",
+            target: "x86_64-unknown-linux-gnu",
+            cmdline: "[\"fixture\"]",
+            build_id: "",
+            image_digest: "",
+            symbol_tier: "offsets_only",
+            clock: "CLOCK_MONOTONIC",
+            primary_event: "cycles",
+            primary_unit: "cycles",
+            freq_hz: 997,
+            fallback_reason: "",
+            start_ns: 0,
+            duration_ns: 100,
+            samples_lost: 0,
+        })
+        .unwrap();
+
+    let losses = crate::query(&profile, crate::Query::Losses, 20).unwrap();
+    assert_eq!(losses.quality["verdict"], "degraded");
+    assert!(
+        losses.quality["warnings"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("incomplete_runtime_trace"))
+    );
+    let rows = losses.result["ledger"]["rows"].as_array().unwrap();
+    assert!(
+        rows.iter()
+            .any(|row| row[0] == "stream" && row[1] == "truncated" && row[3] == 1),
+        "expected stream|truncated row in {rows:?}"
+    );
+}

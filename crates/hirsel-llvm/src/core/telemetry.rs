@@ -35,6 +35,34 @@ impl FunctionEmitter<'_> {
                 &[Ty::Scalar(Scalar::U64)],
                 &[u(&args[0]), u(&args[1]), u(&args[2])],
             ),
+            RtOp::ProfMark => self.native_call(
+                hirsel_core_prof_mark,
+                &[],
+                &[
+                    u(&args[0]),
+                    u(&args[1]),
+                    u(&args[2]),
+                    u(&args[3]),
+                    u(&args[4]),
+                    u(&args[5]),
+                    u(&args[6]),
+                ],
+            ),
+            RtOp::ProfLink => self.native_call(
+                hirsel_core_prof_link,
+                &[],
+                &[u(&args[0]), u(&args[1]), u(&args[2]), u(&args[3])],
+            ),
+            RtOp::ProfUnitState => self.native_call(
+                hirsel_core_prof_unit_state,
+                &[],
+                &[u(&args[0]), u(&args[1]), u(&args[2]), u(&args[3])],
+            ),
+            RtOp::ProfCount => self.native_call(
+                hirsel_core_prof_count,
+                &[],
+                &[u(&args[0]), u(&args[1]), u(&args[2]), u(&args[3])],
+            ),
             _ => return None,
         })
     }

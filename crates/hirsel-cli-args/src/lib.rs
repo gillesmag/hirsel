@@ -586,6 +586,12 @@ commands! {
         [ProfQuery] ProfileQuery(ProfileQueryOption), Pair: HELP, ProfRows, Json;
     "prof peak-mem", "prof peak-mem <FILE.hprof> [--limit 20] [--json]", "Report memory peaks, allocation attribution and budget refusals.";
         [ProfQuery] ProfileQuery(ProfileQueryOption), One: HELP, ProfRows, Json;
+    "prof stages", "prof stages <FILE.hprof> [--limit 20] [--json]", "Report stage busy limits, interval durations, tail stages, counter rates and losses.";
+        [ProfQuery] ProfileQuery(ProfileQueryOption), One: HELP, ProfRows, Json;
+    "prof units", "prof units <FILE.hprof> [--limit 20] [--json]", "Report per-Unit non-overlapping state breakdowns, causes, pending work and losses.";
+        [ProfQuery] ProfileQuery(ProfileQueryOption), One: HELP, ProfRows, Json;
+    "prof losses", "prof losses <FILE.hprof> [--limit 20] [--json]", "Report the loss ledger, writer gaps, incomplete boundaries and unlocated drops.";
+        [ProfQuery] ProfileQuery(ProfileQueryOption), One: HELP, ProfRows, Json;
     "prof callers", "prof callers <FILE.hprof> <DEF_OR_SYM> [--depth 5] [--json]", "Show sampled callers of a function.";
         [ProfQuery] ProfileQuery(ProfileQueryOption), Pair: HELP, ProfRows, ProfDepth, Json;
     "prof callees", "prof callees <FILE.hprof> <DEF_OR_SYM> [--depth 5] [--json]", "Show sampled callees of a function.";

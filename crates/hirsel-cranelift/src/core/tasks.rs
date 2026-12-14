@@ -7,6 +7,7 @@ mod host;
 mod join;
 mod map_placement;
 mod pack_code;
+mod prof;
 mod signature;
 
 use super::{abi::op_signature, function::Function, *};
@@ -566,6 +567,9 @@ impl Function<'_, '_, '_> {
                 outputs[0] =
                     self.c_call(hirsel_core_telemetry_cell, &[U, U, U], &[U], &args[..3])?[0];
                 1
+            }
+            RtOp::ProfMark | RtOp::ProfLink | RtOp::ProfUnitState | RtOp::ProfCount => {
+                self.prof_join(op, &args)?
             }
             RtOp::Mldsa65Verify => {
                 outputs[0] = self.c_call(

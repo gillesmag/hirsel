@@ -470,6 +470,21 @@ impl RtOp {
                 vec![u64_],
             ),
             RtOp::TelemetryCell => (vec![w(u64_), w(u64_), w(u64_)], vec![u64_]),
+            RtOp::ProfMark => (
+                vec![
+                    w(u64_),
+                    w(u64_),
+                    w(u64_),
+                    w(u64_),
+                    w(u64_),
+                    w(u64_),
+                    w(u64_),
+                ],
+                vec![],
+            ),
+            RtOp::ProfLink | RtOp::ProfUnitState | RtOp::ProfCount => {
+                (vec![w(u64_), w(u64_), w(u64_), w(u64_)], vec![])
+            }
             RtOp::Mldsa65Verify => (
                 vec![w(rd), w(u64_), w(rd), w(u64_), w(rd), w(u64_)],
                 vec![u64_],

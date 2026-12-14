@@ -411,6 +411,10 @@ const BUILTIN_SEMANTICS: &[(&str, Definitions)] = &[
         ],
     ),
     (
+        "prof",
+        &[("count", 1), ("link", 1), ("mark", 1), ("unit_state", 1)],
+    ),
+    (
         "rc",
         &[
             ("new", 2),

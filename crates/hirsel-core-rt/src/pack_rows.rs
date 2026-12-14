@@ -74,6 +74,10 @@ mod functions {
     pub(super) use hirsel_rt_kernel::latest::*;
     pub(super) use hirsel_rt_kernel::object_abi::*;
     pub(super) use hirsel_rt_kernel::posted::*;
+    pub(super) use hirsel_rt_kernel::prof_join::{
+        hirsel_core_prof_count, hirsel_core_prof_link, hirsel_core_prof_mark,
+        hirsel_core_prof_unit_state,
+    };
     pub(super) use hirsel_rt_kernel::shared::*;
     pub(super) use hirsel_rt_kernel::stack::*;
     pub(super) use hirsel_rt_kernel::steps::*;

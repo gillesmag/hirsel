@@ -61,7 +61,6 @@ pub mod posted;
 pub mod process;
 #[cfg(feature = "prof")]
 pub mod prof;
-#[cfg(feature = "prof")]
 pub mod prof_join;
 #[cfg(feature = "prof")]
 pub mod prof_sampler;

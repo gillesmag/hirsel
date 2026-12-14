@@ -421,6 +421,10 @@ impl FastReachState<'_, '_> {
             | RtOp::TelemetryAdd
             | RtOp::TelemetryDrain
             | RtOp::TelemetryCell
+            | RtOp::ProfMark
+            | RtOp::ProfLink
+            | RtOp::ProfUnitState
+            | RtOp::ProfCount
             | RtOp::Mldsa65Verify
             | RtOp::Argon2id
             | RtOp::FrameRecord(_)
