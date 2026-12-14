@@ -581,6 +581,11 @@ def own_rows(value):
     return [{'slot': 'data', 'key': OWN_KEY, 'value': value}]
 
 
+def own_cut(version, value, complete=True):
+    extra = {'value': None, 'slots': [{'name': 'data', 'kind': 'table', 'disclosed': False}], 'retention': {'tag': 'cached'}} if complete else {}
+    return {'tag': 'Cut', 'version': version, 'complete': complete, 'basis': 'live', 'rows': own_rows(value)} | extra
+
+
 def cli_edit(credential, value):
     """Write the caller's own row with hirsel call; return the delivery version."""
     process = hirsel_call(f'ws://127.0.0.1:{PORT}/hirsel', 'admission/edit_own', '--arg', json.dumps(value),
@@ -604,7 +609,7 @@ def cli_query_caller_cuts():
     import select
 
     other = OTHER_CREDENTIAL
-    edit, rows = cli_edit, own_rows
+    edit = cli_edit
 
     edit(other, {'tag': 'Some', 'value': 91})
     version = edit(CREDENTIAL, {'tag': 'Some', 'value': 17})
@@ -616,8 +621,7 @@ def cli_query_caller_cuts():
             stop_process(once)
         assert once.returncode == 0, (out, err)
         image = json.loads(out)
-        assert image == {'tag': 'Cut', 'version': version, 'complete': True, 'value': None,
-                         'rows': rows({'tag': 'Some', 'value': 17})}, image
+        assert image == own_cut(version, {'tag': 'Some', 'value': 17}), image
         assert retired.wait(8), 'one-shot query left its wire connection open'
         retired.clear()
 
@@ -633,13 +637,11 @@ def cli_query_caller_cuts():
             assert cut() == image
             update_version = edit(CREDENTIAL, {'tag': 'Some', 'value': 23})
             update = cut()
-            assert update == {'tag': 'Cut', 'version': update_version, 'complete': False,
-                              'rows': rows({'tag': 'Some', 'value': 23})}, update
+            assert update == own_cut(update_version, {'tag': 'Some', 'value': 23}, False), update
             assert update_version > version
             delete_version = edit(CREDENTIAL, {'tag': 'None'})
             delete = cut()
-            assert delete == {'tag': 'Cut', 'version': delete_version, 'complete': False,
-                              'rows': rows({'tag': 'None'})}, delete
+            assert delete == own_cut(delete_version, {'tag': 'None'}, False), delete
             assert delete_version > update_version
         finally:
             stop_process(follow)
@@ -734,14 +736,12 @@ def cli_mcp_drive():
                 assert [c['uri'] for c in contents] == [uri], contents
                 return json.loads(contents[0]['text'])
 
-            assert image() == {'tag': 'Cut', 'version': version, 'complete': True, 'value': None,
-                               'rows': own_rows({'tag': 'Some', 'value': 17})}
+            assert image() == own_cut(version, {'tag': 'Some', 'value': 17})
             assert drive.request('resources/subscribe', {'uri': uri}) == {}
             update = cli_edit(CREDENTIAL, {'tag': 'Some', 'value': 23})
             assert drive.notice() == {'jsonrpc': '2.0', 'method': 'notifications/resources/updated',
                                       'params': {'uri': uri}}
-            assert image() == {'tag': 'Cut', 'version': update, 'complete': True, 'value': None,
-                               'rows': own_rows({'tag': 'Some', 'value': 23})}
+            assert image() == own_cut(update, {'tag': 'Some', 'value': 23})
             # Unsubscribing ends the subscription's Place session without a spurious update notice.
             assert drive.request('resources/unsubscribe', {'uri': uri}) == {}
             with live:
