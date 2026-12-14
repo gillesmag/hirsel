@@ -40,6 +40,7 @@ impl Machine<'_> {
             a[2] as u32,
             a[3] as u32,
             a[4] as u8,
+            a[5],
         );
         let (_, _, ceilings, invalid) = self
             .host

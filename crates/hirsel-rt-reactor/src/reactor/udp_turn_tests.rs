@@ -169,9 +169,9 @@ fn network_turn_settings_refuse_invalid_work_and_rotate_funded_sources() {
             poll_order: Some(RotatingGroupsFirst))))";
     let settings = NetworkSettings::read(input).unwrap();
     let peer = "127.0.0.1:443".parse().unwrap();
-    let ordinary = crate::udp::UdpRules::new([], false);
+    let ordinary = crate::udp::UdpRules::new([], 1, false);
     assert!(!ordinary.permits_ingress(peer, || panic!("serving must not count discards")));
-    let observed = crate::udp::UdpRules::new([], settings.udp.ingress_measure);
+    let observed = crate::udp::UdpRules::new([], 1, settings.udp.ingress_measure);
     let mut measured = false;
     assert!(!observed.permits_ingress(peer, || {
         measured = true;

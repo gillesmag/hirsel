@@ -14,18 +14,24 @@ pub enum BindDenial {
 type Ports = Vec<(u16, u16)>;
 type Family = BTreeMap<u8, HashMap<u128, Ports>>;
 
+/// The DSCP code set a host permits when its operator grants nothing more: code 0 alone.
+pub const DEFAULT_DSCP: u64 = 1;
+
 /// The UDP address rules of one Net. Each indexed prefix owns its merged port intervals.
 #[derive(Default)]
 pub struct UdpRules {
     bind: [Family; 2],
     send: [Family; 2],
     ingress_discards: Option<IngressCounter>,
+    dscp: u64,
 }
 
 impl UdpRules {
-    pub fn new(rules: impl IntoIterator<Item = Rule>, measure_ingress: bool) -> Self {
+    /// `dscp` is the exact code set a send may mark: bit `c` permits code point `c`.
+    pub fn new(rules: impl IntoIterator<Item = Rule>, dscp: u64, measure_ingress: bool) -> Self {
         let mut index = Self {
             ingress_discards: measure_ingress.then(IngressCounter::default),
+            dscp,
             ..Self::default()
         };
         for rule in rules {
@@ -64,9 +70,10 @@ impl UdpRules {
     /// Rules for an inherited public edge UDP socket: permits replying to any valid
     /// unicast peer of the socket's address family (`0.0.0.0/0` or `::/0`, ports 1..=65535),
     /// while `send_denial` still rejects unspecified, broadcast, mapped and link-local peers.
-    pub fn edge(v6: bool, measure_ingress: bool) -> Self {
+    pub fn edge(v6: bool, dscp: u64, measure_ingress: bool) -> Self {
         let mut index = Self {
             ingress_discards: measure_ingress.then(IngressCounter::default),
+            dscp,
             ..Self::default()
         };
         index.send[usize::from(v6)]
@@ -101,6 +108,10 @@ impl UdpRules {
             counter.0.fetch_add(datagrams(), Relaxed);
         }
         false
+    }
+
+    pub fn permits_dscp(&self, code: u8) -> bool {
+        code < 64 && self.dscp >> code & 1 != 0
     }
 
     pub fn bind_denial(&self, addr: SocketAddr) -> Option<BindDenial> {

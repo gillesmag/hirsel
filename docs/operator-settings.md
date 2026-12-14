@@ -1040,6 +1040,12 @@ Net binds this `u32` when creating the reactor. Defaults to 0 microseconds. Acce
 
 Net binds this `bool` at the first stamped net open. Defaults to false. When false, any `TimestampDomain::Hardware` socket request returns Exhausted. NIC `SIOCSHWTSTAMP` setup is performed by the host at boot, never by guest processes.
 
+<a id="host-net-udp-dscp"></a>
+
+## `host.net.udp_dscp`
+
+Net binds this `List[u8]` at the first UDP open of each grant. Defaults to [0]. The exact UDP DSCP code points (0 through 63) a send on this host may mark; a narrowed grant's `SocketCeiling` intersects this set. Any other code refuses the whole send with Denied before issue. A value above 63 refuses startup.
+
 <a id="host-net-tx-stamp-queue"></a>
 
 ## `host.net.tx_stamp_queue`

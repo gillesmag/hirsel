@@ -77,6 +77,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let allow_tuning = self.net_read_case(ty, at, 5, 3, n)?;
         let allow_sw = self.net_read_case(ty, at, 5, 4, n)?;
         let allow_hw = self.net_read_case(ty, at, 5, 5, n)?;
+        let allowed_dscp = self.net_read_case(ty, at, 5, 6, n)?;
         let b0 = self.tcp_bool_bit(allow_tuning, 1, n)?;
         let b1 = self.tcp_bool_bit(allow_sw, 2, n)?;
         let b2 = self.tcp_bool_bit(allow_hw, 4, n)?;
@@ -85,7 +86,15 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let flags = self.tcp_convert(flags64, Scalar::U8, ConvertMode::Truncate, n);
         self.runtime_row(
             RtOp::Host(HostOp::NetNarrowCeiling),
-            &[builder, max_recv, max_send, max_busy_poll, flags].map(Arg::Value),
+            &[
+                builder,
+                max_recv,
+                max_send,
+                max_busy_poll,
+                flags,
+                allowed_dscp,
+            ]
+            .map(Arg::Value),
             n,
         )?;
         Some(())

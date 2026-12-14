@@ -4,7 +4,7 @@ use crate::tcp_options::{RxStamp, TimestampConfig, validate_udp_options};
 use std::{net::SocketAddr, num::NonZeroU16};
 
 mod rules;
-pub use rules::{BindDenial, UdpRules};
+pub use rules::{BindDenial, DEFAULT_DSCP, UdpRules};
 pub const HEADER_BYTES: usize = 256;
 pub const FULL_SLOT_BYTES: u32 = 65_792;
 /// Most datagrams one turn may start, and the size of one receive call's header scratch.
@@ -144,7 +144,7 @@ pub fn send_byte_steps(
     let mut sum = 0u128;
     let limit = max_payload(v6);
     for packet in packets {
-        if packet.to.is_ipv6() != v6 || packet.ecn > 3 || packet.dscp > 63 {
+        if packet.to.is_ipv6() != v6 || packet.ecn > 3 || !rules.permits_dscp(packet.dscp) {
             return Err(SendRefusal::Denied);
         }
         if let Some(refusal) = rules.send_denial(packet.to) {

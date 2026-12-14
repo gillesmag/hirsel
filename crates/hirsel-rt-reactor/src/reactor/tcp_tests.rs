@@ -141,6 +141,34 @@ fn default_tcp_kernel_bytes_admits_high_concurrency_without_exhaustion() {
     assert_eq!(allowance.available(), default.tcp.kernel_bytes);
 }
 
+// Bug caught: the host DSCP set defaulting past code 0, dropping the top code point 63, or
+// admitting 64 (which a 64-bit set cannot hold) instead of refusing startup.
+#[test]
+fn udp_dscp_setting_is_an_exact_code_set() {
+    use super::plan::{NetworkSettings, SettingsRefusal};
+
+    let read = |text: &str| NetworkSettings::read(text.as_bytes()).map(|s| s.udp_dscp);
+    assert_eq!(read("host_v1.Network()"), Ok(1));
+    assert_eq!(read("host_v1.Network(net: Some(NetSettings()))"), Ok(1));
+    assert_eq!(
+        read("host_v1.Network(net: Some(NetSettings(udp_dscp: Some([46, 0, 63]))))"),
+        Ok(1 | 1 << 46 | 1 << 63)
+    );
+    assert_eq!(
+        read("host_v1.Network(net: Some(NetSettings(udp_dscp: Some([]))))"),
+        Ok(0)
+    );
+    assert_eq!(
+        read("host_v1.Network(net: Some(NetSettings(udp_dscp: Some([0, 64]))))"),
+        Err(SettingsRefusal::Range {
+            field: "host.net.udp_dscp",
+            value: 64,
+            min: 0,
+            max: 63,
+        })
+    );
+}
+
 #[test]
 fn timestamp_settings_parsing_and_bounds() {
     use super::plan::{NetworkSettings, SettingsRefusal, TimestampSettings};

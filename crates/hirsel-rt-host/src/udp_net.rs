@@ -708,6 +708,10 @@ unsafe fn create(
             Ok(settings) => settings.ingress_measure,
             Err(problem) => return fail(transport(problem)),
         };
+        let host_dscp = match hirsel_rt_reactor::udp_dscp() {
+            Ok(set) => set,
+            Err(problem) => return fail(transport(problem)),
+        };
         let rules = {
             let mut cache = run_state((*files).registry.run_grants())
                 .rules
@@ -716,10 +720,16 @@ unsafe fn create(
             cache
                 .entry(rules_id)
                 .or_insert_with(|| {
-                    let rows = Rules::from_handle(rules_id).as_slice();
+                    let grant = Rules::from_handle(rules_id);
+                    let dscp = grant
+                        .ceiling()
+                        .map_or(host_dscp, |c| host_dscp & c.allowed_dscp);
                     Arc::new(UdpRules::new(
-                        rows.iter()
+                        grant
+                            .as_slice()
+                            .iter()
                             .filter_map(hirsel_core_net::GrantRule::as_address),
+                        dscp,
                         measure_ingress,
                     ))
                 })

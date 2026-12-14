@@ -131,6 +131,7 @@ pub fn insert_sim_world_udp_for_test(
             provider: crate::sim_world::net_provider(),
             rules: Arc::new(hirsel_core_net::udp::UdpRules::new(
                 std::iter::empty(),
+                hirsel_core_net::udp::DEFAULT_DSCP,
                 false,
             )),
             options,

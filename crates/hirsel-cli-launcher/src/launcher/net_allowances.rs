@@ -68,6 +68,7 @@ pub(crate) fn write_child_network_settings(
             poll_order: None,
             busy_poll_us: None,
             hw_timestamps: None,
+            udp_dscp: None,
             tx_stamp_queue: None,
             tx_stamp_batch: None,
         });

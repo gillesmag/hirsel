@@ -119,11 +119,18 @@ pub unsafe extern "C" fn hirsel_core_net_narrow_ceiling(
     max_send_bytes: u32,
     max_busy_poll_us: u32,
     flags: u8,
+    allowed_dscp: u64,
     _site: u64,
 ) -> Outcome {
     // SAFETY: builder came from hirsel_core_net_narrow_begin and has not ended.
     let builder = unsafe { &mut *(builder as *mut Narrowing) };
-    match SocketCeiling::from_abi(max_recv_bytes, max_send_bytes, max_busy_poll_us, flags) {
+    match SocketCeiling::from_abi(
+        max_recv_bytes,
+        max_send_bytes,
+        max_busy_poll_us,
+        flags,
+        allowed_dscp,
+    ) {
         Some(ceiling) => builder.ceilings.push(ceiling),
         None => builder.invalid = true,
     }

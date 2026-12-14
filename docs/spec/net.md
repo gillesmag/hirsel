@@ -370,7 +370,7 @@ or an attacker sent.
 ### NET-6: Network rules
 
 ```hirsel core
-pub type Rule = Rule(dir: NetDirection, prefix: Ip, bits: u8, ports: (u16, u16), reach: Reach) | Tls(names: String, ports: (u16, u16), trust: TlsPin) | Resolve(names: String) | Unix(dir: UnixDirection, root: String, path: String) | TlsClient(names: String, ports: (u16, u16), roots: Bytes) | SocketCeiling(max_recv_bytes: u32, max_send_bytes: u32, max_busy_poll_us: u32, allow_tcp_tuning: bool, allow_sw_stamps: bool, allow_hw_stamps: bool)
+pub type Rule = Rule(dir: NetDirection, prefix: Ip, bits: u8, ports: (u16, u16), reach: Reach) | Tls(names: String, ports: (u16, u16), trust: TlsPin) | Resolve(names: String) | Unix(dir: UnixDirection, root: String, path: String) | TlsClient(names: String, ports: (u16, u16), roots: Bytes) | SocketCeiling(max_recv_bytes: u32, max_send_bytes: u32, max_busy_poll_us: u32, allow_tcp_tuning: bool, allow_sw_stamps: bool, allow_hw_stamps: bool, allowed_dscp: u64)
 ```
 
 `net.narrow(n: Net, rules: List[Rule]) -> Result[Net, RuleError]` limits `n` to the
@@ -380,9 +380,14 @@ narrow only removes authority; narrowing by one rule is a list of one. `SocketCe
 bounds socket options monotonically ([CAP-7](capabilities.md#cap-7-monotonic-narrowing)): a
 `Net` grant with no `SocketCeiling` permits all valid `TcpOptions`/`UdpOptions` up to host
 allowances; listing one or more `SocketCeiling` entries installs their pointwise minimum on
-`u32` fields and logical AND on `bool` fields; omitting `SocketCeiling` when `n` already
+`u32` fields, logical AND on `bool` fields and bitwise AND on `allowed_dscp`; omitting `SocketCeiling` when `n` already
 carries a ceiling retains `n`'s existing ceiling so narrowing never widens authority. Requests
-exceeding the active ceiling return `Denied` before issue. Address rules have `dir: NetDirection`,
+exceeding the active ceiling return `Denied` before issue. `allowed_dscp` is the exact set of
+UDP DSCP code points a send may mark: bit `c` permits code point `c`. A grant's set is the
+host's [`host.net.udp_dscp`](../operator-settings.md#host-net-udp-dscp) (default code 0
+alone) intersected with its ceiling's set, so narrowing never adds a code the host or a
+parent withheld. A mark confers no scheduling rights and no service guarantee; local queue
+policy (`SO_PRIORITY`) stays with the operator. Address rules have `dir: NetDirection`,
 `prefix: Ip`, `bits: u8`, `ports: (u16, u16)`, where
 `NetDirection = Connect | Listen`. A `Tls` rule has name patterns, ports and a pinned trust
 instead ([TLS-3](tls.md#tls-3-authority)), and a `Resolve` rule has name patterns alone
@@ -1238,8 +1243,9 @@ W0.1. The ECN field is the one control datum a QUIC sender needs to validate ECN
 `data[at, at + len)` to `to` with the traffic class byte `dscp << 2 | ecn` (`IP_TOS`/
 `IPV6_TCLASS`): Differentiated Services code point `dscp` (RFC 2474) in the high six bits
 and ECN bits `ecn` in the low two. Each `at + len` must be at most `data`'s length, each
-`ecn` at most 3 and each `dscp` at most 63, or the call returns `Denied` before issue with
-nothing sent. The whole list is validated before anything is issued:
+`ecn` at most 3 and each `dscp` a code point the socket's Net permits
+([NET-6](#net-6-network-rules) `allowed_dscp`; code 0 alone by default), or the call returns
+`Denied` before issue with nothing sent. ECN bits are independent of the permitted set. The whole list is validated before anything is issued:
 every bound, every size, every family and every `to` against NET-15. One failing packet
 refuses the whole call with nothing sent. The call returns `k`, the number of packets
 committed: packets `0..k` were each handed to the kernel exactly once as one datagram, and

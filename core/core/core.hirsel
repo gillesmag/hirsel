@@ -482,6 +482,7 @@ pub type Rule =
         allow_tcp_tuning: bool,
         allow_sw_stamps: bool,
         allow_hw_stamps: bool,
+        allowed_dscp: u64,
     )
 
 pub type RuleError = Invalid()

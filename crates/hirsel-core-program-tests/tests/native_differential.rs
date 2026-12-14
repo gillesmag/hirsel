@@ -540,6 +540,7 @@ fn p3_native(n: Net, c: Clock) -> u64 waits {
             allow_tcp_tuning: false,
             allow_sw_stamps: false,
             allow_hw_stamps: false,
+            allowed_dscp: 1,
         ),
     )
     let strict = result.unwrap(net.narrow(n, strict_rules))

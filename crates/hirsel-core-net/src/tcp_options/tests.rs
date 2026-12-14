@@ -163,6 +163,7 @@ fn socket_ceiling_narrow_is_monotone_and_preserves_parent() {
         allow_tcp_tuning: false,
         allow_sw_stamps: false,
         allow_hw_stamps: false,
+        allowed_dscp: 1,
     };
     assert!(restrictive.permits_tcp(&TcpOptions::defaults()));
     assert!(!restrictive.permits_tcp(&TcpOptions {
@@ -199,6 +200,7 @@ fn socket_ceiling_narrow_is_monotone_and_preserves_parent() {
         allow_tcp_tuning: true,
         allow_sw_stamps: true,
         allow_hw_stamps: false,
+        allowed_dscp: 1 | 1 << 46,
     };
     // Omitting SocketCeiling retains parent ceiling (CAP-7).
     assert_eq!(SocketCeiling::narrow(Some(mid), &[]), Some(mid));
@@ -210,6 +212,7 @@ fn socket_ceiling_narrow_is_monotone_and_preserves_parent() {
         allow_tcp_tuning: true,
         allow_sw_stamps: false,
         allow_hw_stamps: true,
+        allowed_dscp: 1 << 10 | 1 << 46,
     };
     assert_eq!(
         SocketCeiling::narrow(Some(mid), &[wider]),
@@ -220,6 +223,7 @@ fn socket_ceiling_narrow_is_monotone_and_preserves_parent() {
             allow_tcp_tuning: true,
             allow_sw_stamps: false,
             allow_hw_stamps: false,
+            allowed_dscp: 1 << 46,
         })
     );
 }
@@ -409,6 +413,7 @@ fn abi_and_wire_codecs_roundtrip_and_reject_malformed_bytes() {
         allow_tcp_tuning: false,
         allow_sw_stamps: true,
         allow_hw_stamps: false,
+        allowed_dscp: 1,
     };
     let sw_rx = Some(TimestampConfig {
         domain: TimestampDomain::Software,

@@ -215,7 +215,8 @@ impl Machine<'_> {
         let Some((options, _stamp_clock)) = abi.decode() else {
             return Ok(error(op, 8, 22));
         };
-        if let Some(&ceiling) = self.host.world.network.ceilings.get(&a[0])
+        let ceiling = self.host.world.network.ceilings.get(&a[0]).copied();
+        if let Some(ceiling) = ceiling
             && !ceiling.permits_udp(
                 options.recv_bytes(),
                 options.send_bytes(),
@@ -229,6 +230,7 @@ impl Machine<'_> {
             self.host.world.network.grants[&a[0]]
                 .iter()
                 .filter_map(GrantRule::as_address),
+            ceiling.map_or(udp::DEFAULT_DSCP, |c| udp::DEFAULT_DSCP & c.allowed_dscp),
             false,
         );
         if !open && let Some(reason) = rules.bind_denial(addr) {

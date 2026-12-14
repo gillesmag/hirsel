@@ -104,6 +104,7 @@ pub(super) struct NetworkSettings {
     pub(super) udp: UdpSettings,
     pub(super) tcp: TcpSettings,
     pub(super) busy_poll_us: u32,
+    pub(super) udp_dscp: u64,
     pub(super) timestamps: TimestampSettings,
     pub(super) backend: UdpBackend,
 }
@@ -126,6 +127,7 @@ impl PartialEq for NetworkSettings {
             && self.udp == other.udp
             && self.tcp == other.tcp
             && self.busy_poll_us == other.busy_poll_us
+            && self.udp_dscp == other.udp_dscp
             && self.timestamps == other.timestamps
             && self.backend == other.backend
     }
@@ -186,6 +188,7 @@ impl NetworkSettings {
         udp: UdpSettings::DEFAULT,
         tcp: TcpSettings::DEFAULT,
         busy_poll_us: 0,
+        udp_dscp: hirsel_core_net::udp::DEFAULT_DSCP,
         timestamps: TimestampSettings::DEFAULT,
         backend: UdpBackend::Auto,
     };
@@ -240,6 +243,7 @@ impl NetworkSettings {
                 udp,
                 tcp,
                 busy_poll_us: 0,
+                udp_dscp: hirsel_core_net::udp::DEFAULT_DSCP,
                 timestamps: TimestampSettings::DEFAULT,
                 backend,
                 turn: TurnPlan {
@@ -255,6 +259,12 @@ impl NetworkSettings {
             0,
             hirsel_core_net::tcp_options::MAX_BUSY_POLL_US,
         )?;
+        let udp_dscp = match &net.udp_dscp {
+            None => hirsel_core_net::udp::DEFAULT_DSCP,
+            Some(codes) => codes.iter().try_fold(0u64, |set, &code| {
+                check("host.net.udp_dscp", u32::from(code), 0, 63).map(|code| set | 1 << code)
+            })?,
+        };
         let timestamps = TimestampSettings {
             hw_timestamps: net.hw_timestamps.unwrap_or(false),
             tx_stamp_queue: check(
@@ -276,6 +286,7 @@ impl NetworkSettings {
             udp,
             tcp,
             busy_poll_us,
+            udp_dscp,
             timestamps,
             backend,
             turn: TurnPlan {
@@ -536,6 +547,11 @@ pub fn tcp_settings() -> io::Result<TcpSettings> {
 
 pub fn busy_poll_us() -> io::Result<u32> {
     NetworkSettings::configured().map(|settings| settings.busy_poll_us)
+}
+
+/// The exact UDP DSCP code set this host permits: bit `c` permits code point `c`.
+pub fn udp_dscp() -> io::Result<u64> {
+    NetworkSettings::configured().map(|settings| settings.udp_dscp)
 }
 
 pub fn timestamp_settings() -> io::Result<TimestampSettings> {

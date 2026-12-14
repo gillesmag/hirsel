@@ -191,6 +191,7 @@ fn roundtrip(tasks: Tasks) -> bool waits {
             allow_tcp_tuning: false,
             allow_sw_stamps: false,
             allow_hw_stamps: false,
+            allowed_dscp: 1,
         ),
     )
     let strict = result.unwrap(net.narrow(root, strict_rules))
@@ -400,6 +401,7 @@ fn roundtrip(tasks: Tasks) -> bool waits {
             allow_tcp_tuning: false,
             allow_sw_stamps: false,
             allow_hw_stamps: false,
+            allowed_dscp: 1,
         ),
     )
     let strict = result.unwrap(net.narrow(root, rules))

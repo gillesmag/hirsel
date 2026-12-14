@@ -1,0 +1,93 @@
+// Bug caught: a send marked a DSCP outside the host's set (code 0 alone by default) or above
+// 63, a narrowed grant's code set widened the host's set instead of intersecting it, the valid
+// packets before a refused one went out, or an admitted packet lost its ECN bits.
+// test-native-only: host-capability: requires the native UDP socket runtime.
+// test-net: Connect 127.0.0.0/8 1-65535
+// test-net: Listen 127.0.0.0/8 1-65535
+// test-net: Tls *.test 0-65535 System
+// test-net: UdpBind 127.0.0.0/8 1-65535
+// test-net: UdpSend 127.0.0.0/8 1-65535
+// expect: run udp_dscp_outside_granted_set_is_denied_with_nothing_sent(network) = true
+fn udp_dscp_outside_granted_set_is_denied_with_nothing_sent(
+    n: Net,
+    clock: Clock,
+    _tasks: Tasks,
+) -> bool waits {
+    let opts = UdpOptions(
+        slots: 4,
+        slot_bytes: 1536,
+        recv_bytes: 0,
+        send_bytes: 0,
+        busy_poll_us: 0,
+        stamps: None,
+    )
+    let (take socket, addr) = result.unwrap(host.udp_bind(n, net.localhost(0), opts))
+    let mut receiver = take socket
+    let mut sender = result.unwrap(host.udp_open(n, false, opts))
+    let payload = string.as_bytes("abcd")
+    let until = At(clock, host.mono_ns(clock) + 5000000000u64)
+    let mut marked: List[UdpTx] = list.with_capacity(2)
+    list.push(mut marked, UdpTx(to: addr, at: 0, len: 1, ecn: 1, dscp: 0))
+    list.push(mut marked, UdpTx(to: addr, at: 1, len: 1, ecn: 1, dscp: 46))
+    let Error(Denied) = host.udp_send(mut sender, payload, marked, until) else {
+        return false
+    }
+    let mut over: List[UdpTx] = list.with_capacity(1)
+    list.push(mut over, UdpTx(to: addr, at: 1, len: 1, ecn: 1, dscp: 64))
+    let Error(Denied) = host.udp_send(mut sender, payload, over, until) else {
+        return false
+    }
+    let voice = result.unwrap(net.narrow(n, dscp_ceiling(1u64 | 1u64 << 46)))
+    let mut voice_sender = result.unwrap(host.udp_open(voice, false, opts))
+    let mut voice_marked: List[UdpTx] = list.with_capacity(1)
+    list.push(mut voice_marked, UdpTx(to: addr, at: 1, len: 1, ecn: 1, dscp: 46))
+    let Error(Denied) = host.udp_send(mut voice_sender, payload, voice_marked, until) else {
+        return false
+    }
+    let unmarked = result.unwrap(net.narrow(voice, dscp_ceiling(1u64 << 46)))
+    let mut unmarked_sender = result.unwrap(host.udp_open(unmarked, false, opts))
+    let mut plain: List[UdpTx] = list.with_capacity(1)
+    list.push(mut plain, UdpTx(to: addr, at: 2, len: 1, ecn: 1, dscp: 0))
+    let Error(Denied) = host.udp_send(mut unmarked_sender, payload, plain, until) else {
+        return false
+    }
+    let mut admitted: List[UdpTx] = list.with_capacity(1)
+    list.push(mut admitted, UdpTx(to: addr, at: 3, len: 1, ecn: 2, dscp: 0))
+    if result.unwrap(host.udp_send(mut voice_sender, payload, admitted, until)) != 1 {
+        return false
+    }
+    let mut data: Bytes = list.with_capacity(4)
+    let mut packets: List[UdpPacket] = list.with_capacity(4)
+    if result.unwrap(host.udp_recv(mut receiver, mut data, mut packets, until)) != 1
+        || list.len(data) != 1
+        || data[0] != payload[3] {
+        return false
+    }
+    let UdpPacket(ecn: got, ..) = packets[0]
+    let _ = take unmarked_sender
+    let _ = take voice_sender
+    let _ = take sender
+    let _ = take receiver
+    got == 2
+}
+
+fn dscp_ceiling(codes: u64) -> List[Rule] {
+    let mut rules: List[Rule] = list.with_capacity(2)
+    list.push(
+        mut rules,
+        Rule(dir: UdpSend, prefix: net.LOCALHOST_V4, bits: 32, ports: (1u16, 65535u16), reach: Any),
+    )
+    list.push(
+        mut rules,
+        SocketCeiling(
+            max_recv_bytes: 0,
+            max_send_bytes: 0,
+            max_busy_poll_us: 0,
+            allow_tcp_tuning: false,
+            allow_sw_stamps: false,
+            allow_hw_stamps: false,
+            allowed_dscp: codes,
+        ),
+    )
+    rules
+}

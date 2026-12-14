@@ -197,6 +197,8 @@ pub type NetSettings {
     busy_poll_us: Option[u32],
     /// Defaults to false. When false, any `TimestampDomain::Hardware` socket request returns Exhausted. NIC `SIOCSHWTSTAMP` setup is performed by the host at boot, never by guest processes.
     hw_timestamps: Option[bool],
+    /// Defaults to [0]. The exact UDP DSCP code points (0 through 63) a send on this host may mark; a narrowed grant's `SocketCeiling` intersects this set. Any other code refuses the whole send with Denied before issue. A value above 63 refuses startup.
+    udp_dscp: Option[List[u8]],
     /// Defaults to 256. Accepts 16 through 4,096; values outside that range refuse startup. Per-`SharedReceive` ring cap for queued `TxStamp` completions; overflow drops newest and increments `shared_tx_stamps_dropped`.
     tx_stamp_queue: Option[u32],
     /// Defaults to 64. Accepts 1 through 256; values outside that range refuse startup. Maximum `MSG_ERRQUEUE` timestamp entries drained per socket per poller turn.

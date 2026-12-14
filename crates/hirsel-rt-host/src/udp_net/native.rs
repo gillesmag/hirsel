@@ -19,6 +19,7 @@ pub unsafe fn adopt_udp(context: *mut Context, fd: OwnedFd) -> io::Result<u64> {
     #[expect(clippy::expect_used, reason = "the edge UDP options are within bounds")]
     let options = Options::new(64, 2048, 0, 0).expect("valid edge UDP options");
     let measure_ingress = hirsel_rt_reactor::udp_settings()?.ingress_measure;
+    let dscp = hirsel_rt_reactor::udp_dscp()?;
     let Some(kernel) = KernelAllowance::configured()?.reserve(options) else {
         return Err(io::Error::from_raw_os_error(libc::ENOBUFS));
     };
@@ -53,7 +54,7 @@ pub unsafe fn adopt_udp(context: *mut Context, fd: OwnedFd) -> io::Result<u64> {
                     _charge: SocketCharge::new(ledger, key, charge),
                 }),
                 provider: *(*(*context).run).provider,
-                rules: Arc::new(UdpRules::edge(v6, measure_ingress)),
+                rules: Arc::new(UdpRules::edge(v6, dscp, measure_ingress)),
                 options,
                 v6,
                 bound: true,

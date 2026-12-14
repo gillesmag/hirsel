@@ -89,6 +89,7 @@ fn candidate(take job: Job) -> u64 waits {
                     allow_tcp_tuning: true,
                     allow_sw_stamps: true,
                     allow_hw_stamps: false,
+                    allowed_dscp: 1,
                 ),
             ],
         ))

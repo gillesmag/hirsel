@@ -276,7 +276,7 @@ def network_reference():
     schema = declaration("crates/hirsel-config-schema/schemas/host_v1.hirsel")
     def fields(source, record_name):
         record = source.split(f"pub type {record_name} {{", 1)[1].split("}", 1)[0]
-        return re.findall(r"/// (.+)\n\s+(\w+): Option\[(\w+)\]", record)
+        return re.findall(r"/// (.+)\n\s+(\w+): Option\[(\w+|List\[\w+\])\],?", record)
 
     send = declaration("crates/hirsel-rt-reactor/src/udp/send.rs")
     widths = re.findall(r"^/// (host\.net\.\w+)\. (.+)\nconst \w+: (\w+)", send, re.M)
@@ -290,6 +290,7 @@ def network_reference():
     for prose, name, kind in fields(schema, "NetSettings"):
         boundary = {
             "hw_timestamps": "at the first stamped net open",
+            "udp_dscp": "at the first UDP open of each grant",
             "tx_stamp_queue": "at the first SharedReceive open",
         }.get(name, "when creating the reactor")
         add("Net", f"host.net.{name}", kind, boundary, prose)

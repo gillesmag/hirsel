@@ -353,6 +353,8 @@ pub struct SocketCeiling {
     pub allow_tcp_tuning: bool,
     pub allow_sw_stamps: bool,
     pub allow_hw_stamps: bool,
+    /// Bit `c` permits UDP DSCP code point `c`.
+    pub allowed_dscp: u64,
 }
 
 impl SocketCeiling {
@@ -361,6 +363,7 @@ impl SocketCeiling {
         max_send_bytes: u32,
         max_busy_poll_us: u32,
         flags: u8,
+        allowed_dscp: u64,
     ) -> Option<Self> {
         if flags & !0x07 != 0
             || max_recv_bytes > i32::MAX as u32
@@ -376,10 +379,12 @@ impl SocketCeiling {
             allow_tcp_tuning: flags & 1 != 0,
             allow_sw_stamps: flags & 2 != 0,
             allow_hw_stamps: flags & 4 != 0,
+            allowed_dscp,
         })
     }
 
-    /// Strict CAP-7 pointwise intersection: min on `u32` fields, logical AND on `bool` fields.
+    /// Strict CAP-7 pointwise intersection: min on `u32` fields, logical AND on `bool` fields
+    /// and on the DSCP code set.
     pub const fn intersect(self, other: Self) -> Self {
         Self {
             max_recv_bytes: if self.max_recv_bytes < other.max_recv_bytes {
@@ -400,6 +405,7 @@ impl SocketCeiling {
             allow_tcp_tuning: self.allow_tcp_tuning && other.allow_tcp_tuning,
             allow_sw_stamps: self.allow_sw_stamps && other.allow_sw_stamps,
             allow_hw_stamps: self.allow_hw_stamps && other.allow_hw_stamps,
+            allowed_dscp: self.allowed_dscp & other.allowed_dscp,
         }
     }
 
@@ -467,7 +473,7 @@ impl SocketCeiling {
     }
 
     pub const fn logical_size(&self) -> u64 {
-        16
+        24
     }
 }
 

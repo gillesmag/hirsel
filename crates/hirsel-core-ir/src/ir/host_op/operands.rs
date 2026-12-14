@@ -112,7 +112,10 @@ impl HostOp {
                 vec![v(u64_), v(u64_), v(RtTy::Ptr(RtPtr::PlainMut(96)))],
                 outcome,
             ),
-            HostOp::NetNarrowCeiling => (vec![v(u64_), v(u32_), v(u32_), v(u32_), v(u8_)], outcome),
+            HostOp::NetNarrowCeiling => (
+                vec![v(u64_), v(u32_), v(u32_), v(u32_), v(u8_), v(u64_)],
+                outcome,
+            ),
             HostOp::NetPermitsConnect => {
                 (vec![v(u64_), v(u8_), v(u64_), v(u64_), v(u16_)], outcome)
             }
