@@ -32,7 +32,8 @@ def run(command, *, expected=None, json_output=False):
         command, cwd=ROOT, env=env, text=True, capture_output=True,
     )
     if result.returncode:
-        raise RuntimeError(f"{command!r} exited {result.returncode}\n{result.stdout}{result.stderr}")
+        output = result.stdout + result.stderr or "(no stdout or stderr)\n"
+        raise RuntimeError(f"{shlex.join(map(str, command))} exited {result.returncode}\n{output}")
     if json_output:
         doc = json.loads(result.stdout)
         if isinstance(doc, dict) and doc.get("v") == 2 and isinstance(doc.get("result"), dict):
@@ -47,15 +48,17 @@ def runner_fixture_sources(work, compiler):
     programs.mkdir(parents=True)
     for library in ("core", "std"):
         (libraries / library).symlink_to(ROOT / "core" / library, target_is_directory=True)
-    hcfg.workspace(programs, ["runner", "store", "claim_rule"])
     source = programs / "runner"
     declared = hcfg.package(RUNNER, compiler)
     tests = declared["tests"]["sources"]
     existing = declared["sources"]
+    test_packages = [Path(dep["path"]).name for dep in declared["tests"]["dependencies"].values()
+                     if "path" in dep]
+    hcfg.workspace(programs, ["runner", "store", "claim_rule", *test_packages])
     for path in ["hirsel.hcfg", *existing, *tests]:
         (source / path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(RUNNER / path, source / path)
-    for package in ("store", "claim_rule"):
+    for package in ("store", "claim_rule", *test_packages):
         shutil.copytree(RUNNER.parent / package, programs / package,
                         ignore=shutil.ignore_patterns(".hirsel-core"))
     manifest_file = source / "hirsel.hcfg"
@@ -63,9 +66,15 @@ def runner_fixture_sources(work, compiler):
     manifest = manifest_file.read_text()
     start = manifest.index("\n    sources: [")
     dependencies = manifest.index("\n    dependencies: [", start)
-    tests = manifest.index("\n    tests: Some(", dependencies)
+    tests_start = manifest.index("\n    tests: Some(", dependencies)
+    test_deps = ""
+    if test_packages:
+        deps_start = manifest.index("dependencies: Some([", tests_start) + len("dependencies: Some([")
+        test_deps = manifest[deps_start:manifest.index("\n        ]),", deps_start)]
+    main_deps = manifest[dependencies:tests_start]
+    close = main_deps.rindex("\n    ],")
     manifest_file.write_text(manifest[:start] + f"\n    sources: [{sources}]," +
-                             manifest[dependencies:tests] + "\n)\n")
+                             main_deps[:close] + test_deps + main_deps[close:] + "\n)\n")
     return source, libraries
 
 
@@ -118,8 +127,13 @@ def keyed_claim_rebuild(work, compiler, runtime, engine, cc):
     after = work / "after"
     run([*command, "-o", after])
     run([after, "replay"])
-    run([after, "refuse"])
-    print(f"{engine} runner | rebuilt claim replay and open refusals")
+    print(f"{engine} runner | rebuilt claim replays from the seeded Store")
+    for variant in DEPLOY_REFUSALS:
+        run([after, "refuse", variant])
+        print(f"{engine} runner | {variant} install refused, prior activation reopens")
+
+
+DEPLOY_REFUSALS = ("keyed-function", "keyed-headers", "retired-function", "retired-headers")
 
 
 KEYED_REPLAY_CASES = {
@@ -283,6 +297,10 @@ def main():
     parser.add_argument("--record-runtime", type=Path)
     args = parser.parse_args()
     compiler = args.compiler.resolve()
+    prepared_llvm = ROOT / "tools/buck2/toolchains/llvm-files"
+    if (args.runtime or args.record_runtime) and prepared_llvm.is_dir():
+        # An uninstalled compiler links with the prepared LLVM, not an installed toolchain's.
+        os.environ.setdefault("LLVM_SYS_231_PREFIX", str(prepared_llvm))
     if args.keyed_replay:
         if args.runtime:
             parser.error("--keyed-replay takes --record-runtime")

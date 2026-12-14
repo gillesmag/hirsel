@@ -1909,18 +1909,21 @@ pub fn keyed_http_claim_deploy(
             trace_sink,
         )
     } else if phase == "refuse" {
-        let changed: Inline[
-            HttpOpPlace,
-            4,
-        ] = [
-            code.describe(keyed_http_keyed_new_function),
-            code.describe(keyed_http_keyed_new_headers),
-            code.describe(keyed_http_retired_new_function),
-            code.describe(keyed_http_retired_new_headers),
-        ]
-        for i in 0 .. 4u64 {
-            keyed_http_refuse_changed_claim(dir, clock, random, tasks, changed[i])
+        let Some(variant) = args.get(argv, 1u64) else {
+            return Error(Exit(status: 2u8))
         }
+        let changed: HttpOpPlace = if variant == "keyed-function" {
+            code.describe(keyed_http_keyed_new_function)
+        } else if variant == "keyed-headers" {
+            code.describe(keyed_http_keyed_new_headers)
+        } else if variant == "retired-function" {
+            code.describe(keyed_http_retired_new_function)
+        } else if variant == "retired-headers" {
+            code.describe(keyed_http_retired_new_headers)
+        } else {
+            return Error(Exit(status: 2u8))
+        }
+        keyed_http_refuse_changed_claim(dir, clock, random, tasks, changed)
     } else {
         return Error(Exit(status: 2u8))
     }
