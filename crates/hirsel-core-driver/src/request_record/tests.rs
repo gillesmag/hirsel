@@ -54,13 +54,13 @@ fn request_hit_preserves_diagnostic_edit_coordinates() {
     .expect("a check with an untyped integer literal is recordable");
     let request = Request {
         tuple: Vec::new(),
-        native: false,
+        native: None,
         workers: None,
         cas: dir.path().join("store"),
         remote: None,
     };
     let key = request.key(product.root);
-    publish(request.cas(), None, key, value).unwrap();
+    publish(request.cas(), request.remote(), key, value).unwrap();
     let hit = lookup(key, &request, || {
         product
             .files
@@ -168,13 +168,13 @@ pub fn main() -> u64 { status() }
     .expect("a measured refusal is recordable");
     let request = Request {
         tuple: Vec::new(),
-        native: false,
+        native: None,
         workers: None,
         cas: dir.path().join("store"),
         remote: None,
     };
     let key = request.key(product.root);
-    publish(request.cas(), None, key, value).unwrap();
+    publish(request.cas(), request.remote(), key, value).unwrap();
     let hit = lookup(key, &request, || {
         product
             .files
