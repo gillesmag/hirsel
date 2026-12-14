@@ -137,11 +137,22 @@ export function localFeeds(session: FeedSession, {intentArgs, label = '', onErro
     changed();
   }
 
-  const stops = [
-    session.observe(published),
-    session.observeIntents(() => { learn(); changed(); }),
-    session.observeState(changed),
-  ];
+  // The session is observed only while a feed is attached, so a client without feeds pays nothing per exchange.
+  let stops: (() => void)[] = [];
+  function watch() {
+    stops = [
+      session.observe(published),
+      session.observeIntents(() => { learn(); changed(); }),
+      session.observeState(changed),
+    ];
+    learn();
+  }
+  // With no feed left, nothing would see the session's Fates, so what it knew is dropped and relearned on the next attach.
+  function unwatch() {
+    for (const stop of stops.splice(0)) stop();
+    known.clear();
+    undecodable.clear();
+  }
 
   // The session's stored intents over one image, in submission order.
   function intents(state: Sub, current: boolean): LocalIntent[] {
@@ -187,12 +198,12 @@ export function localFeeds(session: FeedSession, {intentArgs, label = '', onErro
     return publication;
   }
 
-  learn();
   return {
     attach(handle, spec) {
       if (closed) throw new TypeError('LocalFeedsClosed');
       const attached = entries.get(handle);
       if (attached) return attached.feed;
+      if (entries.size === 0) watch();
       const listeners = new Set<() => void>();
       const pin = spec.pin ?? (session.pin && (() => hostPin(session, handle, spec.query, label)));
       const entry: Entry = {handle, spec, listeners, released: false, feed: {
@@ -208,6 +219,7 @@ export function localFeeds(session: FeedSession, {intentArgs, label = '', onErro
           entry.released = true;
           listeners.clear();
           entries.delete(handle);
+          if (entries.size === 0 && !closed) unwatch();
           handle.unsubscribe();
         },
         ...(pin && {pin}),
@@ -223,10 +235,9 @@ export function localFeeds(session: FeedSession, {intentArgs, label = '', onErro
     close() {
       if (closed) return;
       closed = true;
-      for (const stop of stops.splice(0)) stop();
       for (const entry of entries.values()) { entry.released = true; entry.listeners.clear(); }
       entries.clear();
-      known.clear();
+      unwatch();
     },
   };
 }
