@@ -152,9 +152,10 @@ function openSocket(captured?: SentCall[], onSend?: () => void): Socket {
         assert.equal(length, arg.length);
         if (captured) captured.push({stream: claim.stream, p: position, args: arg.slice()});
         else assert.deepEqual(arg, new Uint8Array());
+        // The decision's release advances the handle's progress; the write changes no row.
         emit({tag: 'Batch', values: [version, {tag:'Holder'}, 0n, [], [], [], [{
           send_id, handle, epoch, position, result: {tag: 'Decided', value: {tag: 'Returned', value: recoveredPayload}},
-        }], {tag: 'None'}, {tag: 'None'}]});
+        }], {tag: 'None'}, {tag: 'Some', value: {advances: [[handle, {tag: 'Some', value: position}]], due: []}}]});
       }
     },
     close() {},
