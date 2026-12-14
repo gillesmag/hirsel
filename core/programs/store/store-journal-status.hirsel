@@ -508,19 +508,66 @@ fn seal_dir_group(mut db: Db, wait: bool, keep: u64) -> Result[bool, Error] wait
             return Ok(true)
         }
         let sequence = journal.group_last_frame(group)
+        prof.mark(
+            prof.STAGE_SEAL,
+            prof.EDGE_BEGIN,
+            prof.ENTITY_GROUP,
+            sequence,
+            0u64,
+            0u64,
+            prof.REASON_NONE,
+        )
         match journal.seal_group_keep(group, journal.dir_sender(directory), wait, keep) {
             Ok(()) => Ok((sequence, journal.group_sealed(directory))),
-            Error(_) => Error(()),
+            Error(_) => Error(sequence),
         }
     }
     match submitted {
         Ok((sequence, sealed)) => {
+            // A sealed group is with the Log Unit until it takes the `Group`.
+            prof.mark(
+                prof.STAGE_SEAL,
+                prof.EDGE_END,
+                prof.ENTITY_GROUP,
+                sequence,
+                1u64,
+                0u64,
+                if sealed {
+                    prof.REASON_COMMIT
+                } else {
+                    prof.REASON_REFUSED
+                },
+            )
             if sealed {
+                prof.mark(
+                    prof.STAGE_LOG_ISSUE,
+                    prof.EDGE_BEGIN,
+                    prof.ENTITY_GROUP,
+                    sequence,
+                    0u64,
+                    0u64,
+                    prof.REASON_NONE,
+                )
+                prof.count(prof.COUNTER_JOURNAL_GROUPS, prof.ENTITY_GROUP, sequence, 1u64)
+                // Every batch flushed since the last seal staged into this group.
+                for serial in db.turn_batch.linked_serial + 1u64 .. db.turn_batch.serial + 1u64 {
+                    prof.link(prof.ENTITY_BATCH, serial, prof.ENTITY_GROUP, sequence)
+                }
+                db.turn_batch.linked_serial = db.turn_batch.serial
                 stage_dir_followers(mut db, sequence)
             }
             Ok(sealed)
         },
-        Error(()) => {
+        Error(sequence) => {
+            prof.mark(
+                prof.STAGE_SEAL,
+                prof.EDGE_END,
+                prof.ENTITY_GROUP,
+                sequence,
+                0u64,
+                0u64,
+                prof.REASON_ABANDONED,
+            )
             failed_handoff(mut db)?
             Ok(false)
         },

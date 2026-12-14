@@ -134,6 +134,7 @@ pkg_v1.Package(
         ("store-api-scrub.hirsel", "store"),
         ("store-api-packs.hirsel", "store"),
         ("store-tend.hirsel", "store"),
+        ("store-tend-relief.hirsel", "store"),
         ("store-api-locations.hirsel", "store"),
         ("store-api-page-recovery.hirsel", "history"),
         ("store-api-manifest.hirsel", "store"),

@@ -416,6 +416,25 @@ fn log_unit_run(
                 continue
             },
             Some(Group(take chunk, number, size, _)) => {
+                prof.mark(
+                    prof.STAGE_LOG_ISSUE,
+                    prof.EDGE_END,
+                    prof.ENTITY_GROUP,
+                    number,
+                    frames,
+                    size,
+                    prof.REASON_NONE,
+                )
+                prof.link(prof.ENTITY_GROUP, number, prof.ENTITY_SYNC, number)
+                prof.mark(
+                    prof.STAGE_LOG_SYNC,
+                    prof.EDGE_BEGIN,
+                    prof.ENTITY_SYNC,
+                    number,
+                    frames,
+                    size,
+                    prof.REASON_NONE,
+                )
                 if list.len(active) == 0u64 {
                     let mut batch = take chunk
                     seal_group_frames(mut batch, size, id, seq, end, mut schema_binding)
@@ -426,6 +445,15 @@ fn log_unit_run(
                     journal_append(mut segment_file, end, active, clock, mut timing)?
                     list.clear(mut active)
                 }
+                prof.mark(
+                    prof.STAGE_LOG_SYNC,
+                    prof.EDGE_END,
+                    prof.ENTITY_SYNC,
+                    number,
+                    frames,
+                    size,
+                    prof.REASON_COMMIT,
+                )
                 // try_send-drop-ok: cap 1 is the one group buffer; the head sends no group until acquire_ready takes it back
                 let _ = conn.try_send(returned, ())
                 group_bytes = size
@@ -445,6 +473,15 @@ fn log_unit_run(
                 continue
             },
             Some(OversizedEnd(take chunk, number, total_size)) => {
+                prof.mark(
+                    prof.STAGE_LOG_SYNC,
+                    prof.EDGE_BEGIN,
+                    prof.ENTITY_SYNC,
+                    number,
+                    frames,
+                    total_size,
+                    prof.REASON_NONE,
+                )
                 append_oversized_part(
                     mut segment_file,
                     mut active,
@@ -466,6 +503,15 @@ fn log_unit_run(
                     list.clear(mut active)
                 }
                 oversized_bytes = 0
+                prof.mark(
+                    prof.STAGE_LOG_SYNC,
+                    prof.EDGE_END,
+                    prof.ENTITY_SYNC,
+                    number,
+                    frames,
+                    total_size,
+                    prof.REASON_COMMIT,
+                )
                 // try_send-drop-ok: cap 1 is the one group buffer; the head sends no group until acquire_ready takes it back
                 let _ = conn.try_send(returned, ())
                 group_bytes = total_size
@@ -494,6 +540,9 @@ fn log_unit_run(
             }
             end += group_bytes
             written += group_bytes
+            prof.link(prof.ENTITY_SYNC, last_frame, prof.ENTITY_DURABLE_PREFIX, last_frame)
+            prof.count(prof.COUNTER_SYNCS, prof.ENTITY_SYNC, last_frame, 1u64)
+            prof.count(prof.COUNTER_BYTES, prof.ENTITY_SYNC, last_frame, group_bytes)
             if let Error(_) = conn.send(send, DirJournaled(last_frame, written)) {
                 let _ = host.close(take segment_file)
                 let _ = host.close(take end_handle)

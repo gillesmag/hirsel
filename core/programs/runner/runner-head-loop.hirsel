@@ -538,6 +538,17 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                 for i in 0 .. count / 2u64 {
                     list.swap(mut batch.items, i, count - 1u64 - i)
                 }
+                for item in batch.items {
+                    prof.mark(
+                        prof.STAGE_HEAD_QUEUE,
+                        prof.EDGE_BEGIN,
+                        prof.ENTITY_REQUEST,
+                        head_in_id(item),
+                        1u64,
+                        0u64,
+                        prof.REASON_NONE,
+                    )
+                }
                 deque.push_back(mut state.waiting, take batch)
                 continue
             },
@@ -658,6 +669,15 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                 while let Some(take queued) = deque.pop_front(mut state.waiting) {
                     let mut batch = take queued
                     while let Some(take item) = list.pop(mut batch.items) {
+                        prof.mark(
+                            prof.STAGE_HEAD_QUEUE,
+                            prof.EDGE_END,
+                            prof.ENTITY_REQUEST,
+                            head_in_id(item),
+                            1u64,
+                            0u64,
+                            prof.REASON_NONE,
+                        )
                         head_arrival(
                             mut head,
                             take item,
@@ -1150,7 +1170,67 @@ fn seal_open[G: send, H: shareable + inert + send](
     Ok(true)
 }
 
+// The profiling Request identity: (stream, p) for a recovered call, the Head
+// arrival id for a send-once call. Join key only; never persisted.
+fn head_in_id(item: HeadIn) -> u64 noalloc {
+    match item {
+        Requested(q) => (q.stream_id.n << 40) | (q.p & 0xFFFFFFFFFFu64),
+        LocalRequested(q) => q.id | (1u64 << 63),
+    }
+}
+
 fn run_requests_turn_item[G: send, H: shareable + inert + send](
+    mut head: Head[G, H],
+    mut queued_batch: List[QueueDelivery],
+    take item: HeadIn,
+    to: Option[WirePort],
+    closed: bool,
+    hold: bool,
+    has_sink: bool,
+    mut cached_owner: u64,
+) -> Result[bool, store.Error] waits {
+    let id = head_in_id(item)
+    prof.mark(
+        prof.STAGE_HEAD_QUEUE,
+        prof.EDGE_END,
+        prof.ENTITY_REQUEST,
+        id,
+        1u64,
+        0u64,
+        prof.REASON_NONE,
+    )
+    prof.mark(
+        prof.STAGE_HEAD_RUN,
+        prof.EDGE_BEGIN,
+        prof.ENTITY_REQUEST,
+        id,
+        1u64,
+        0u64,
+        prof.REASON_NONE,
+    )
+    if store.turn_batch_active(head.db) {
+        prof.link(prof.ENTITY_REQUEST, id, prof.ENTITY_BATCH, store.turn_batch_serial(head.db))
+    }
+    let ran = run_request_item(
+        mut head,
+        mut queued_batch,
+        take item,
+        to,
+        closed,
+        hold,
+        has_sink,
+        mut cached_owner,
+    )
+    let reason = if result.is_ok(ran) {
+        prof.REASON_NONE
+    } else {
+        prof.REASON_ABANDONED
+    }
+    prof.mark(prof.STAGE_HEAD_RUN, prof.EDGE_END, prof.ENTITY_REQUEST, id, 1u64, 0u64, reason)
+    ran
+}
+
+fn run_request_item[G: send, H: shareable + inert + send](
     mut head: Head[G, H],
     mut queued_batch: List[QueueDelivery],
     take item: HeadIn,

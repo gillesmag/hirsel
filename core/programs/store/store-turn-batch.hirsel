@@ -7,6 +7,10 @@ type TurnStreamEdit {
 
 type TurnBatch {
     active: bool,
+    // Counts activated batches: the profiling Batch identity, never persisted.
+    serial: u64,
+    // The last serial a sealed group was linked to.
+    linked_serial: u64,
     wall_ms: u64,
     dir_journal: bool,
     has_followers: bool,
@@ -25,6 +29,8 @@ type TurnBatch {
 fn empty_turn_batch() -> TurnBatch {
     TurnBatch(
         active: false,
+        serial: 0u64,
+        linked_serial: 0u64,
         wall_ms: 0u64,
         dir_journal: false,
         has_followers: false,
@@ -42,6 +48,11 @@ fn empty_turn_batch() -> TurnBatch {
 
 pub fn turn_batch_active(db: Db) -> bool noalloc {
     db.turn_batch.active
+}
+
+// The identity of the active or the last flushed batch.
+pub fn turn_batch_serial(db: Db) -> u64 noalloc {
+    db.turn_batch.serial
 }
 
 pub fn begin_turn_batch(mut db: Db) -> Result[u64, Error] waits {
@@ -77,6 +88,16 @@ pub fn begin_turn_batch(mut db: Db) -> Result[u64, Error] waits {
         }
     }
     db.turn_batch.active = true
+    db.turn_batch.serial += 1u64
+    prof.mark(
+        prof.STAGE_STORE,
+        prof.EDGE_BEGIN,
+        prof.ENTITY_BATCH,
+        db.turn_batch.serial,
+        0u64,
+        0u64,
+        prof.REASON_NONE,
+    )
     db.turn_batch.wall_ms = wall_ms
     db.turn_batch.dir_journal = dir_journal
     db.turn_batch.has_followers = has_followers
@@ -150,6 +171,20 @@ fn flush_turn_batch_inner(
     db.turn_batch.staged_bytes = 0u64
     db.turn_batch.staged_last_seq = 0u64
     db.turn_batch.follower_dirty = false
+    let reason = if result.is_ok(stream_res) && result.is_ok(follower_res) {
+        prof.REASON_COMMIT
+    } else {
+        prof.REASON_ABANDONED
+    }
+    prof.mark(
+        prof.STAGE_STORE,
+        prof.EDGE_END,
+        prof.ENTITY_BATCH,
+        db.turn_batch.serial,
+        int.widen(staged_frames),
+        staged_bytes,
+        reason,
+    )
     stream_res?
     follower_res?
     if run_relief && staged_bytes > 0u64 {

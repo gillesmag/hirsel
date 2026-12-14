@@ -1,0 +1,108 @@
+// STORE-SPEC §11.12a TEND-6: journal backpressure. A commit that leaves the
+// journal's uncovered bytes at or above H_w runs the owed cut's quanta inline.
+
+// TEND-6 backpressure: H_w = min(2 × checkpoint_bytes, J − F).
+fn journal_high_water(db: Db) -> u64 {
+    let options = disk_state(db).options
+    order.min(
+        int.saturating_mul(2, options.checkpoint_bytes),
+        int.saturating_sub(options.journal_limit, db.limits.frame),
+    )
+}
+
+// A commit that hands over a frame and leaves U ≥ H_w with a cut due or in
+// flight runs that cut's quanta, until U < H_w or no cut is owed, so the next
+// admission finds that state. A refused cut is the commit's to ignore
+// (AP16): it leaves `since` reset, so the cut is not due again before another
+// `checkpoint_bytes`. Poison still returns.
+// TEND-6: a served commit that hands over a frame relieves the journal after
+// it, as `run` does; one that hands over none runs no cut (L91).
+fn handoff_relieved(
+    mut db: Db,
+    take frame: Option[format.DraftFrame],
+    take room: Option[object_writer.EntryRoom],
+) -> Result[(), Error] waits {
+    let handed = option.is_some(frame)
+    handoff(mut db, take frame, take room)?
+    if handed {
+        relieve_journal(mut db)?
+    }
+    Ok(())
+}
+
+fn relieve_journal(mut db: Db) -> Result[(), Error] waits {
+    if !is_disk(db) {
+        return Ok(())
+    }
+    if !(queue_accounting(disk_state(db)).uncovered >= journal_high_water(db) && cut_owed(db)) {
+        return Ok(())
+    }
+    // The cut runs inline on the commit path: one Cut span per relief, keyed by
+    // the batch whose commit crossed H_w, with the quanta it ran as its width.
+    let batch = db.turn_batch.serial
+    let uncovered = queue_accounting(disk_state(db)).uncovered
+    prof.mark(
+        prof.STAGE_CUT,
+        prof.EDGE_BEGIN,
+        prof.ENTITY_BATCH,
+        batch,
+        0u64,
+        uncovered,
+        prof.REASON_COMMIT,
+    )
+    let mut quanta = 0u64
+    let relieved = relieve_cut(mut db, mut quanta)
+    prof.mark(
+        prof.STAGE_CUT,
+        prof.EDGE_END,
+        prof.ENTITY_BATCH,
+        batch,
+        quanta,
+        uncovered,
+        if result.is_ok(relieved) {
+            prof.REASON_COMMIT
+        } else {
+            prof.REASON_ABANDONED
+        },
+    )
+    prof.count(prof.COUNTER_CUT_EVENTS, prof.ENTITY_BATCH, batch, quanta)
+    relieved
+}
+
+fn relieve_cut(mut db: Db, mut quanta: u64) -> Result[(), Error] waits {
+    // Bounded: each publish lowers U by the prefix it covers. A refused cut
+    // ends the relief, since an objects@1 refusal leaves its cut owed and
+    // would be refused again.
+    let had_removals = removals_owed(db) != 0
+    let mut pinned_here = false
+    let mut installed = false
+    while queue_accounting(disk_state(db)).uncovered >= journal_high_water(db)
+        && cut_owed(db) forever {
+        quanta += 1u64
+        match tend_cut(mut db, db.limits.frame) {
+            Ok(Pin) => {
+                pinned_here = true
+            },
+            Ok(Install) => {
+                if directory_journal(db) {
+                    installed = true
+                }
+            },
+            Ok(_) => (),
+            Error(Full(_)) => break,
+            Error(Limit(Ids)) => break,
+            Error(take problem) => return Error(take problem),
+        }
+    }
+    // Drain the removal plan when backpressure drove a Directory cut (or when
+    // earlier removals are already queued) so superseded journal segments and
+    // packs do not accumulate when callers do not drive `tend()` (TEND-6/7).
+    // If a caller-tended cut only finished Install here with no backlog, leave
+    // its removal quantum to the caller's `tend()` loop (TEND-5/O4).
+    if installed && (pinned_here || had_removals) {
+        while removals_owed(db) != 0 forever {
+            let _ = remove_quantum(mut db, db.limits.frame)?
+        }
+    }
+    Ok(())
+}

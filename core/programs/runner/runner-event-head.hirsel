@@ -341,6 +341,13 @@ fn held_ticket(item: Held) -> Option[store.Ticket] {
     }
 }
 
+fn ticket_frame(t: store.Ticket) -> u64 noalloc {
+    match t.mark {
+        Journal(n, _, _) => n,
+        Cut(n) => n,
+    }
+}
+
 fn handoff_confirmed[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
 ) -> Result[bool, store.Error] waits {
@@ -360,9 +367,31 @@ fn handoff_confirmed[G: send, H: shareable + inert + send](
 fn handoff_first[G: send, H: shareable + inert + send](mut hd: Head[G, H]) waits {
     match list.remove(mut hd.held, 0u64) {
         Loose(take release) => publish_release(mut hd, take release),
-        Sealed(_, take at, take group) => {
+        Sealed(ticket, take at, take group) => {
+            // The released prefix is keyed by its journal frame, as the Log Unit's
+            // Sync and DurablePrefix are.
+            let prefix = ticket_frame(ticket)
+            let width = list.len(group)
+            prof.mark(
+                prof.STAGE_DURABLE_RELEASE,
+                prof.EDGE_BEGIN,
+                prof.ENTITY_DURABLE_PREFIX,
+                prefix,
+                width,
+                0u64,
+                prof.REASON_NONE,
+            )
             let answers = group_answers(mut hd.busy, hd.ports, hd.db, take group)
             publish_release(mut hd, durable_release(take at, take answers))
+            prof.mark(
+                prof.STAGE_DURABLE_RELEASE,
+                prof.EDGE_END,
+                prof.ENTITY_DURABLE_PREFIX,
+                prefix,
+                width,
+                0u64,
+                prof.REASON_COMMIT,
+            )
         },
         EventSealed(take retained) => {
             let PendingEvent(
