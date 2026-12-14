@@ -126,7 +126,7 @@ class Client implements Installation {
     this.hidden = false;
   }
 
-  resources(): Resources {
+  async resources(): Promise<Resources> {
     let observers = 0;
     for (const sub of this.subs) observers += sub.listeners.size;
     return {subscriptions: this.subs.size, interests: this.interests.size, observers, leases: this.durable.pins.size,

@@ -3,10 +3,7 @@
 // test. With `BOARD_OBSERVED=<path>` the run also writes observation records tagged with the transport
 // that produced them.
 //
-// Every law takes the transport it runs on. A law named `[hirsel.16]` runs on `Loopback`: the real
-// `hirsel.16` client, decoding frames an in-process Place encodes (source `hirsel.16-loopback`). A law named
-// `[synthetic]` runs on the modelled kernel (source `synthetic`): the two mutant controls, which only a
-// modelled kernel can be broken for, and the laws the real client cannot yet meet, each with the reason.
+// The two mutant controls and the laws marked synthetic use the modelled kernel.
 import assert from 'node:assert/strict';
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -72,8 +69,8 @@ function ready<T, M extends Mode>(answer: Answer<T, M>): T {
   if (answer.tag !== 'Ready') assert.fail(`expected Ready, got ${JSON.stringify(answer, (_, v) => typeof v === 'bigint' ? `${v}` : v)}`);
   return answer.observation.value;
 }
-function idle(i: Installation, outbox = 0) {
-  assert.deepEqual(i.resources(), {subscriptions: 0, interests: 0, observers: 0, leases: 0, stagedBytes: 0, outbox});
+async function idle(i: Installation, outbox = 0) {
+  assert.deepEqual(await i.resources(), {subscriptions: 0, interests: 0, observers: 0, leases: 0, stagedBytes: 0, outbox});
 }
 
 const observed: object[] = [];
@@ -155,7 +152,7 @@ test('[hirsel.16] bounded board: present, Known(None), NeedsData, opaque comment
   emit(net, 'AU24', 'absent_vs_uncovered', facts);
   for (const v of [wa, wb, full]) v.close();
   await settled(a);
-  idle(a);
+  await idle(a);
 });
 
 test('[synthetic] a kernel that answers from returned rows alone fails the bounded board', async () => {
@@ -213,33 +210,42 @@ async function savedView(open: Open) {
   saved.close();
   await (pin.tag === 'Ready' ? pin.unpin() : undefined);
   await settled(a);
-  idle(a);
+  await idle(a);
 }
 
 test('[hirsel.16] saved view: unseen questions offline, two drafts that leave no trace, one real submission', () => savedView(durable));
 
 // --- 3. A second installation edits; A recovers -----------------------------------------------------------
 
-async function peer(open: Open, aOps: readonly Op[], bOps: readonly Op[], order: 'peer' | 'own') {
-  const net = open(seed());
+async function peer(bOps: readonly Op[], order: 'peer' | 'own') {
+  const net = durable(seed());
   const a = await net.install('A', 'A'), b = await net.install('B', 'B');
   const av = local(a.api.boardAll({project: P}), boardRules(a.api));
   const bv = local(b.api.boardAll({project: P}), boardRules(b.api));
   await settled(a, b);
   let displayed, mode;
   if (order === 'own') {
-    aOps.forEach(o => submit(a, o));
+    submit(a, MOVE42);
     await settled(a, b);
     bOps.forEach(o => submit(b, o));
     await settled(a, b);
   } else {
     const pin = await av.pin();
+    assert.equal(pin.tag, 'Ready');
     a.disconnect();
     await settled(a);
-    aOps.forEach(o => submit(a, o));
+    submit(a, MOVE42);
     await settled(a);
     const offline = av.read(allCards, undefined);
-    mode = offline.tag === 'Ready' ? offline.observation.mode : offline.tag;
+    assert.equal(offline.tag, 'Ready');
+    mode = offline.observation.mode;
+    assert.equal(offline.observation.basis.freshness, 'saved');
+    assert.equal(mode, 'predicted');
+    assert.deepEqual(jrows(offline.observation.value), {...B0, 42: ['doing', 'Wire', 2]});
+    assert.deepEqual(jrows(ready(av.committed(allCards, undefined))), B0);
+    assert.deepEqual(a.outbox().map(e => [e.state, opOf(e.args)]), [['stored', MOVE42]]);
+    assert.equal(a.logs.sends.length, 0);
+    assert.deepEqual(a.logs.outbox_appends.map(e => e.intent), ['a1']);
     bOps.forEach(o => submit(b, o));
     await settled(a, b);
     a.hold(true);
@@ -250,7 +256,8 @@ async function peer(open: Open, aOps: readonly Op[], bOps: readonly Op[], order:
     displayed = jrows(ready(av.read(allCards, undefined)));
     a.hold(false);
     await settled(a, b);
-    await (pin.tag === 'Ready' ? pin.unpin() : undefined);
+    assert.deepEqual(a.logs.sends.map(e => e.intent), ['a1']);
+    await pin.unpin();
   }
   const result = {final_A: jrows(ready(av.read(allCards, undefined))), final_B: jrows(ready(bv.read(allCards, undefined))),
     refusals: a.failures().map(f => ['A', opOf(f.args), f.reason]), failures: a.failures(), outbox: a.outbox().length,
@@ -258,20 +265,19 @@ async function peer(open: Open, aOps: readonly Op[], bOps: readonly Op[], order:
   av.close();
   bv.close();
   await settled(a, b);
-  idle(a);
-  idle(b);
+  await idle(a);
+  await idle(b);
   return {net, ...result};
 }
 
 const B0 = jrows(BOARD0);
-// On `Loopback` and `hirsel.16` both orders converge, but A's offline read is `Unavailable`, not `predicted`: the client
-// drops a live handle's image when the connection goes (`Subscriptions.clear`), and without durable storage the pin
-// that would keep it answers `Unsupported`.
-test('[synthetic] PR01: A moves offline while B renames and moves other cards; both orders converge', async () => {
+test('[hirsel.16] PR01: A moves offline while B renames and moves other cards; both orders converge', async () => {
   const bOps: Op[] = [['rename', 41, 'Spec v2', 1], ['move', 43, 'done', 1]];
-  const peerFirst = await peer(synthetic, [MOVE42], bOps, 'peer'), ownFirst = await peer(synthetic, [MOVE42], bOps, 'own');
+  const peerFirst = await peer(bOps, 'peer'), ownFirst = await peer(bOps, 'own');
   const peerOnly = {...B0, 41: ['todo', 'Spec v2', 2], 43: ['done', 'Ship', 2]};
   const both = {...peerOnly, 42: ['doing', 'Wire', 2]};
+  assert.deepEqual(ownFirst.final_B, both);
+  assert.deepEqual(ownFirst.refusals, []);
   const facts = {final_A_order_peer_first: peerFirst.final_A, final_B_order_peer_first: peerFirst.final_B,
     refusals_order_peer_first: peerFirst.refusals, final_A_order_own_first: ownFirst.final_A,
     A_displayed_after_peer_complete: peerFirst.displayed, A_mode_before_decision: peerFirst.mode};
@@ -281,7 +287,7 @@ test('[synthetic] PR01: A moves offline while B renames and moves other cards; b
 });
 
 test('[hirsel.16] PR02: B moves the same card first; A is refused and keeps its original arguments', async () => {
-  const run = await peer(real, [MOVE42], [['move', 42, 'done', 1]], 'peer');
+  const run = await peer([['move', 42, 'done', 1]], 'peer');
   const final = {...B0, 42: ['done', 'Wire', 2]};
   const facts = {final_A_order_peer_first: run.final_A, final_B_order_peer_first: run.final_B,
     refusals_order_peer_first: run.refusals, A_displayed_after_peer_complete: run.displayed,
@@ -327,33 +333,39 @@ async function revoke(open: Open) {
     X_rows: jrows(ready(xv.read(allCards, undefined)))};
   assert.deepEqual(facts, {Y_saved_pin: 'invalidated', Y_rows_visible: 0, Y_callbacks_after_revoke: 0, Y_unsent_retained: 1,
     Y_command_outcome: 'Unauthorized', Y_writes: 0, X_rows: B0});
-  emit(net, 'PR03', 'peer_reconnect', facts);
   reopened.close();
   xv.close();
   await settled(x, y);
-  idle(x);
-  idle(y);
+  await idle(x);
+  await idle(y);
+  emit(net, 'PR03', 'peer_reconnect', facts);
 }
 
-// On a durable `Loopback` Y's pin is refreshed to the Place's denial and reopens invalidated, but Y shows its
-// saved rows until that denial arrives, so its watch sees them republished across the reconnect.
+// A durable client can republish saved rows while reconnecting before it receives the denial.
 test('[synthetic] PR03: X revokes Y\'s read through the roster; Y loses the rows and the pin, keeps its work', () => revoke(synthetic));
 
-test('[hirsel.16] a read-only member reads the board, and every write it tries is refused Unauthorized', async () => {
-  const net = real(seed());
+test('[hirsel.16] IS06: a read-only member pins the board, and every write it tries is refused Unauthorized', async () => {
+  const net = durable(seed());
   const r = await net.install('R', 'R');
   const view = local(r.api.boardAll({project: P}), boardRules(r.api));
   await settled(r);
   assert.deepEqual(jrows(ready(view.read(allCards, undefined))), B0);
+  const pin = await view.pin();
+  assert.equal(pin.tag, 'Ready');
   submit(r, MOVE42);
   quiet(r.api.setMember({member: 'R', grant: RW}));
   await settled(r);
-  assert.deepEqual(r.failures().map(f => [f.intent, f.reason]), [['r1', 'Unauthorized'], ['r2', 'Unauthorized']]);
+  const failures = r.failures();
+  assert.deepEqual(failures.map(f => [f.intent, f.reason]), [['r1', 'Unauthorized'], ['r2', 'Unauthorized']]);
+  assert.deepEqual(opOf(failures[0].args), MOVE42);
   assert.deepEqual(jrows(ready(view.read(allCards, undefined))), B0);
-  assert.deepEqual(await net.effects(), []);
+  const effects = await net.effects();
+  assert.deepEqual(effects, []);
   view.close();
+  await pin.unpin();
   await settled(r);
-  idle(r);
+  await idle(r);
+  emit(net, 'IS06', 'isolation', {read_only_pinned_move: failures[0].reason, read_only_pinned_writes: effects.length});
 });
 
 async function switchAccount(open: Open) {
@@ -383,9 +395,69 @@ async function switchAccount(open: Open) {
   await (pin.tag === 'Ready' ? pin.unpin() : undefined);
 }
 
-// On `Loopback` and `hirsel.16` the old handle still reads `Unavailable`, not `Ended`, after an offline switch: the client
-// learns its Caller only from a `Welcome`, so an offline installation cannot change account.
+// Without a new Welcome the previous account's handle has not ended.
 test('[synthetic] switching account hides the previous account before any read, and switching back restores it', () => switchAccount(synthetic));
+
+test('[hirsel.16] CR02: a stored move survives restart and stays with its caller across two Welcomes', async () => {
+  const net = durable(seed());
+  let a = await net.install('A', 'A');
+  const b = await net.install('B', 'B');
+  const live = local(a.api.boardAll({project: P}), boardRules(a.api));
+  await settled(a, b);
+  const pin = await live.pin();
+  assert.equal(pin.tag, 'Ready');
+  a.disconnect();
+  await settled(a);
+  submit(a, MOVE42);
+  await settled(a);
+  assert.equal(a.logs.sends.length, 0);
+  assert.deepEqual(a.logs.outbox_appends.map(e => e.intent), ['a1']);
+  live.close();
+  a = await a.restart();
+  const saved = local(a.api.boardAll({project: P}), boardRules(a.api));
+  await settled(a);
+  assert.deepEqual(a.outbox().map(e => [e.state, opOf(e.args)]), [['stored', MOVE42]]);
+  const projected = saved.read(cardAt, 42n);
+  assert.equal(projected.tag, 'Ready');
+  assert.equal(projected.observation.basis.freshness, 'saved');
+  const facts = {outbox_after_restart: a.outbox().length, committed_42_column: ready(saved.committed(cardAt, 42n))?.column,
+    displayed_42_column: projected.observation.value?.column, mode: projected.observation.mode,
+    resubmits_after_restart: a.logs.sends.length};
+  assert.deepEqual(facts, {outbox_after_restart: 1, committed_42_column: 'todo', displayed_42_column: 'doing',
+    mode: 'predicted', resubmits_after_restart: 0});
+  assert.deepEqual(a.logs.connects, []);
+  saved.close();
+
+  submit(b, ['move', 42, 'done', 1]);
+  quiet(b.api.setMember({member: 'R', grant: {read: false, write: false}}));
+  await settled(b);
+  await a.switchAccount('R');
+  a.connect();
+  await settled(a);
+  const denied = local(a.api.boardAll({project: P}), boardRules(a.api));
+  await settled(a);
+  assert.deepEqual(denied.read(cardIds, undefined), {tag: 'Unavailable', reason: 'Revoked'});
+  assert.deepEqual(a.outbox(), []);
+  assert.equal(a.logs.sends.length, 0);
+  denied.close();
+
+  a.disconnect();
+  await settled(a);
+  await a.switchAccount('A');
+  a.connect();
+  await settled(a);
+  const recovered = local(a.api.boardAll({project: P}), boardRules(a.api));
+  await settled(a);
+  assert.equal(ready(recovered.read(cardAt, 42n))?.column, 'done');
+  assert.deepEqual(a.logs.sends.map(e => e.intent), ['a1']);
+  assert.deepEqual(a.failures().map(f => [f.intent, opOf(f.args), f.reason]), [['a1', MOVE42, 'Conflict']]);
+  assert.deepEqual(await net.effects(), [{intent: 'b1', op: 'move_card'}, {intent: 'b2', op: 'set_member'}]);
+  recovered.close();
+  await settled(a);
+  await idle(a);
+  await idle(b);
+  emit(net, 'CR02', 'cold_restart', facts);
+});
 
 // --- 4. Delivery orders and the non-idempotent increment --------------------------------------------------
 
@@ -419,7 +491,7 @@ async function increments(open: Open, order: Order, mutants?: Mutants) {
   const final = value();
   view.close();
   await settled(a);
-  idle(a);
+  await idle(a);
   return {net, trace, final, effects: await net.effects(), sends: a.logs.sends, stamps};
 }
 
@@ -489,7 +561,7 @@ test('[hirsel.16] two handles on one query share one interest; closing a view re
   await settled(a);
   assert.equal(a.serving, 0);
   assert.equal(second.read(cardIds, undefined).tag, 'Ended');
-  idle(a);
+  await idle(a);
 });
 
 // --- 5. Cleanup -------------------------------------------------------------------------------------------
@@ -500,16 +572,21 @@ async function cleanup(open: Open) {
   const h1 = a.api.boardAll({project: P}), h2 = a.api.boardAll({project: P});
   const first = local(h1, boardRules(a.api)), second = local(h2, boardRules(a.api));
   await settled(a, b);
-  assert.equal(a.resources().interests, 1);
+  assert.equal((await a.resources()).interests, 1);
+  assert.equal(a.logs.frames.filter(f => f.dir === 'out' && f.phase === 'subscribe').length, 1);
   let seen = 0;
   const stop = first.watch(cardIds, undefined, () => { seen++; });
   stop();
   const pin = await first.pin();
-  assert.equal(a.resources().leases, 1);
+  assert.equal(pin.tag, 'Ready');
+  assert.equal((await a.resources()).leases, 1);
   first.close();
   submit(b, ['move', 41, 'doing', 1]);
   await settled(a, b);
   // The second consumer still holds the shared interest and keeps receiving the board.
+  assert.equal(first.read(cardIds, undefined).tag, 'Ended');
+  assert.equal(a.coverage(h1), undefined);
+  assert.equal((await a.resources()).interests, 1);
   const releasedEarly = ready(second.read(cardAt, 41n))?.column !== 'doing';
   assert.equal(releasedEarly, false);
   assert.equal(seen, 1);
@@ -536,15 +613,15 @@ async function cleanup(open: Open) {
   submit(a, ['move', 44, 'todo', 1]);
   second.close();
   await settled(a);
-  const leasesBeforeUnpin = a.resources().leases;
-  await (pin.tag === 'Ready' ? pin.unpin() : undefined);
-  const left = a.resources();
-  idle(a, 1);
+  assert.equal(second.read(cardIds, undefined).tag, 'Ended');
+  assert.deepEqual(a.outbox().map(e => [e.state, opOf(e.args)]), [['stored', ['move', 44, 'todo', 1]]]);
+  const leasesBeforeUnpin = (await a.resources()).leases;
+  await pin.unpin();
+  const left = await a.resources();
+  await idle(a, 1);
   assert.equal(leasesBeforeUnpin, 1);
   emit(net, 'CO06', 'cost', {subscription_owners: left.subscriptions, leases: left.leases, staged_bytes: left.stagedBytes,
     outbox_entries: left.outbox, live_consumer_released_early: releasedEarly});
 }
 
-// On `Loopback` and `hirsel.16` without durable storage the pin answers `Unsupported`, so this law needs the
-// modelled kernel. The shared interest itself is proven on the real client above.
-test('[synthetic] cleanup: a rule fault leaves the intent pending and writes nothing out of scope; close releases everything', () => cleanup(synthetic));
+test('[hirsel.16] CO06 cleanup: a rule fault leaves the intent pending and writes nothing out of scope; close releases everything', () => cleanup(durable));

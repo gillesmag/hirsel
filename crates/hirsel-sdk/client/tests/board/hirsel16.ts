@@ -159,7 +159,7 @@ class Relay implements Wire {
 
   /** Calls and subscriptions the Place has not answered yet, or open subscriptions not yet sent on this connection. */
   get waiting() {
-    return !this.closed && (this.calls.size > 0 || this.subs.size > 0 || this.subscribed.size < this.install.live);
+    return !this.closed && (this.calls.size > 0 || this.subs.size > 0 || this.install.awaitingSubscribe(this.subscribed));
   }
 
   get stagedBytes() {

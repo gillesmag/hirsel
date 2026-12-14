@@ -72,7 +72,7 @@ export interface Installation {
   stamps(): Stamps;
   /** The public interval the kernel last published for one subscription handle, as the adapter received it. */
   coverage(handle: object): Readonly<Record<string, Coverage>> | undefined;
-  resources(): Resources;
+  resources(): Promise<Resources>;
   /** Stop the process and start it again from this installation's durable state, offline. */
   restart(): Promise<Installation>;
   /** Switch the signed-in account. The previous account's state must disappear before any read. */

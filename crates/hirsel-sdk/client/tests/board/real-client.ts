@@ -469,7 +469,7 @@ interface Durable {
   readonly logs: ClientLogs;
   /** Intent id (the client's) to the label the laws use, and the decoded arguments seen for it. */
   readonly labels: Map<bigint, string>;
-  readonly intents: Map<bigint, {readonly entry: string; readonly args: unknown; readonly want: Want}>;
+  readonly intents: Map<bigint, {readonly entry: string; readonly args: unknown}>;
   /** Intents the client ended `LocallyUnknown`: their effect may or may not have happened. */
   readonly uncertain: Map<bigint, OutboxEntry>;
   next: number;
@@ -525,8 +525,12 @@ export class RealInstallation implements Installation {
   /** Interests the Place is serving this installation, counted from the `Subscribe` and `Unsubscribe` it received. */
   get serving() { return this.conn?.serving; }
   get holding() { return this.held; }
-  /** Subscriptions the application still holds open; each is sent again on every connection. */
-  get live() { return this.feeds.open; }
+  awaitingSubscribe(sent: ReadonlySet<number>) {
+    return this.feeds.handles().some(handle => {
+      const state = subscriptionReader(handle)?.state as Sub | undefined;
+      return state?.active && (state.wireId === undefined || !sent.has(state.wireId));
+    });
+  }
   /** Online and not yet admitted: a quiet Place does not mean this installation has settled. */
   get connecting() { return this.online && !this.stopped && this.client.state !== 'Ready'; }
   private get binding() { return this.net.binding; }
@@ -550,9 +554,8 @@ export class RealInstallation implements Installation {
     if (net.release) await this.client.kept.setOffline(b.caller(this.caller), 'allow');
     this.net.adopt(this);
     this.stops.push(this.client.observe(unit => this.published(unit)));
-    this.stops.push(this.client.observeIntents(() => { this.learn(); this.changed(); }));
+    this.stops.push(this.client.observeIntents(() => this.changed()));
     this.stops.push(this.client.observeState(() => this.changed()));
-    this.learn();
     await this.settle();
   }
 
@@ -584,16 +587,11 @@ export class RealInstallation implements Installation {
     return `${this.durable.prefix}?`;
   }
 
-  // Records the decoded arguments of every intent the session lists, so a Fate can still name them.
-  private learn() {
-    for (const p of this.client.pending('arguments')) {
-      const id = intentKey(p.intent);
-      if (this.durable.intents.has(id)) continue;
-      const decoded = this.client.decodeIntent(p);
-      if (!decoded) continue;
-      const entry = decoded.key.slice(decoded.key.indexOf('/') + 1);
-      this.durable.intents.set(id, {entry, args: this.binding.board(entry, decoded.args), want: p.entry});
-    }
+  private stored(p: {entry: Want; arguments: Uint8Array}) {
+    const decoded = this.client.decodeIntent(p);
+    if (!decoded) throw new Error('UnknownBoardIntent');
+    const entry = decoded.key.slice(decoded.key.indexOf('/') + 1);
+    return {entry, args: this.binding.board(entry, decoded.args)};
   }
 
   private published(unit: Publication) {
@@ -621,8 +619,8 @@ export class RealInstallation implements Installation {
     const out: OutboxEntry[] = [];
     for (const p of this.client.pending('arguments')) {
       if (p.phase.tag === 'Retained' && p.phase.value.tag !== 'LocallyUnknown') continue;
-      const id = intentKey(p.intent), known = this.durable.intents.get(id);
-      out.push({intent: this.label(id), entry: known?.entry ?? '?', args: known?.args,
+      const id = intentKey(p.intent);
+      out.push({intent: this.label(id), ...this.stored(p),
         state: p.phase.tag === 'Sent' ? 'sent' : p.phase.tag === 'Retained' ? 'uncertain' : 'stored'});
     }
     for (const [id, e] of this.durable.uncertain) if (!out.some(o => o.intent === this.label(id))) out.push(e);
@@ -634,10 +632,10 @@ export class RealInstallation implements Installation {
     for (const p of this.client.pending('arguments')) {
       if (p.phase.tag !== 'Retained' || p.phase.value.tag !== 'Runner') continue;
       const [outcome] = p.phase.value.values;
-      const id = intentKey(p.intent), entry = this.durable.intents.get(id)?.entry ?? '?';
+      const id = intentKey(p.intent), {entry, args} = this.stored(p);
       const reason = outcome.tag === 'Returned' ? this.binding.refusal(entry, outcome.value) ?? 'Ok'
         : outcome.tag === 'Refused' ? outcome.value.tag : outcome.tag;
-      out.push({intent: this.label(id), args: this.durable.intents.get(id)?.args, reason});
+      out.push({intent: this.label(id), args, reason});
     }
     return out;
   }
@@ -670,14 +668,16 @@ export class RealInstallation implements Installation {
     return publication?.tag === 'Ready' ? publication.coverage : undefined;
   }
 
-  resources(): Resources {
+  async resources(): Promise<Resources> {
     let subscriptions = 0;
     const interests = new Set<number>();
     for (const handle of this.feeds.handles()) {
-      const state = subscriptionReader(handle as never)?.state as Sub | undefined;
+      const state = subscriptionReader(handle)?.state as Sub | undefined;
       if (state?.active) { subscriptions++; if (state.wireId !== undefined) interests.add(state.wireId); }
     }
-    return {subscriptions, interests: interests.size, observers: this.feeds.observers, leases: 0, stagedBytes: this.conn?.stagedBytes ?? 0, outbox: this.outbox().length};
+    const leases = (await this.client.kept.list(this.binding.caller(this.caller))).length;
+    return {subscriptions, interests: interests.size, observers: this.feeds.observers, leases,
+      stagedBytes: this.conn?.stagedBytes ?? 0, outbox: this.outbox().length};
   }
 
   async restart(): Promise<Installation> {
@@ -727,7 +727,7 @@ export class RealInstallation implements Installation {
     const phase = this.durable.phase, n = ++this.durable.next, label = `${this.durable.prefix}${n}`;
     const pending = this.client.call(want, b.args(name, args), bytes => b.result(name, bytes));
     this.durable.labels.set(pending.intent, label);
-    this.durable.intents.set(pending.intent, {entry: name, args, want});
+    this.durable.intents.set(pending.intent, {entry: name, args});
     void pending.stored?.then(() => this.logs.outbox_appends.push({intent: label, phase}), () => {});
     void pending.catch(() => {});
     return pending;
