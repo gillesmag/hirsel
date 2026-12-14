@@ -23,7 +23,7 @@ pub(crate) enum Stepped {
     },
     Record {
         key: (ContentHash, Location),
-        hit: Option<Arc<crate::native_object::Instance>>,
+        hit: Option<Arc<crate::instance_record::Instance>>,
         made: Option<Box<Made>>,
     },
     Made(Box<Made>),

@@ -10,6 +10,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+pub(crate) use crate::remote_access::ImageOffer;
+use crate::remote_access::ImageRemote;
 #[derive(serde::Serialize, serde::Deserialize)]
 struct ImageRecord {
     root: ContentHash,
@@ -44,13 +46,6 @@ impl ImageRecord {
 /// Admit an image's signer and contributors before receiving its pages or caching its record.
 pub(super) fn pages(remote: &Remote, payload: &[u8]) -> Option<Vec<(String, ContentHash)>> {
     Some(ImageRecord::checked(remote, payload)?.pages)
-}
-
-pub(crate) struct ImageOffer {
-    signer: ContentHash,
-    pub root: ContentHash,
-    pub builders: Vec<ContentHash>,
-    pages: Vec<(String, ContentHash)>,
 }
 
 impl Remote {
@@ -216,4 +211,22 @@ fn page_name(page: &str) -> bool {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
         })
+}
+
+impl ImageRemote for Remote {
+    fn image_store(&self) -> io::Result<Store> {
+        self.image_store()
+    }
+    fn package_image(&self, store: &Store, key: ContentHash) -> io::Result<Option<ImageOffer>> {
+        self.package_image(store, key)
+    }
+    fn receive_image(&self, store: &Store, offer: &ImageOffer, image: &Path) -> io::Result<()> {
+        self.receive_image(store, offer, image)
+    }
+    fn rests_on(&self, builders: &[ContentHash]) {
+        self.rests_on(builders);
+    }
+    fn offer_image(&self, image: &Path, key: ContentHash, contributors: Vec<ContentHash>) {
+        self.offer_image(image, key, contributors);
+    }
 }

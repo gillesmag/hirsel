@@ -57,6 +57,7 @@ use upload::Uploads;
 
 use crate::instances::{Location, Records};
 use crate::native_object::{self, Instance};
+use crate::remote_access::InstanceRemote;
 use hirsel_config_schema::launch::{self as settings, Assignments, Number};
 use hirsel_config_schema::user_v1::Remote as Config;
 use hirsel_core_ids::{CompilerIdentity, ContentHash};
@@ -811,6 +812,17 @@ fn all_blobs(store: &Store, names: &[ContentHash]) -> io::Result<bool> {
     Ok(true)
 }
 
+impl InstanceRemote for Remote {
+    fn instance_record(&self, store: &Store, key: ContentHash) -> io::Result<Option<Vec<u8>>> {
+        Ok(self
+            .record(store, Kind::Instance, key)?
+            .map(|(_, payload)| payload))
+    }
+    fn offer_instance(&self, store: &Store, key: ContentHash) {
+        self.offer(Kind::Instance, store, key);
+    }
+}
+
 impl Records {
     pub(crate) fn load(
         &self,
@@ -830,8 +842,8 @@ impl Records {
             return Ok(None);
         };
         Ok(remote
-            .record(store, Kind::Instance, key)?
-            .and_then(|(_, payload)| native_object::instance(&payload))
+            .instance_record(store, key)?
+            .and_then(|payload| native_object::instance(&payload))
             .map(|record| {
                 let record = std::sync::Arc::new(record);
                 crate::link_batch::insert_instance(key, std::sync::Arc::clone(&record));
@@ -847,7 +859,7 @@ impl Records {
     ) -> io::Result<(Bare, Option<Bare>)> {
         let published = native_object::publish_instance(store, key, object, record)?;
         if let Some(remote) = &self.remote {
-            remote.offer(Kind::Instance, store, key);
+            remote.offer_instance(store, key);
         }
         Ok(published)
     }

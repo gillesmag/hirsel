@@ -505,7 +505,7 @@ pub(super) fn images(
         &mut composed,
         owner,
         &stores,
-        remote,
+        remote.map(|remote| remote as &dyn hirsel_core_driver::remote_access::ImageRemote),
         meter,
     )?
     .is_some()

@@ -156,7 +156,7 @@ struct Images<'a> {
     request: &'a CheckRequest,
     toolchain: &'a Arc<CoreImage>,
     stores: &'a ImageStores<'a>,
-    remote: Option<&'a crate::remote::Remote>,
+    remote: Option<&'a dyn crate::remote_access::ImageRemote>,
 }
 impl Images<'_> {
     fn image(
@@ -357,7 +357,7 @@ pub fn use_package_images(
     request: &mut CheckRequest,
     member: Option<&PackageId>,
     stores: &ImageStores<'_>,
-    remote: Option<&crate::remote::Remote>,
+    remote: Option<&dyn crate::remote_access::ImageRemote>,
     meter: &mut Meter,
 ) -> io::Result<Option<usize>> {
     let (toolchain, reachable) = match &request.library {

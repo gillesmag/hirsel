@@ -227,7 +227,7 @@ pub struct InstanceSet {
     rows: std::collections::BTreeMap<Identity, usize>,
     bodies: Vec<InstanceBody>,
     pub keys: std::collections::BTreeMap<Identity, (ContentHash, Location)>,
-    pub hits: std::collections::BTreeMap<Identity, Arc<crate::native_object::Instance>>,
+    pub hits: std::collections::BTreeMap<Identity, Arc<crate::instance_record::Instance>>,
     pub table: std::collections::BTreeMap<Identity, u32>,
     pub(crate) recipe_table: recipe_walk::RecipeHits,
     pub(crate) recipe_prior: Option<Arc<RecipeWalk>>,
@@ -285,7 +285,7 @@ pub struct Records {
     pub store: Store,
     pub library: Option<Store>,
     /// The remote cache this build reads and offers instances to.
-    pub remote: Option<std::sync::Arc<crate::remote::Remote>>,
+    pub remote: Option<std::sync::Arc<dyn crate::remote_access::InstanceRemote>>,
 }
 impl Records {
     /// An instance's key: `hirsel.core-instance.v2` over the encoded

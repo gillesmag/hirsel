@@ -174,7 +174,8 @@ pub(crate) fn native_inputs(
             env,
             store: Store::cas(&options.cas)?,
             library: library.clone(),
-            remote: crate::remote::for_build(options),
+            remote: crate::remote::for_build(options)
+                .map(|remote| remote as Arc<dyn crate::remote_access::InstanceRemote>),
         })
     } else {
         None
