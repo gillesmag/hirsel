@@ -34,8 +34,8 @@ fn nibble(d: u8) -> u8 {
     }
 }
 
-// A code member defining runtime symbol `origin`; with `entry`, its first instruction
-// calls that function.
+// A code member defining runtime symbol `origin`; with `entry`, its first call
+// instruction calls that function.
 fn routine(origin: u32, take code: List[u8], entry: Option[u32]) -> Result[member.Member, String] {
     let Ok(decoded) = direct_check.decode(code) else {
         return Error("runtime \(origin): undecodable")
@@ -55,14 +55,21 @@ fn routine(origin: u32, take code: List[u8], entry: Option[u32]) -> Result[membe
     let mut calls: List[u64] = list.new()
     match entry {
         Some(f) => {
-            list.push(mut calls, 0)
+            let mut at = 0u64
+            for i in 0u64 .. list.len(insns) {
+                if code[insns[i]] == 0xE8 {
+                    at = insns[i]
+                    break
+                }
+            }
+            list.push(mut calls, at)
             list.push(
                 mut refs,
                 member.Reference(
                     kind: member.CallRel32,
                     section: 0,
-                    insn: 0,
-                    field: 1,
+                    insn: at,
+                    field: at + 1,
                     width: 4,
                     addend: -4,
                     pc: member.FieldStart,
@@ -118,16 +125,17 @@ fn start(entry: u32) -> Result[member.Member, String] {
     )
 }
 
-// For an entry returning `Result[(), Exit]` as its tag in rax and its status in r11:
-// call f<entry>; test rdx, rdx; jne fail; test rax, rax; jne error; xor edi, edi;
+// For an entry returning `Result[(), Exit]` as its tag in rax and its status in r11,
+// given the entry stack (argc, then argv) in rdi for an `Args` parameter:
+// mov rdi, rsp; call f<entry>; test rdx, rdx; jne fail; test rax, rax; jne error; xor edi, edi;
 // mov eax, 231; syscall; error: mov rdi, r11; mov eax, 231; syscall;
 // fail: mov rdi, rdx; mov eax, 231; syscall.
 fn start_result(entry: u32) -> Result[member.Member, String] {
     routine(
         START,
         hex([
-            "E8000000004885D20F851C0000004885C00F850900000031FFB8E7000000",
-            "0F054C89DFB8E70000000F054889D7B8E70000000F05",
+            "4889E7E8000000004885D20F851C0000004885C00F850900000031FFB8E7",
+            "0000000F054C89DFB8E70000000F054889D7B8E70000000F05",
         ]),
         Some(entry),
     )
@@ -267,6 +275,26 @@ fn routines(mut out: List[member.Member]) -> Result[(), String] {
             None,
         )?,
     )
+    // arg_text(p, k) -> a new list of the bytes of argument k + 1 at the entry stack p
+    // (argc, then argv), or 0 when k + 1 is not below argc
+    list.push(
+        mut out,
+        routine(
+            direct.FIRST_RUNTIME + 9,
+            hex([
+                "4C8B074889F04883C0010F82450100004C39C00F833C0100004883C0014801C04801C04801C04801",
+                "F84C8B2031C94D89E14901C9490FB6114885D20F84090000004883C101E9E4FFFFFF4989CD4C89EE",
+                "4883C6184883C60F0F82FC0000004883E6F048B900F03F0000000000488B014889CF4883C708488B",
+                "174989C04901F00F82D50000004939D00F86800000004883C70848893748B8000000040000000048",
+                "39C60F83030000004889C631FF48BA030000000000000049BA224000000000000049B8FFFFFFFFFF",
+                "FFFFFF4531C9B8090000000F0548B900F0FFFFFFFFFFFF4839C80F877200000048B900F03F000000",
+                "00004889014801F04889CF4883C7084889074883C708488B37E954FFFFFF4C89014889C74883C718",
+                "4889384989C14983C1084D89294983C1084D89294C89E94C89E64885C90F8417000000480FB61688",
+                "174883C7014883C6014883E901E9E0FFFFFF31D2C331C031D2C348BA0700000000000000C3",
+            ]),
+            None,
+        )?,
+    )
     Ok(())
 }
 
@@ -365,9 +393,15 @@ pub fn image(m: source.syntax.Module, c: check.Checked) -> Result[List[u8], Stri
     let sig = view c.signatures[int.widen(entry)]
     let plain = list.len(sig.params) == 0 && sig.result == types.I64
     let mut streams = true
+    let mut given = 0u64
     for i in 0u64 .. list.len(sig.params) {
-        streams = streams && types.is_stream(sig.params[i])
+        if sig.params[i] == types.ARGS {
+            given += 1
+        } else {
+            streams = streams && types.is_stream(sig.params[i])
+        }
     }
+    streams = streams && given <= 1
     let program = streams
         && c.tys[int.widen(sig.result)] == types.ResultOf(ok: types.UNIT, err: types.EXIT)
     let mut members: List[member.Member] = list.new()
@@ -377,7 +411,7 @@ pub fn image(m: source.syntax.Module, c: check.Checked) -> Result[List[u8], Stri
         list.push(mut members, start_result(entry)?)
     } else {
         return Error(
-            "`main` must be `fn main() -> i64` or take standard streams and return `Result[(), Exit]`",
+            "`main` must be `fn main() -> i64` or take `Args` and standard streams and return `Result[(), Exit]`",
         )
     }
     compile_all(m, c, mut members)?

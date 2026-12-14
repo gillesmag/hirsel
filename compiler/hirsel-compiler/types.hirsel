@@ -46,7 +46,10 @@ pub const STDERR: u32 = 18
 
 pub const STDIN_ERROR: u32 = 19
 
-pub const FIRST_COMPOSITE: u64 = 20
+// The program's arguments: one word, the address of the entry stack (argc, then argv).
+pub const ARGS: u32 = 20
+
+pub const FIRST_COMPOSITE: u64 = 21
 
 /// A type table row. Rows below FIRST_COMPOSITE are the fixed types above. A tuple is a
 /// chain of rows: its first item, then the row of the tuple of the rest, or NO_TYPE. A
@@ -125,6 +128,8 @@ pub fn type_text(m: source.syntax.Module, tys: List[TypeRow], t: u32) -> String 
         "Stderr"
     } else if t == STDIN_ERROR {
         "StdinError"
+    } else if t == ARGS {
+        "Args"
     } else if t == STRING {
         "String"
     } else if t == CHAR {

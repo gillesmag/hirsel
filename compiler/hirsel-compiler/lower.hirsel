@@ -1217,6 +1217,30 @@ fn call_expr(
     } else if kind == check.WRITE_BYTES {
         let fd = constant(mut l, int.widen(c.target[at]))
         runtime(mut l, "write_bytes", [values[0], fd], 1, false)
+    } else if kind == check.ARGS_LEN {
+        let argc = read_word(mut l, values[0], 0)
+        let zero = constant(mut l, 0)
+        let one = constant(mut l, 1)
+        let some = compare(mut l, ir.Gt, types.U64, argc, zero)
+        let rest = wrap(mut l, ir.Sub, argc, one)
+        [select(mut l, some, rest, zero)]
+    } else if kind == check.ARGS_GET {
+        let text = one(runtime(mut l, "arg_text", [values[0], values[1]], 1, true))
+        let zero = constant(mut l, 0)
+        [compare(mut l, ir.Ne, types.U64, text, zero), text]
+    } else if kind == check.PUT_WORD_LE {
+        let vt = type_at(c, m.args[int.widen(args.start) + 1].value)
+        let n = types.width(vt) / 8
+        let count = constant(mut l, n)
+        let addr = reserve(mut l, values[0], 1, count)
+        for k in 0u64 .. n {
+            let shift = constant(mut l, k * 8)
+            let part = binary_op(mut l, ir.Shr, types.U64, values[1], shift)
+            let index = constant(mut l, k)
+            let a = address(mut l, ir.ValueBase(addr), [ir.Byte(index)])
+            emit(mut l, ir.Store(address: a, value: part))
+        }
+        list.new()
     } else if kind == check.LIST_CLEAR {
         let zero = constant(mut l, 0)
         store_word(mut l, values[0], 1, zero)

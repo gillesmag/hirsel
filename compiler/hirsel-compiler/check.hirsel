@@ -123,6 +123,15 @@ pub const ASSERT: u8 = 48
 /// `fail(message)`: a `Fail` failure carrying the message.
 pub const FAIL: u8 = 49
 
+/// `list.put_word_le(mut bytes, value)`: append the value's bytes, least significant first.
+pub const PUT_WORD_LE: u8 = 50
+
+/// `args.len`: the number of program arguments.
+pub const ARGS_LEN: u8 = 51
+
+/// `args.get`: program argument `k`, or `None` past the last.
+pub const ARGS_GET: u8 = 52
+
 pub type Signature {
     params: List[u32],
     modes: List[u8],
@@ -483,6 +492,7 @@ fn resolve_type(
                 ("Stdin", types.STDIN),
                 ("Stderr", types.STDERR),
                 ("Exit", types.EXIT),
+                ("Args", types.ARGS),
                 ("String", types.STRING),
                 ("char", types.CHAR),
             ]
@@ -490,6 +500,7 @@ fn resolve_type(
                 || spelled(m, n, "Stdout")
                 || spelled(m, n, "Stdin")
                 || spelled(m, n, "Stderr")
+                || spelled(m, n, "Args")
             if arity == 0 && capability {
                 match type_item(m, mut c, unit, n, unit)? {
                     Some(t) => return Ok(t),

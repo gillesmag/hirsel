@@ -31,6 +31,7 @@ pub fn runtime_names() -> List[String] {
         "same_bytes",
         "utf8_valid",
         "move_bytes",
+        "arg_text",
     ]
 }
 
@@ -79,7 +80,7 @@ fn byte_address(b: ir.Body, a: ir.AddressId) -> bool {
     }
 }
 
-pub const MAX_NAMES: u64 = 4096
+pub const MAX_NAMES: u64 = 16384
 
 pub type SelectError: key =
     TooManyNames
@@ -131,20 +132,31 @@ fn slot_count(b: ir.Body) -> u64 {
     n
 }
 
-fn mark(mut m: List[bool], n: u64, x: u64, y: u64) {
+// Interference as a bit matrix: row `x` is `words` words from `x * words`, bit `y` set
+// when `x` and `y` exist at once.
+type Clash {
+    words: u64,
+    rows: List[u64]
+}
+
+fn mark(mut m: Clash, x: u64, y: u64) {
     if x != y {
-        m[x * n + y] = true
-        m[y * n + x] = true
+        let a = x * m.words + y / 64
+        m.rows[a] = m.rows[a] | 1u64 << int.narrow(y % 64)
+        let b = y * m.words + x / 64
+        m.rows[b] = m.rows[b] | 1u64 << int.narrow(x % 64)
     }
 }
 
 // Names whose values exist at once: every pair live after one instruction, each
 // result with everything live after it, and each block's parameters with each other
 // and with every name live on entry to the block or after one of its instructions.
-fn interference(b: ir.Body, live: liveness.Live) -> List[bool] {
+fn interference(b: ir.Body, live: liveness.Live) -> Clash {
     let n = live.names
-    let mut m: List[bool] = list.new()
-    list.fill(mut m, n * n, false)
+    let words = (n + 63) / 64
+    let mut rows: List[u64] = list.new()
+    list.fill(mut rows, n * words, 0)
+    let mut m = Clash(words: words, rows: take rows)
     let mut set: List[u64] = list.new()
     let mut uses: List[u64] = list.new()
     let mut defs: List[u64] = list.new()
@@ -161,10 +173,10 @@ fn interference(b: ir.Body, live: liveness.Live) -> List[bool] {
         ir.operands(b, b.insts[k], mut uses, mut defs)
         for p in 0u64 .. list.len(set) {
             for q in 0u64 .. list.len(set) {
-                mark(mut m, n, set[p], set[q])
+                mark(mut m, set[p], set[q])
             }
             for d in 0u64 .. list.len(defs) {
-                mark(mut m, n, defs[d], set[p])
+                mark(mut m, defs[d], set[p])
             }
         }
     }
@@ -190,10 +202,10 @@ fn interference(b: ir.Body, live: liveness.Live) -> List[bool] {
         for p in 0u64 .. int.widen(blk.params.len) {
             let name = ir.value_name(ir.param(b, t, p))
             for q in 0u64 .. int.widen(blk.params.len) {
-                mark(mut m, n, name, ir.value_name(ir.param(b, t, q)))
+                mark(mut m, name, ir.value_name(ir.param(b, t, q)))
             }
             for j in 0u64 .. list.len(set) {
-                mark(mut m, n, name, set[j])
+                mark(mut m, name, set[j])
             }
         }
     }
@@ -238,6 +250,8 @@ pub fn homes(b: ir.Body) -> Result[Homes, SelectError] {
     }
     let clash = interference(b, live)
     let regs = pool()
+    let mut taken: List[bool] = list.new()
+    list.fill(mut taken, list.len(regs), false)
     let mut locs: List[machine.Loc] = list.new()
     for x in 0u64 .. names {
         if f.homes[x] != frame.NO_HOME {
@@ -246,15 +260,28 @@ pub fn homes(b: ir.Body) -> Result[Homes, SelectError] {
         }
         let mut chosen: Option[u8] = None
         if !spill[x] {
-            for r in 0u64 .. list.len(regs) {
-                let mut free = true
-                for y in 0u64 .. x {
-                    if clash[x * names + y] && locs[y] == machine.Reg(regs[r]) {
-                        free = false
+            list.fill_slice(mut taken, 0, list.len(regs), false)
+            for w in 0u64 .. x / 64 + 1 {
+                let bits = clash.rows[x * clash.words + w]
+                if bits == 0 {
+                    continue
+                }
+                for k in 0u64 .. 64 {
+                    let y = w * 64 + k
+                    if y >= x {
                         break
                     }
+                    if (bits >> int.narrow(k)) & 1 == 1 {
+                        for r in 0u64 .. list.len(regs) {
+                            if locs[y] == machine.Reg(regs[r]) {
+                                taken[r] = true
+                            }
+                        }
+                    }
                 }
-                if free {
+            }
+            for r in 0u64 .. list.len(regs) {
+                if !taken[r] {
                     chosen = Some(regs[r])
                     break
                 }
