@@ -1,5 +1,6 @@
 use crate::{Checked, library_id, load_libraries, package, repo};
 use hirsel_core_driver::diagnostics::{DiagnosticPaths, headline};
+use hirsel_core_driver::native::NativeProduct;
 use hirsel_core_driver::{SourceSite, line_column};
 use hirsel_core_eval as eval;
 use hirsel_core_ids::DefPath;
