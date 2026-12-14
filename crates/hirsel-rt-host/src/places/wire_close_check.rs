@@ -153,14 +153,15 @@ pub fn check_link_close_both() -> std::io::Result<()> {
 }
 
 /// The run's end stops and joins a Tier 1 end's pump threads even while its peer stays
-/// connected and silent, with a frame still queued toward it, so the charge the end
-/// paid is released before the run's limits retire.
+/// connected and silent, with a frame queued toward it and a closed direction's sealed
+/// frame never taken, so the charge the end paid is released before the run's limits
+/// retire.
 fn check_run_stop_joins_pumps(
     binding: Binding,
     context: &mut hirsel_rt_kernel::Context,
 ) -> std::io::Result<()> {
     use hirsel_rt_kernel::funding::charge::{Charge, ChargeCell};
-    const ROOM: u64 = 4096;
+    const ROOM: u64 = 3 * carrier::INLINE_LIMIT as u64;
     let bytes = carrier::carrier_room(ROOM).unwrap();
     // SAFETY: the check's context is installed and runs on this thread.
     let payer = unsafe { context.current.payer() };
@@ -177,7 +178,12 @@ fn check_run_stop_joins_pumps(
             paid: Some(cell),
         },
     );
+    end.outbound
+        .push(vec![7; carrier::INLINE_LIMIT + 1])
+        .unwrap();
     end.outbound.push(vec![7; 100]).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    end.apply_close(carrier::CLOSE_OUT);
     binding.places[0].service.bind(end);
     drop(binding);
     assert!(

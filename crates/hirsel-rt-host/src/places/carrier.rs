@@ -5,20 +5,23 @@
 //!
 //! Each queue holds at most `room` frame bytes, counting a frame from the reservation
 //! that admits it (before any copy) until its storage is freed: a taken frame keeps its
-//! bytes until the receive has installed it, and a pump thread keeps a frame's bytes
-//! until its record is written or the body it reads is queued. The opening or accepting
-//! task's limit pays [`carrier_room`] for an end at bind; the end and its pump threads
-//! each hold that charge, and the last of them to retire refunds it once.
+//! bytes until the receive has installed it, a write thread keeps an inline frame's bytes
+//! until its record is written and a sealed frame's until the peer has taken its `memfd`,
+//! and a read thread keeps a body's bytes, reserved before it takes the record, until the
+//! body is queued. The opening or accepting task's limit pays [`carrier_room`] for an end
+//! at bind; the end and its pump threads each hold that charge, and the last of them to
+//! retire refunds it once.
+mod record;
+
 use super::link::{Rights, Waiter};
-use crate::host::link_rights;
 use hirsel_rt_kernel::funding::charge::ChargeCell;
+pub(super) use record::{INLINE_LIMIT, SEALED, write_frame_parts, write_frame_parts_with};
+use record::{
+    RECEIPT_POLL_FIRST, RECEIPT_POLL_LAST, ReadFrame, Sent, peer_hung_up, read_frame, write_frame,
+};
 use std::{
     collections::VecDeque,
-    io::{self, IoSlice, Write},
-    os::{
-        fd::{AsFd, AsRawFd, OwnedFd},
-        unix::net::UnixStream,
-    },
+    os::{fd::OwnedFd, unix::net::UnixStream},
     sync::{
         Arc, Condvar, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU8, AtomicU64, Ordering},
@@ -66,7 +69,11 @@ struct QueueState {
     room: u64,
     /// Slots reserved by a read thread for a body it is still reading.
     staged: usize,
+    /// Slots of sealed frames written whose `memfd` the peer has not yet taken.
+    sent: usize,
     closed: bool,
+    /// The run's end stopped the pump: sealed frames written stop holding room.
+    stopped: bool,
     /// The one task parked on an empty queue; it is woken, never handed a frame.
     waiter: Option<Waiter>,
     /// The one task parked on a full queue; it is woken, never takes ownership of the frame.
@@ -75,7 +82,7 @@ struct QueueState {
 
 impl QueueState {
     fn fits(&self, len: u64) -> bool {
-        self.frames.len() + self.staged < QUEUE_LIMIT && self.used + len <= self.room
+        self.frames.len() + self.staged + self.sent < QUEUE_LIMIT && self.used + len <= self.room
     }
 }
 
@@ -90,6 +97,12 @@ pub(super) enum Pushed {
     Parked,
     Busy,
     TooLarge,
+}
+
+enum Next {
+    Frame(Frame),
+    Closed,
+    Idle,
 }
 
 pub(super) enum Taken {
@@ -134,7 +147,9 @@ impl Queue {
                 used: 0,
                 room,
                 staged: 0,
+                sent: 0,
                 closed: false,
+                stopped: false,
                 waiter: None,
                 send_waiter: None,
             }),
@@ -166,6 +181,20 @@ impl Queue {
         if staged {
             state.staged -= 1;
         }
+        self.wake_sender(&mut state);
+    }
+
+    /// Keep a written sealed frame's bytes and slot after its lease, until [`Self::release_sent`].
+    fn hold_sent(&self, mut lease: Lease) -> u64 {
+        lease.queue = None;
+        self.lock().sent += 1;
+        lease.len
+    }
+
+    fn release_sent(&self, len: u64, frames: usize) {
+        let mut state = self.lock();
+        state.used -= len;
+        state.sent -= frames;
         self.wake_sender(&mut state);
     }
 
@@ -286,6 +315,28 @@ impl Queue {
         self.wake_sender(&mut state);
     }
 
+    /// Close, and wake a write thread waiting for its peer to take sealed frames.
+    fn stop(&self) {
+        let mut state = self.lock();
+        state.stopped = true;
+        state.closed = true;
+        self.wake(&mut state);
+        self.wake_sender(&mut state);
+    }
+
+    /// Whether the pump was stopped, waiting up to `within` for it.
+    fn stopped_within(&self, within: Duration) -> bool {
+        let state = self.lock();
+        if state.stopped {
+            return true;
+        }
+        self.ready
+            .wait_timeout(state, within)
+            .unwrap_or_else(PoisonError::into_inner)
+            .0
+            .stopped
+    }
+
     /// A read thread's reservation of `len` body bytes and one slot, before it reads the
     /// body: it waits for room rather than refuse. None once closed.
     fn stage_blocking(self: &Arc<Self>, len: u64) -> Option<Lease> {
@@ -323,26 +374,39 @@ impl Queue {
         true
     }
 
-    /// A pump thread's take: the next frame, or None once closed and drained.
-    fn take_blocking(self: &Arc<Self>) -> Option<Frame> {
+    /// A write thread's take: the next frame, `Closed` once closed and drained, or `Idle`
+    /// when `within` passes first.
+    fn next(self: &Arc<Self>, within: Option<Duration>) -> Next {
+        let until = within.map(|within| Instant::now() + within);
         let mut state = self.lock();
         loop {
             if let Some(bytes) = state.frames.pop_front() {
                 self.wake_sender(&mut state);
                 drop(state);
                 let lease = self.lease(bytes.len() as u64);
-                return Some(Frame {
+                return Next::Frame(Frame {
                     bytes,
                     _lease: lease,
                 });
             }
             if state.closed {
-                return None;
+                return Next::Closed;
             }
-            state = self
-                .ready
-                .wait(state)
-                .unwrap_or_else(PoisonError::into_inner);
+            state = match until {
+                None => self
+                    .ready
+                    .wait(state)
+                    .unwrap_or_else(PoisonError::into_inner),
+                Some(until) => {
+                    let Some(left) = until.checked_duration_since(Instant::now()) else {
+                        return Next::Idle;
+                    };
+                    self.ready
+                        .wait_timeout(state, left)
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .0
+                }
+            };
         }
     }
 }
@@ -361,7 +425,7 @@ impl Pump {
     /// and a thread waiting for room or frames wakes; queued frames are dropped.
     pub(super) fn stop(&self) {
         self.inbound.close();
-        self.outbound.close();
+        self.outbound.stop();
         let _ = self.control.shutdown(std::net::Shutdown::Both);
     }
 
@@ -674,8 +738,11 @@ fn side(
 /// reads into the inbound queue. A frame up to `INLINE_LIMIT` rides inline as
 /// `u64 len ‖ frame`; a longer one rides as `u64 (len | SEALED)` with one sealed `memfd`
 /// of exactly `len` bytes on its first byte, or inline where no sealed `memfd` can be
-/// made. The read thread reads a record's header, waits for `len` bytes of inbound room
-/// and only then reads the body, so a full queue backs up into the socket. A record
+/// made. The read thread peeks a record's header, waits for `len` bytes of inbound room
+/// and only then takes the record, so a full queue backs up into the socket and a
+/// sealed frame's `memfd` reaches it only once its room is reserved. The write thread
+/// keeps a sealed frame's bytes in the outbound room until the peer has taken it, even
+/// past a close of its direction, until the peer is gone or the run's end stops it. A record
 /// longer than the room breaks the link. A clean half-close shuts down only its
 /// direction; a broken socket or invalid record closes both directions.
 pub(super) fn pump(socket: OwnedFd, room: Room) -> Endpoint {
@@ -696,14 +763,31 @@ pub(super) fn pump(socket: OwnedFd, room: Room) -> Endpoint {
         .name("hirsel-link-write".into())
         .spawn(move || {
             let _paid = write_paid;
-            let mut socket = socket;
-            while let Some(frame) = outbound.take_blocking() {
-                if write_frame(&mut socket, frame).is_err() {
-                    break;
+            let mut sent = Sent::new(outbound.clone());
+            let mut idle = RECEIPT_POLL_FIRST;
+            loop {
+                sent.settle(&socket);
+                let within = (!sent.frames.is_empty()).then_some(idle);
+                match outbound.next(within) {
+                    Next::Frame(frame) => {
+                        idle = RECEIPT_POLL_FIRST;
+                        if write_frame(&socket, frame, &mut sent).is_err() {
+                            break;
+                        }
+                    }
+                    Next::Idle => idle = (idle * 2).min(RECEIPT_POLL_LAST),
+                    Next::Closed => break,
                 }
             }
             outbound.close();
             let _ = socket.shutdown(std::net::Shutdown::Write);
+            loop {
+                sent.settle(&socket);
+                if sent.frames.is_empty() || outbound.stopped_within(idle) {
+                    break;
+                }
+                idle = (idle * 2).min(RECEIPT_POLL_LAST);
+            }
         });
     let Ok(wrote) = wrote else {
         return Endpoint::closed();
@@ -750,117 +834,4 @@ pub(super) fn pump(socket: OwnedFd, room: Room) -> Endpoint {
         outbound: end.outbound.clone(),
     });
     end
-}
-
-/// Whether the peer has closed its socket entirely (both directions), as opposed to a
-/// half-close (`SHUT_WR` on the peer or `SHUT_RD` locally).
-fn peer_hung_up(stream: &UnixStream) -> bool {
-    let mut pfd = libc::pollfd {
-        fd: stream.as_raw_fd(),
-        events: 0,
-        revents: 0,
-    };
-    // SAFETY: `pfd` is a valid single-element array for the live fd.
-    let rc = unsafe { libc::poll(&raw mut pfd, 1, 0) };
-    rc > 0 && (pfd.revents & (libc::POLLHUP | libc::POLLERR)) != 0
-}
-
-enum ReadFrame {
-    Queued,
-    /// The inbound queue closed while the record waited for room.
-    Closed,
-    Eof,
-    Broken,
-}
-
-/// The longest frame a Tier 1 record carries inline when a sealed `memfd` can be made.
-pub(super) const INLINE_LIMIT: usize = 4096;
-/// The record-header bit that says the frame rides in the record's sealed `memfd`.
-pub(super) const SEALED: u64 = 1 << 63;
-
-/// Write one frame's record. A sealed `memfd` replaces the frame's heap copy before the
-/// send, so the frame's room covers whichever copy exists until the record is written.
-fn write_frame(socket: &mut UnixStream, frame: Frame) -> std::io::Result<()> {
-    let Frame { bytes, _lease } = frame;
-    if bytes.len() > INLINE_LIMIT
-        && let Some(fd) = link_rights::sealed(&bytes)
-    {
-        let header = (bytes.len() as u64 | SEALED).to_le_bytes();
-        drop(bytes);
-        let n = link_rights::send_with_right(socket, &header, fd.as_fd())?;
-        return socket.write_all(&header[n..]);
-    }
-    write_frame_parts(socket, &(bytes.len() as u64).to_le_bytes(), &bytes)
-}
-
-pub(super) fn write_frame_parts(
-    socket: &UnixStream,
-    header: &[u8; 8],
-    body: &[u8],
-) -> io::Result<()> {
-    write_frame_parts_with(header, body, |parts| link_rights::send(socket, parts, None))
-}
-
-pub(super) fn write_frame_parts_with(
-    header: &[u8; 8],
-    body: &[u8],
-    mut send: impl FnMut(&[IoSlice<'_>]) -> io::Result<usize>,
-) -> io::Result<()> {
-    let mut parts = [IoSlice::new(header), IoSlice::new(body)];
-    let mut remaining = parts.as_mut_slice();
-    while !remaining.is_empty() {
-        let written = send(remaining)?;
-        if written == 0 {
-            return Err(io::ErrorKind::WriteZero.into());
-        }
-        IoSlice::advance_slices(&mut remaining, written);
-    }
-    Ok(())
-}
-
-fn read_frame(reader: &mut Rights, inbound: &Arc<Queue>) -> ReadFrame {
-    let mut word = [0; 8];
-    let Some(first) = reader.receive(&mut word) else {
-        return if reader.fds.is_empty() {
-            ReadFrame::Eof
-        } else {
-            ReadFrame::Broken
-        };
-    };
-    if first < word.len() && reader.read_exact(&mut word[first..]).is_none() {
-        return ReadFrame::Broken;
-    }
-    let word = u64::from_le_bytes(word);
-    let fd = reader.fds.pop();
-    let Ok(len) = usize::try_from(word & !SEALED) else {
-        return ReadFrame::Broken;
-    };
-    if len > FRAME_LIMIT || len as u64 > inbound.lock().room {
-        return ReadFrame::Broken;
-    }
-    let sealed = word & SEALED != 0;
-    if sealed != fd.is_some() || (sealed && len <= INLINE_LIMIT) {
-        return ReadFrame::Broken;
-    }
-    let Some(lease) = inbound.stage_blocking(len as u64) else {
-        return ReadFrame::Closed;
-    };
-    let frame = match fd {
-        Some(fd) => match link_rights::unseal(fd, len) {
-            Some(frame) => frame,
-            None => return ReadFrame::Broken,
-        },
-        None => {
-            let mut frame = vec![0; len];
-            if reader.read_exact(&mut frame).is_none() || !reader.fds.is_empty() {
-                return ReadFrame::Broken;
-            }
-            frame
-        }
-    };
-    if inbound.push_staged(lease, frame) {
-        ReadFrame::Queued
-    } else {
-        ReadFrame::Closed
-    }
 }

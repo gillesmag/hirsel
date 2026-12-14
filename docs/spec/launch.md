@@ -3442,8 +3442,9 @@ is taken after the `Net` check and before the Hub is asked. It fails with an ord
 capacity failure when it does not fit, and it is refunded at once on any answer but a
 link. A linked end keeps the charge until the end closes or the run ends. A send copies
 its frame only once the frame fits the outbound room, and a frame longer than `room`
-answers `TooLarge`. Queued frames, frames taken but not yet installed, and a Tier 1 body
-being read all count against the room of their direction. At the run's end every link
+answers `TooLarge`. Queued frames, frames taken but not yet installed, a Tier 1 body
+being read, and a Tier 1 frame sent in a sealed `memfd` until the peer's carrier has taken
+it all count against the room of their direction. At the run's end every link
 closes without waiting on its peer, and its carrier threads are joined, so every charge is
 refunded before the run's limits retire.
 A re-registration, stop, move or revocation closes the link, and the next `wire` resolves

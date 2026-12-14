@@ -341,7 +341,77 @@ pub fn check_link_carriers() -> std::io::Result<()> {
     assert_eq!(received(&near)?, Some(large.clone()));
     check_inline_short_writes()?;
     check_sealed_records(&large)?;
-    check_room_bound()
+    check_room_bound()?;
+    check_sealed_in_flight()
+}
+
+/// A sealed frame's bytes stay in the sender's room until the peer takes its `memfd`, not
+/// only until the kernel accepts the record: a peer that reads nothing can be handed no
+/// more than the room's worth of frames, each record it takes frees one frame, a closed
+/// direction keeps holding what was never taken, and a peer that goes away frees it all.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a unit check stops at the first broken exchange"
+)]
+fn check_sealed_in_flight() -> std::io::Result<()> {
+    use super::carrier::{CLOSE_OUT, INLINE_LIMIT, Room, SEALED, pump};
+    use std::time::Duration;
+    const LEN: usize = INLINE_LIMIT + 1;
+    const FRAMES: u64 = 4;
+    const ROOM: u64 = FRAMES * LEN as u64;
+    if crate::host::link_rights::sealed(&[0; LEN]).is_none() {
+        return Ok(());
+    }
+    let (ours, peer) = UnixStream::pair()?;
+    let end = pump(ours.into(), Room::unpaid(ROOM));
+    let fill = |from: u64| {
+        let (mut pushed, mut idle) = (from, 0);
+        while idle < 40 {
+            if end.outbound.push(vec![pushed as u8; LEN]).is_ok() {
+                pushed += 1;
+                idle = 0;
+            } else {
+                idle += 1;
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        pushed
+    };
+    let settled = |want: u64| {
+        for _ in 0..400 {
+            if end.outbound.used() == want {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    };
+    assert_eq!(
+        fill(0),
+        FRAMES,
+        "frames handed to a peer that reads nothing"
+    );
+    assert_eq!(end.outbound.used(), ROOM);
+    let mut raw = link::Rights {
+        stream: peer,
+        fds: Vec::new(),
+    };
+    let mut word = [0; 8];
+    raw.read_exact(&mut word).unwrap();
+    assert_eq!(u64::from_le_bytes(word), LEN as u64 | SEALED);
+    assert_eq!(raw.fds.len(), 1);
+    assert_eq!(fill(FRAMES), FRAMES + 1, "one taken record frees one frame");
+    assert_eq!(end.outbound.used(), ROOM);
+    end.apply_close(CLOSE_OUT);
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(
+        end.outbound.used(),
+        ROOM,
+        "a closed direction dropped frames its peer never took"
+    );
+    drop(raw);
+    assert!(settled(0), "a gone peer's frames kept their room");
+    Ok(())
 }
 
 /// With a reader that stops taking, neither the sender's outbound queue nor the reader's

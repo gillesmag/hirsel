@@ -71,6 +71,45 @@ pub(crate) fn receive(
     }
 }
 
+/// The bytes `stream` holds for the next read, up to `buf`, left in place with any
+/// descriptor riding on them; 0 at end of stream, None on an error.
+pub(crate) fn peek(stream: &UnixStream, buf: &mut [u8]) -> Option<usize> {
+    loop {
+        // SAFETY: recv writes at most `buf.len()` bytes into the live buffer.
+        let n = unsafe {
+            libc::recv(
+                stream.as_raw_fd(),
+                buf.as_mut_ptr().cast(),
+                buf.len(),
+                libc::MSG_PEEK,
+            )
+        };
+        if n >= 0 {
+            return Some(n as usize);
+        }
+        if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return None;
+        }
+    }
+}
+
+/// The bytes written to `stream` that its peer has not yet read, by the kernel's own
+/// count of the buffers it still holds; None where the host keeps no such count.
+pub(crate) fn unread(stream: &UnixStream) -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        let mut unread: libc::c_int = 0;
+        // SAFETY: SIOCOUTQ writes one int for the live socket.
+        let rc = unsafe { libc::ioctl(stream.as_raw_fd(), libc::TIOCOUTQ, &raw mut unread) };
+        (rc == 0).then(|| u64::try_from(unread).ok()).flatten()
+    }
+    #[cfg(target_vendor = "apple")]
+    {
+        let _ = stream;
+        None
+    }
+}
+
 /// One `sendmsg` of `bytes` with `fd` as `SCM_RIGHTS` on the first byte; the count sent.
 pub(crate) fn send_with_right(
     stream: &UnixStream,
