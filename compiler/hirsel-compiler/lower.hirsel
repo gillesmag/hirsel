@@ -52,6 +52,13 @@ type Lower {
 
 type Values = Option[List[ir.ValueId]]
 
+type Place {
+    local: u64,
+    at: Option[ir.ValueId],
+    offset: u64,
+    byte: bool
+}
+
 fn value(mut l: Lower) -> ir.ValueId {
     let v = ir.ValueId(id: l.values)
     l.values += 1
@@ -161,7 +168,7 @@ fn int_type(t: u32) -> ir.Int {
         ir.U8
     } else if t == types.U16 {
         ir.U16
-    } else if t == types.U32 {
+    } else if t == types.U32 || t == types.CHAR {
         ir.U32
     } else if t == types.I8 {
         ir.I8
@@ -481,6 +488,9 @@ fn expr(
         return Ok(Some([constant(mut l, c.bits[at])]))
     }
     let ty = c.types[at]
+    if c.kind[at] == check.CONSTANT {
+        return expr(m, c, mut l, m.constants[int.widen(c.target[at])].value)
+    }
     if c.kind[at] == check.VARIANT {
         match source.syntax.expr(m, e) {
             Call(..) => {}
@@ -690,13 +700,23 @@ fn expr(
             l.cur = Some(exit)
             list.new()
         }
-        For(iter: it, body: b, ..) => {
-            let Interval(low: lo, high: hi, ..) = source.syntax.expr(m, it) else {
-                return refuse(m, e, "`for` outside the subset")
+        For(pattern: pt, iter: it, body: b, ..) => {
+            let (it_ty, low, high, items) = match source.syntax.expr(m, it) {
+                Interval(low: lo, high: hi, ..) => {
+                    let low = one(sub(m, c, mut l, lo)?)
+                    let high = one(sub(m, c, mut l, hi)?)
+                    (type_at(c, it), low, high, (None : Option[ir.ValueId]))
+                }
+                _ => {
+                    let p = one(sub(m, c, mut l, it)?)
+                    if l.cur == None {
+                        return Ok(None)
+                    }
+                    let low = constant(mut l, 0)
+                    let high = read_word(mut l, p, 1)
+                    (types.U64, low, high, Some(p))
+                }
             }
-            let it_ty = type_at(c, it)
-            let low = one(sub(m, c, mut l, lo)?)
-            let high = one(sub(m, c, mut l, hi)?)
             if l.cur == None {
                 return Ok(None)
             }
@@ -715,8 +735,17 @@ fn expr(
             let more = compare(mut l, ir.Lt, it_ty, i, high)
             branch(mut l, more, body, exit)
             l.cur = Some(body)
-            let local: u64 = int.widen(c.target[at])
-            l.words[local] = [i]
+            let v = match items {
+                Some(p) => {
+                    let el = c.pat_ty[int.widen(pt.index)]
+                    let size = constant(mut l, element_size(m, c, el))
+                    let addr = one(runtime(mut l, "list_at", [p, i, size], 1, true))
+                    element(m, c, mut l, el, addr)
+                }
+                None => [i],
+            }
+            let never = block(mut l, 0)
+            test(m, c, mut l, pt, v, never, true)?
             list.push(mut l.loops, Frame(head: step, exit: exit))
             let _ = sub(m, c, mut l, b)?
             jump(mut l, step, list.new())
@@ -837,13 +866,19 @@ fn direct_args(
     mut out: List[ir.Arg],
 ) -> Result[(), String] {
     let mut values: List[List[ir.ValueId]] = list.new()
+    let mut places: List[Place] = list.new()
     for i in 0u64 .. int.widen(args.len) {
         let a = m.args[int.widen(args.start) + i]
         if a.mode == source.syntax.MUT {
+            let Some(p) = place(m, c, mut l, a.value)? else {
+                return Ok(())
+            }
             list.push(mut values, list.new())
+            list.push(mut places, p)
         } else {
             let v = sub(m, c, mut l, a.value)?
             list.push(mut values, take v)
+            list.push(mut places, Place(local: 0, at: None, offset: 0, byte: false))
         }
     }
     if l.cur == None {
@@ -853,27 +888,65 @@ fn direct_args(
         let addr = slot_address(mut l, result)
         list.push(mut out, ir.ByAddress(addr))
     }
+    let mut words: List[ir.ValueId] = list.new()
     for i in 0u64 .. int.widen(args.len) {
         let a = m.args[int.widen(args.start) + i]
         if a.mode != source.syntax.MUT {
-            for k in 0u64 .. list.len(values[i]) {
-                list.push(mut out, ir.ByValue(values[i][k]))
+            let n = list.len(values[i])
+            if n <= 1 {
+                list.append(mut words, values[i])
+                continue
             }
+            let first = slots_for(mut l, n)
+            for k in 0u64 .. n {
+                let a = slot_address(mut l, first - int.narrow(k))
+                emit(mut l, ir.Store(address: a, value: values[i][k]))
+            }
+            let addr = slot_address(mut l, first)
+            list.push(mut out, ir.ByAddress(addr))
             continue
         }
-        let local: u64 = int.widen(c.target[int.widen(a.value.index)])
-        let p = l.ptr[local]
-        if p != check.NONE {
-            list.push(mut out, ir.ByValue(ir.ValueId(id: p)))
+        let p = places[i]
+        if p.at == None && p.offset == 0 && l.ptr[p.local] != check.NONE {
+            list.push(mut out, ir.ByValue(ir.ValueId(id: l.ptr[p.local])))
         } else {
-            if l.slot[local] == check.NONE {
+            if p.at == None && l.slot[p.local] == check.NONE && l.ptr[p.local] == check.NONE {
                 return Error("a `mut` argument without a home")
             }
-            let addr = slot_address(mut l, l.slot[local])
+            let addr = spot(mut l, p, 0)
             list.push(mut out, ir.ByAddress(addr))
         }
     }
+    let Some(held) = in_registers(list.len(out), list.len(words)) else {
+        return Error("a call with more address arguments than registers")
+    }
+    for k in 0u64 .. held {
+        list.push(mut out, ir.ByValue(words[k]))
+    }
+    if held < list.len(words) {
+        let first = slots_for(mut l, list.len(words) - held)
+        for k in held .. list.len(words) {
+            let a = slot_address(mut l, first - int.narrow(k - held))
+            emit(mut l, ir.Store(address: a, value: words[k]))
+        }
+        let addr = slot_address(mut l, first)
+        list.push(mut out, ir.ByAddress(addr))
+    }
     Ok(())
+}
+
+// Arguments travel as the hidden result address, then one address per `mut` or
+// multi-word parameter, then the remaining words in parameter order. Of `words` value words
+// after `fixed` address arguments, this many take registers; the rest follow in a block
+// whose address takes the last register.
+fn in_registers(fixed: u64, words: u64) -> Option[u64] {
+    if fixed + words <= machine.ARGS {
+        return Some(words)
+    }
+    if fixed >= machine.ARGS {
+        return None
+    }
+    Some(machine.ARGS - 1 - fixed)
 }
 
 fn new_list(mut l: Lower, el: u32, size: u64, items: List[List[ir.ValueId]]) -> List[ir.ValueId] {
@@ -952,6 +1025,205 @@ fn checked(mut l: Lower, op: u8, t: u32, a: ir.ValueId, b: ir.ValueId) -> List[i
     jump(mut l, join, [tag, r])
     l.cur = Some(join)
     params_of(l, join)
+}
+
+// `yes` when `condition` holds, else `no`; both are already computed.
+fn select(mut l: Lower, condition: ir.ValueId, yes: ir.ValueId, no: ir.ValueId) -> ir.ValueId {
+    let a = block(mut l, 0)
+    let b = block(mut l, 0)
+    let join = block(mut l, 1)
+    branch(mut l, condition, a, b)
+    l.cur = Some(a)
+    jump(mut l, join, [yes])
+    l.cur = Some(b)
+    jump(mut l, join, [no])
+    l.cur = Some(join)
+    params_of(l, join)[0]
+}
+
+// The last element of the list at `ptr`, removed, as an `Option` of `words` words.
+fn pop(
+    m: source.syntax.Module,
+    c: check.Checked,
+    mut l: Lower,
+    ptr: ir.ValueId,
+    el: u32,
+    n_words: u64,
+) -> List[ir.ValueId] {
+    let none = block(mut l, 0)
+    let some = block(mut l, 0)
+    let join = block(mut l, n_words)
+    let n = read_word(mut l, ptr, 1)
+    let zero = constant(mut l, 0)
+    let empty = compare(mut l, ir.Eq, types.U64, n, zero)
+    branch(mut l, empty, none, some)
+    l.cur = Some(none)
+    let mut nothing: List[ir.ValueId] = list.new()
+    zeros(mut l, n_words, mut nothing)
+    jump(mut l, join, nothing)
+    l.cur = Some(some)
+    let tag = constant(mut l, 1)
+    let last = binary_op(mut l, ir.Sub, types.U64, n, tag)
+    let size = constant(mut l, element_size(m, c, el))
+    let addr = one(runtime(mut l, "list_at", [ptr, last, size], 1, true))
+    let mut out: List[ir.ValueId] = [tag]
+    list.append(mut out, element(m, c, mut l, el, addr))
+    zeros(mut l, n_words - list.len(out), mut out)
+    store_word(mut l, ptr, 1, last)
+    jump(mut l, join, out)
+    l.cur = Some(join)
+    params_of(l, join)
+}
+
+// Append `count` copies of the element `x` to the list at `ptr`.
+fn fill(
+    m: source.syntax.Module,
+    c: check.Checked,
+    mut l: Lower,
+    ptr: ir.ValueId,
+    count: ir.ValueId,
+    el: u32,
+    x: List[ir.ValueId],
+) {
+    let s = l.slots
+    l.slots += 1
+    let zero = constant(mut l, 0)
+    let a = slot_address(mut l, s)
+    emit(mut l, ir.Store(address: a, value: zero))
+    let head = block(mut l, 0)
+    let body = block(mut l, 0)
+    let exit = block(mut l, 0)
+    jump(mut l, head, list.new())
+    l.cur = Some(head)
+    let ha = slot_address(mut l, s)
+    let i = load(mut l, ha)
+    let more = compare(mut l, ir.Lt, types.U64, i, count)
+    branch(mut l, more, body, exit)
+    l.cur = Some(body)
+    let size = constant(mut l, element_size(m, c, el))
+    let addr = one(runtime(mut l, "list_reserve", [ptr, size], 1, true))
+    if el == types.U8 {
+        let b = byte_at(mut l, addr)
+        emit(mut l, ir.Store(address: b, value: x[0]))
+    } else {
+        for k in 0u64 .. list.len(x) {
+            store_word(mut l, addr, int.narrow(k), x[k])
+        }
+    }
+    let step = constant(mut l, 1)
+    let next = binary_op(mut l, ir.Add, types.U64, i, step)
+    let na = slot_address(mut l, s)
+    emit(mut l, ir.Store(address: na, value: next))
+    jump(mut l, head, list.new())
+    l.cur = Some(exit)
+}
+
+// The value of ASCII digit `b` in `radix`, as an `Option[u8]`.
+fn ascii_digit(mut l: Lower, b: ir.ValueId, radix: ir.ValueId) -> List[ir.ValueId] {
+    let decimal = block(mut l, 0)
+    let rest = block(mut l, 0)
+    let letter = block(mut l, 0)
+    let other = block(mut l, 0)
+    let got = block(mut l, 1)
+    let zero = constant(mut l, 48)
+    let nine = constant(mut l, 57)
+    let ge = compare(mut l, ir.Ge, types.U64, b, zero)
+    let le = compare(mut l, ir.Le, types.U64, b, nine)
+    let digit = binary_op(mut l, ir.BitAnd, types.U64, ge, le)
+    branch(mut l, digit, decimal, rest)
+    l.cur = Some(decimal)
+    let d = binary_op(mut l, ir.Sub, types.U64, b, zero)
+    jump(mut l, got, [d])
+    l.cur = Some(rest)
+    let case = constant(mut l, 32)
+    let lower = binary_op(mut l, ir.BitOr, types.U64, b, case)
+    let a = constant(mut l, 97)
+    let z = constant(mut l, 122)
+    let la = compare(mut l, ir.Ge, types.U64, lower, a)
+    let lz = compare(mut l, ir.Le, types.U64, lower, z)
+    let alpha = binary_op(mut l, ir.BitAnd, types.U64, la, lz)
+    branch(mut l, alpha, letter, other)
+    l.cur = Some(letter)
+    let base = constant(mut l, 87)
+    let v = binary_op(mut l, ir.Sub, types.U64, lower, base)
+    jump(mut l, got, [v])
+    l.cur = Some(other)
+    let none = constant(mut l, 36)
+    jump(mut l, got, [none])
+    l.cur = Some(got)
+    let value = params_of(l, got)[0]
+    let ok = compare(mut l, ir.Lt, types.U64, value, radix)
+    [ok, binary_op(mut l, ir.Mul, types.U64, value, ok)]
+}
+
+// `v * radix + d` as an `Option[u64]`: None when it would exceed `limit`.
+fn accumulate_digit(
+    mut l: Lower,
+    v: ir.ValueId,
+    radix: ir.ValueId,
+    d: ir.ValueId,
+    limit: ir.ValueId,
+) -> List[ir.ValueId] {
+    let none = block(mut l, 0)
+    let room = block(mut l, 0)
+    let some = block(mut l, 0)
+    let join = block(mut l, 2)
+    let big = compare(mut l, ir.Gt, types.U64, d, limit)
+    branch(mut l, big, none, room)
+    l.cur = Some(room)
+    let left = binary_op(mut l, ir.Sub, types.U64, limit, d)
+    let most = binary_op(mut l, ir.Div, types.U64, left, radix)
+    let over = compare(mut l, ir.Gt, types.U64, v, most)
+    branch(mut l, over, none, some)
+    l.cur = Some(none)
+    let n0 = constant(mut l, 0)
+    let n1 = constant(mut l, 0)
+    jump(mut l, join, [n0, n1])
+    l.cur = Some(some)
+    let scaled = binary_op(mut l, ir.Mul, types.U64, v, radix)
+    let r = binary_op(mut l, ir.Add, types.U64, scaled, d)
+    let tag = constant(mut l, 1)
+    jump(mut l, join, [tag, r])
+    l.cur = Some(join)
+    params_of(l, join)
+}
+
+// The bytes the UTF-8 encoding of scalar `c` takes.
+fn utf8_len(mut l: Lower, c: ir.ValueId) -> ir.ValueId {
+    let one = constant(mut l, 1)
+    let mut n = one
+    let bounds: List[u64] = [128, 2048, 65536]
+    for i in 0u64 .. list.len(bounds) {
+        let k = constant(mut l, bounds[i])
+        let past = compare(mut l, ir.Ge, types.U64, c, k)
+        n = binary_op(mut l, ir.Add, types.U64, n, past)
+    }
+    n
+}
+
+// Byte `j` of the UTF-8 encoding of scalar `c`, for `j` below its length.
+fn utf8_byte(mut l: Lower, c: ir.ValueId, j: ir.ValueId) -> ir.ValueId {
+    let n = utf8_len(mut l, c)
+    let one = constant(mut l, 1)
+    let after = binary_op(mut l, ir.Sub, types.U64, n, one)
+    let left = binary_op(mut l, ir.Sub, types.U64, after, j)
+    let six = constant(mut l, 6)
+    let shift = binary_op(mut l, ir.Mul, types.U64, left, six)
+    let part = binary_op(mut l, ir.Shr, types.U64, c, shift)
+    let lead_bits = constant(mut l, 65280)
+    let lead_wide = binary_op(mut l, ir.Shr, types.U64, lead_bits, n)
+    let low = constant(mut l, 255)
+    let prefix = binary_op(mut l, ir.BitAnd, types.U64, lead_wide, low)
+    let lead = binary_op(mut l, ir.BitOr, types.U64, prefix, part)
+    let mask = constant(mut l, 63)
+    let bits = binary_op(mut l, ir.BitAnd, types.U64, part, mask)
+    let mark = constant(mut l, 128)
+    let follow = binary_op(mut l, ir.BitOr, types.U64, mark, bits)
+    let zero = constant(mut l, 0)
+    let first = compare(mut l, ir.Eq, types.U64, j, zero)
+    let multi = select(mut l, first, lead, follow)
+    let single = compare(mut l, ir.Eq, types.U64, n, one)
+    select(mut l, single, c, multi)
 }
 
 fn call_expr(
@@ -1047,6 +1319,52 @@ fn call_expr(
         }
     } else if kind == check.SAME_WORDS {
         values
+    } else if kind == check.LIST_IS_EMPTY {
+        let n = read_word(mut l, values[0], 1)
+        let zero = constant(mut l, 0)
+        [compare(mut l, ir.Eq, types.U64, n, zero)]
+    } else if kind == check.LIST_TRUNCATE {
+        let n = read_word(mut l, values[0], 1)
+        let less = compare(mut l, ir.Lt, types.U64, values[1], n)
+        let kept = select(mut l, less, values[1], n)
+        store_word(mut l, values[0], 1, kept)
+        list.new()
+    } else if kind == check.LIST_POP {
+        let Some(el) = types.option_of(c.tys, ty) else {
+            return refuse(m, e, "pop of a non-list")
+        }
+        pop(m, c, mut l, values[0], el, words(m, c, ty))
+    } else if kind == check.LIST_FILL {
+        let el = type_at(c, m.args[int.widen(args.start) + 2].value)
+        fill(m, c, mut l, values[0], values[1], el, slice(values, 2, list.len(values) - 2))
+        list.new()
+    } else if kind == check.ASCII_DIGIT {
+        ascii_digit(mut l, values[0], values[1])
+    } else if kind == check.ACCUMULATE_DIGIT {
+        accumulate_digit(mut l, values[0], values[1], values[2], values[3])
+    } else if kind == check.WRAPPING_NEG {
+        let zero = constant(mut l, 0)
+        let nil = compare(mut l, ir.Eq, types.U64, values[0], zero)
+        let max = constant(mut l, unsigned_max(ty))
+        let below = binary_op(mut l, ir.BitXor, types.U64, values[0], max)
+        let some = compare(mut l, ir.Ne, types.U64, values[0], zero)
+        let neg = binary_op(mut l, ir.Add, types.U64, below, some)
+        [select(mut l, nil, zero, neg)]
+    } else if kind == check.CHAR_FROM {
+        let v = values[0]
+        let low = constant(mut l, 55296)
+        let high = constant(mut l, 57343)
+        let top = constant(mut l, 1114111)
+        let below = compare(mut l, ir.Lt, types.U64, v, low)
+        let above = compare(mut l, ir.Gt, types.U64, v, high)
+        let within = compare(mut l, ir.Le, types.U64, v, top)
+        let upper = binary_op(mut l, ir.BitAnd, types.U64, above, within)
+        let valid = binary_op(mut l, ir.BitOr, types.U64, below, upper)
+        [valid, binary_op(mut l, ir.Mul, types.U64, v, valid)]
+    } else if kind == check.UTF8_LEN {
+        [utf8_len(mut l, values[0])]
+    } else if kind == check.UTF8_BYTE {
+        [utf8_byte(mut l, values[0], values[1])]
     } else if kind == check.WRITE_BYTES {
         runtime(mut l, "write_bytes", [values[0]], 1, false)
     } else {
@@ -1081,13 +1399,16 @@ fn statement(
             let _ = expr(m, c, mut l, x)?
         }
         Assign(op: op, target: x, value: v, token: t) => {
-            let Some((local, offset)) = place(m, c, x) else {
+            let Some(root) = place_root(m, c, x) else {
                 let at = source.syntax.token(m, t).span.start
                 return Error("@\(at): assignment outside the subset")
             }
-            if l.slot[local] == check.NONE && l.ptr[local] == check.NONE {
+            if l.slot[root] == check.NONE && l.ptr[root] == check.NONE {
                 let at = source.syntax.token(m, t).span.start
                 return Error("@\(at): assignment to a local without a home")
+            }
+            let Some(p) = place(m, c, mut l, x)? else {
+                return Ok(())
             }
             let value = sub(m, c, mut l, v)?
             if l.cur == None {
@@ -1095,14 +1416,14 @@ fn statement(
             }
             if op == source.syntax.SET {
                 for j in 0u64 .. list.len(value) {
-                    let a = home(mut l, local, offset + j)
+                    let a = spot(mut l, p, j)
                     emit(mut l, ir.Store(address: a, value: value[j]))
                 }
             } else {
-                let a = home(mut l, local, offset)
+                let a = spot(mut l, p, 0)
                 let now = load(mut l, a)
                 let next = binary_op(mut l, binary_inst(op), type_at(c, x), now, one(value))
-                let b = home(mut l, local, offset)
+                let b = spot(mut l, p, 0)
                 emit(mut l, ir.Store(address: b, value: next))
             }
         }
@@ -1110,18 +1431,75 @@ fn statement(
     Ok(())
 }
 
-fn place(m: source.syntax.Module, c: check.Checked, x: source.syntax.ExprId) -> Option[(u64, u64)] {
+// The local an assignment target is rooted at.
+fn place_root(m: source.syntax.Module, c: check.Checked, x: source.syntax.ExprId) -> Option[u64] {
     match source.syntax.expr(m, x) {
-        Name(..) => Some((int.widen(c.target[int.widen(x.index)]), 0)),
+        Name(..) => Some(int.widen(c.target[int.widen(x.index)])),
+        Field(base: b, ..) => place_root(m, c, b),
+        Index(base: b, ..) => place_root(m, c, b),
+        _ => None,
+    }
+}
+
+// An assignment target: word `offset` of a local's home, or of the element at `at`.
+fn place(
+    m: source.syntax.Module,
+    c: check.Checked,
+    mut l: Lower,
+    x: source.syntax.ExprId,
+) -> Result[Option[Place], String] {
+    match source.syntax.expr(m, x) {
+        Name(
+            ..,
+        ) => Ok(Some(Place(
+            local: int.widen(c.target[int.widen(x.index)]),
+            at: None,
+            offset: 0,
+            byte: false,
+        ))),
         Field(base: b, ..) => {
-            let (local, offset) = place(m, c, b)?
+            let Some(p) = place(m, c, mut l, b)? else {
+                return Ok(None)
+            }
             let bt = type_at(c, b)
             if !types.is_product(c.tys, bt) {
-                return None
+                return Error(outside(m, x))
             }
-            Some((local, offset + offset_of(m, c, bt, int.widen(c.target[int.widen(x.index)]))))
+            let k = offset_of(m, c, bt, int.widen(c.target[int.widen(x.index)]))
+            Ok(Some(Place(local: p.local, at: p.at, offset: p.offset + k, byte: false)))
         }
-        _ => None,
+        Index(base: b, index: i, ..) => {
+            let Some(p) = place(m, c, mut l, b)? else {
+                return Ok(None)
+            }
+            let a = spot(mut l, p, 0)
+            let ptr = load(mut l, a)
+            let idx = one(sub(m, c, mut l, i)?)
+            if l.cur == None {
+                return Ok(None)
+            }
+            let ty = type_at(c, x)
+            let size = constant(mut l, element_size(m, c, ty))
+            let at = one(runtime(mut l, "list_at", [ptr, idx, size], 1, true))
+            Ok(Some(Place(local: p.local, at: Some(at), offset: 0, byte: ty == types.U8)))
+        }
+        _ => Error(outside(m, x)),
+    }
+}
+
+fn outside(m: source.syntax.Module, x: source.syntax.ExprId) -> String {
+    let at = source.syntax.token(m, check.token_of(m, x)).span.start
+    "@\(at): assignment outside the subset"
+}
+
+fn spot(mut l: Lower, p: Place, j: u64) -> ir.AddressId {
+    match p.at {
+        None => home(mut l, p.local, p.offset + j),
+        Some(at) => if p.byte {
+            byte_at(mut l, at)
+        } else {
+            address(mut l, ir.ValueBase(at), [ir.Field(int.narrow(p.offset + j))])
+        },
     }
 }
 
@@ -1449,12 +1827,8 @@ fn logic(
     Ok(Some(params_of(l, join)))
 }
 
-fn param_words(m: source.syntax.Module, c: check.Checked, sig: check.Signature, k: u64) -> u64 {
-    if sig.modes[k] == source.syntax.MUT {
-        1
-    } else {
-        words(m, c, sig.params[k])
-    }
+fn by_address(m: source.syntax.Module, c: check.Checked, sig: check.Signature, k: u64) -> bool {
+    sig.modes[k] == source.syntax.MUT || words(m, c, sig.params[k]) > 1
 }
 
 /// The body of function `index` of a checked module, or why it is outside the subset.
@@ -1489,32 +1863,67 @@ pub fn function(m: source.syntax.Module, c: check.Checked, index: u64) -> Result
     list.fill(mut l.slot, locals, check.NONE)
     list.fill(mut l.ptr, locals, check.NONE)
     let hidden = words(m, c, sig.result) > 2
-    let mut n: u64 = if hidden {
+    let mut fixed: u64 = if hidden {
         1
     } else {
         0
     }
+    let mut value_words = 0u64
     for k in 0u64 .. list.len(sig.params) {
-        n += param_words(m, c, sig, k)
+        if by_address(m, c, sig, k) {
+            fixed += 1
+        } else {
+            value_words += words(m, c, sig.params[k])
+        }
     }
+    let Some(held) = in_registers(fixed, value_words) else {
+        return Error("a signature with more address parameters than registers")
+    }
+    let spilled = held < value_words
+    let n = fixed
+        + held
+        + if spilled {
+            1u64
+        } else {
+            0
+        }
     let entry = block(mut l, n)
     let all = params_of(l, entry)
     let base: u64 = int.widen(c.local_base[index])
+    l.cur = Some(entry)
     let mut next = 0u64
     if hidden {
         l.out = all[0].id
         next = 1
     }
+    let mut word = 0u64
     for k in 0u64 .. list.len(sig.params) {
-        let w = param_words(m, c, sig, k)
+        let w = words(m, c, sig.params[k])
         if sig.modes[k] == source.syntax.MUT {
             l.ptr[base + k] = all[next].id
+            next += 1
+        } else if w > 1 {
+            let mut x: List[ir.ValueId] = list.new()
+            for j in 0u64 .. w {
+                let v = read_word(mut l, all[next], int.narrow(j))
+                list.push(mut x, v)
+            }
+            l.words[base + k] = x
+            next += 1
         } else {
-            l.words[base + k] = slice(all, next, w)
+            let mut x: List[ir.ValueId] = list.new()
+            for _ in 0u64 .. w {
+                if word < held {
+                    list.push(mut x, all[fixed + word])
+                } else {
+                    let v = read_word(mut l, all[n - 1], int.narrow(word - held))
+                    list.push(mut x, v)
+                }
+                word += 1
+            }
+            l.words[base + k] = x
         }
-        next += w
     }
-    l.cur = Some(entry)
     let r = sub(m, c, mut l, f.body)?
     ret(mut l, r)
     let mut b = ir.empty()

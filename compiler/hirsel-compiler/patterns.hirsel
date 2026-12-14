@@ -120,6 +120,21 @@ fn ctor_tag(m: source.syntax.Module, c: check.Ctx, q: u32, n: u32, t: u32) -> Op
     }
 }
 
+/// Check a pattern that must match every value of `ty`, such as a `for` pattern.
+pub fn binding(
+    m: source.syntax.Module,
+    mut c: check.Ctx,
+    p: source.syntax.PatId,
+    ty: u32,
+    t: u32,
+) -> Result[(), check.Refusal] {
+    pattern(m, mut c, p, ty)?
+    if !total(m, c, p) {
+        return Error(check.refuse(m, t, "a `for` pattern must match every value"))
+    }
+    Ok(())
+}
+
 fn pattern(
     m: source.syntax.Module,
     mut c: check.Ctx,
@@ -350,7 +365,7 @@ fn covers(m: source.syntax.Module, c: check.Ctx, rows: List[source.syntax.PatId]
             let k = c.pat_kind[at]
             if record && k == P_RECORD || !record && k == P_TAG && c.pat_target[at] == tag {
                 let first = list.len(cells)
-                list.fill(mut cells, first + width, check.NONE)
+                list.fill(mut cells, width, check.NONE)
                 let fs = match source.syntax.pattern_of(m, flat[i]) {
                     Ctor(fields: fs, ..) => fs,
                     TuplePattern(items: fs, ..) => fs,

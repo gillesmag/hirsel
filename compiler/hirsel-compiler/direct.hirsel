@@ -626,8 +626,21 @@ fn divide(
     Ok(())
 }
 
-// A word shift: a count that is negative or at least the width fails with `Overflow`.
-// The count passes through cl, whose register keeps its value.
+fn width_of(ty: ir.Int) -> u64 {
+    match ty {
+        ir.U32 => 32,
+        ir.I32 => 32,
+        ir.U16 => 16,
+        ir.I16 => 16,
+        ir.U8 => 8,
+        ir.I8 => 8,
+        _ => 64,
+    }
+}
+
+// A shift: a count that is negative or at least the width fails with `Overflow`. A
+// narrow `<<` then drops the bits above the width, leaving the value in its canonical
+// word form. The count passes through cl, whose register keeps its value.
 fn shift(
     mut ops: List[machine.Op],
     ty: ir.Int,
@@ -636,15 +649,26 @@ fn shift(
     stub: u64,
     op: machine.ShiftOp,
 ) -> Result[(), SelectError] {
-    if f == None || ty != ir.I64 && ty != ir.U64 {
+    if f == None {
         return Error(Unsupported(inst: k))
     }
-    list.push(mut ops, machine.Imm(dst: machine.R11, bits: 64))
+    let width = width_of(ty)
+    list.push(mut ops, machine.Imm(dst: machine.R11, bits: width))
     list.push(mut ops, machine.Cmp(left: machine.R10, right: machine.R11))
     list.push(mut ops, machine.Branch(cond: machine.AboveEq, to: stub))
     list.push(mut ops, machine.Move(dst: machine.Reg(machine.R11), src: machine.Reg(machine.RCX)))
     list.push(mut ops, machine.Move(dst: machine.Reg(machine.RCX), src: machine.Reg(machine.R10)))
     list.push(mut ops, machine.Shift(op: op, dst: machine.RAX))
+    if width < 64 && op == machine.ShiftLeft {
+        list.push(mut ops, machine.Imm(dst: machine.RCX, bits: 64 - width))
+        list.push(mut ops, machine.Shift(op: machine.ShiftLeft, dst: machine.RAX))
+        let back = if signed(ty) {
+            machine.ShiftArith
+        } else {
+            machine.ShiftRight
+        }
+        list.push(mut ops, machine.Shift(op: back, dst: machine.RAX))
+    }
     list.push(mut ops, machine.Move(dst: machine.Reg(machine.RCX), src: machine.Reg(machine.R11)))
     Ok(())
 }

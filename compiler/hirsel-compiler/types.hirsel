@@ -37,7 +37,10 @@ pub const EXIT: u32 = 14
 // Text: one pointer to the same list header a `Bytes` value has, holding UTF-8.
 pub const STRING: u32 = 15
 
-pub const FIRST_COMPOSITE: u64 = 16
+// A Unicode scalar value, one word.
+pub const CHAR: u32 = 16
+
+pub const FIRST_COMPOSITE: u64 = 17
 
 /// A type table row. Rows below FIRST_COMPOSITE are the fixed types above. A tuple is a
 /// chain of rows: its first item, then the row of the tuple of the rest, or NO_TYPE.
@@ -102,6 +105,8 @@ pub fn type_text(m: source.syntax.Module, tys: List[TypeRow], t: u32) -> String 
         "Exit"
     } else if t == STRING {
         "String"
+    } else if t == CHAR {
+        "char"
     } else if t == NO_TYPE {
         "no type"
     } else {
@@ -268,7 +273,7 @@ pub fn tags(m: source.syntax.Module, tys: List[TypeRow], t: u32) -> u32 {
 }
 
 pub fn plain(m: source.syntax.Module, tys: List[TypeRow], field_ty: List[u32], t: u32) -> bool {
-    if is_integer(t) || t == BOOL || t == UNIT || t == EXIT {
+    if is_integer(t) || t == BOOL || t == UNIT || t == EXIT || t == CHAR {
         return true
     }
     if int.widen(t) < FIRST_COMPOSITE {

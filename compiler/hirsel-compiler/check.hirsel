@@ -40,6 +40,26 @@ pub const CHECKED: u8 = 13
 // A call whose value is its argument's words unchanged: `int.widen`, `string.as_bytes`.
 pub const SAME_WORDS: u8 = 14
 
+pub const ASCII_DIGIT: u8 = 15
+
+pub const ACCUMULATE_DIGIT: u8 = 16
+
+pub const WRAPPING_NEG: u8 = 17
+
+pub const CHAR_FROM: u8 = 18
+
+pub const UTF8_LEN: u8 = 19
+
+pub const UTF8_BYTE: u8 = 20
+
+pub const LIST_POP: u8 = 21
+
+pub const LIST_FILL: u8 = 22
+
+pub const LIST_TRUNCATE: u8 = 23
+
+pub const LIST_IS_EMPTY: u8 = 24
+
 pub type Signature {
     params: List[u32],
     modes: List[u8],
@@ -342,6 +362,7 @@ fn resolve_type(
                 ("Stdout", types.STDOUT),
                 ("Exit", types.EXIT),
                 ("String", types.STRING),
+                ("char", types.CHAR),
             ]
             for i in 0u64 .. list.len(fixed) {
                 if spelled(m, n, fixed[i].0) {
@@ -431,7 +452,7 @@ pub fn token_of(m: source.syntax.Module, e: source.syntax.ExprId) -> u32 {
 
 // Whether `e` is a number whose type comes from its context: an unsuffixed literal, or
 // negation and arithmetic over such numbers only.
-fn untyped(m: source.syntax.Module, e: source.syntax.ExprId) -> bool {
+pub fn untyped(m: source.syntax.Module, e: source.syntax.ExprId) -> bool {
     match source.syntax.expr(m, e) {
         Literal(token: t) => {
             let k = source.syntax.token(m, t)
@@ -450,16 +471,16 @@ fn set(mut c: Ctx, e: source.syntax.ExprId, t: u32) -> u32 {
     t
 }
 
-fn fold(mut c: Ctx, e: source.syntax.ExprId, bits: u64) {
+pub fn fold(mut c: Ctx, e: source.syntax.ExprId, bits: u64) {
     c.constant[int.widen(e.index)] = true
     c.bits[int.widen(e.index)] = bits
 }
 
-fn is_constant(c: Ctx, e: source.syntax.ExprId) -> bool {
+pub fn is_constant(c: Ctx, e: source.syntax.ExprId) -> bool {
     c.constant[int.widen(e.index)]
 }
 
-fn bits_of(c: Ctx, e: source.syntax.ExprId) -> u64 {
+pub fn bits_of(c: Ctx, e: source.syntax.ExprId) -> u64 {
     c.bits[int.widen(e.index)]
 }
 
@@ -650,7 +671,7 @@ pub fn byte_bits(m: source.syntax.Module, t: u32) -> Result[u64, Refusal] {
     Ok(int.widen(out[0]))
 }
 
-fn no_alloc(m: source.syntax.Module, c: Ctx, t: u32) -> Result[(), Refusal] {
+pub fn no_alloc(m: source.syntax.Module, c: Ctx, t: u32) -> Result[(), Refusal] {
     if c.noalloc {
         return Error(refuse(m, t, "a `noalloc` function allocates here"))
     }
@@ -844,20 +865,24 @@ pub fn expr(
             types.UNIT
         }
         For(pattern: pt, iter: it, body: b, token: t) => {
-            let Bind(name: n, ..) = source.syntax.pattern_of(m, pt) else {
-                return Error(refuse(m, t, "`for` outside the subset: only over a name"))
+            let ty = match source.syntax.expr(m, it) {
+                Interval(low: lo, high: hi, ..) => {
+                    let ty = operands(m, mut c, lo, hi, types.NO_TYPE, t)?
+                    if !types.is_integer(ty) {
+                        return Error(refuse(m, t, "a range needs integer bounds"))
+                    }
+                    set(mut c, it, ty)
+                }
+                _ => {
+                    let lt = expr(m, mut c, it, types.NO_TYPE)?
+                    let Some(el) = types.element(c.tys, lt) else {
+                        return Error(refuse(m, t, "`for` needs a range or a list"))
+                    }
+                    el
+                }
             }
-            let Interval(low: lo, high: hi, ..) = source.syntax.expr(m, it) else {
-                return Error(refuse(m, t, "`for` outside the subset: only over `a .. b`"))
-            }
-            let ty = operands(m, mut c, lo, hi, types.NO_TYPE, t)?
-            if !types.is_integer(ty) {
-                return Error(refuse(m, t, "a range needs integer bounds"))
-            }
-            let _ = set(mut c, it, ty)
             let mark = list.len(c.scope.names)
-            let local = bind(mut c, n, ty, false)
-            c.target[int.widen(e.index)] = local
+            patterns.binding(m, mut c, pt, ty, t)?
             c.loops += 1
             list.push(mut c.breaks, false)
             let bt = expr(m, mut c, b, types.UNIT)?
@@ -1014,8 +1039,11 @@ fn constant_ref(
     let at: u64 = int.widen(e.index)
     c.kind[at] = CONSTANT
     c.target[at] = k
-    fold(mut c, e, c.const_bits[int.widen(k)])
-    Ok(c.const_ty[int.widen(k)])
+    let ty = c.const_ty[int.widen(k)]
+    if ty != types.STRING {
+        fold(mut c, e, c.const_bits[int.widen(k)])
+    }
+    Ok(ty)
 }
 
 // Check constant `k` once, evaluating its value; a cycle through constants is refused.
@@ -1032,8 +1060,12 @@ fn constant_item(m: source.syntax.Module, mut c: Ctx, k: u32) -> Result[(), Refu
     let saved_unit = c.unit
     c.unit = def.unit
     let ty = resolve_type(m, mut c, def.unit, def.ty)?
-    if !types.is_integer(ty) && ty != types.BOOL {
-        return Error(refuse(m, def.name, "constant type outside the subset: integers and bool"))
+    if !types.is_integer(ty) && ty != types.BOOL && ty != types.STRING {
+        return Error(refuse(
+            m,
+            def.name,
+            "constant type outside the subset: integers, bool and String",
+        ))
     }
     let saved_names = clone(c.scope.names)
     let saved_locals = clone(c.scope.locals)
@@ -1044,18 +1076,26 @@ fn constant_item(m: source.syntax.Module, mut c: Ctx, k: u32) -> Result[(), Refu
     c.scope.names = take saved_names
     c.scope.locals = take saved_locals
     c.unit = saved_unit
-    if !is_constant(c, def.value) {
+    let literal = match source.syntax.expr(m, def.value) {
+        Literal(..) => ty == types.STRING,
+        _ => false,
+    }
+    if !literal && !is_constant(c, def.value) {
         return Error(refuse(m, def.name, "constant needs a value known before run time"))
     }
     c.const_ty[i] = ty
-    c.const_bits[i] = bits_of(c, def.value)
+    c.const_bits[i] = if literal {
+        0
+    } else {
+        bits_of(c, def.value)
+    }
     c.const_state[i] = 2
     Ok(())
 }
 
 // The type both operands of a binary operator share: an operand whose type comes from
 // its context takes the other's, and two such operands take `want` or `i64`.
-fn operands(
+pub fn operands(
     m: source.syntax.Module,
     mut c: Ctx,
     l: source.syntax.ExprId,
@@ -1339,7 +1379,7 @@ pub fn arg(m: source.syntax.Module, args: source.syntax.Range, i: u64) -> source
     m.args[int.widen(args.start) + i]
 }
 
-fn arity(
+pub fn arity(
     m: source.syntax.Module,
     t: u32,
     args: source.syntax.Range,
@@ -1372,7 +1412,7 @@ pub fn plain_arg(
     Ok(got)
 }
 
-fn mut_arg(
+pub fn mut_arg(
     m: source.syntax.Module,
     mut c: Ctx,
     args: source.syntax.Range,
@@ -1383,8 +1423,8 @@ fn mut_arg(
     if a.mode != source.syntax.MUT {
         return Error(refuse(m, at, "expected a `mut` argument"))
     }
-    let Name(token: t) = source.syntax.expr(m, a.value) else {
-        return Error(refuse(m, at, "a `mut` argument must be a local"))
+    let Some(t) = assigned(m, a.value) else {
+        return Error(refuse(m, at, "a `mut` argument must be a local, its field or element"))
     }
     let Some(local) = local_of(m, c, t) else {
         return Error(refuse(m, t, "unknown name"))
@@ -1392,7 +1432,13 @@ fn mut_arg(
     if !c.local_mut[int.widen(local)] {
         return Error(refuse(m, t, "a `mut` argument must be a mutable local"))
     }
-    expr(m, mut c, a.value, types.NO_TYPE)
+    let got = expr(m, mut c, a.value, types.NO_TYPE)?
+    if let Index(..) = source.syntax.expr(m, a.value) {
+        if got == types.U8 {
+            return Error(refuse(m, at, "a `mut` byte element is outside the subset"))
+        }
+    }
+    Ok(got)
 }
 
 fn call(
@@ -1413,7 +1459,7 @@ fn call(
             }
             match unit_named(m, q) {
                 Some(u) => (u, n, Some(q)),
-                None => return intrinsic(m, mut c, e, q, n, args, want),
+                None => return intrinsic.call(m, mut c, e, q, n, args, want),
             }
         }
         _ => return Error(refuse(m, t, "only named functions are called in the subset")),
@@ -1489,150 +1535,11 @@ fn call(
     Ok(result)
 }
 
-fn intrinsic(
-    m: source.syntax.Module,
-    mut c: Ctx,
-    e: source.syntax.ExprId,
-    q: u32,
-    n: u32,
-    args: source.syntax.Range,
-    want: u32,
-) -> Result[u32, Refusal] {
-    let at: u64 = int.widen(e.index)
-    if spelled(m, q, "list") {
-        if spelled(m, n, "new") {
-            no_alloc(m, c, n)?
-            arity(m, n, args, 0)?
-            if types.element(c.tys, want) == None {
-                return Error(refuse(m, n, "`list.new` needs a list context"))
-            }
-            c.kind[at] = LIST_NEW
-            return Ok(want)
-        }
-        if spelled(m, n, "push") {
-            no_alloc(m, c, n)?
-            arity(m, n, args, 2)?
-            let lt = mut_arg(m, mut c, args, 0)?
-            let Some(el) = types.element(c.tys, lt) else {
-                return Error(refuse(m, n, "`list.push` needs a list"))
-            }
-            let _ = plain_arg(m, mut c, args, 1, el)?
-            c.kind[at] = LIST_PUSH
-            return Ok(types.UNIT)
-        }
-        if spelled(m, n, "len") {
-            arity(m, n, args, 1)?
-            let lt = plain_arg(m, mut c, args, 0, types.NO_TYPE)?
-            if types.element(c.tys, lt) == None {
-                return Error(refuse(m, n, "`list.len` needs a list"))
-            }
-            c.kind[at] = LIST_LEN
-            return Ok(types.U64)
-        }
-    }
-    if spelled(m, q, "int")
-        && (
-            spelled(m, n, "checked_add")
-                || spelled(m, n, "checked_sub")
-                || spelled(m, n, "checked_mul")
-        ) {
-        arity(m, n, args, 2)?
-        let hint = match types.option_of(c.tys, want) {
-            Some(x) => x,
-            None => types.NO_TYPE,
-        }
-        let ty = operands(m, mut c, arg(m, args, 0).value, arg(m, args, 1).value, hint, n)?
-        if !types.is_integer(ty) {
-            return Error(refuse(m, n, "checked arithmetic needs integer operands"))
-        }
-        c.kind[at] = CHECKED
-        c.target[at] = if spelled(m, n, "checked_add") {
-            int.widen(source.syntax.ADD)
-        } else if spelled(m, n, "checked_sub") {
-            int.widen(source.syntax.SUB)
-        } else {
-            int.widen(source.syntax.MUL)
-        }
-        return Ok(intern(mut c, types.OptionOf(ty)))
-    }
-    if spelled(m, q, "int") && spelled(m, n, "widen") {
-        arity(m, n, args, 1)?
-        if !types.is_integer(want) {
-            return Error(refuse(m, n, "`int.widen` needs an integer context"))
-        }
-        let a = arg(m, args, 0)
-        let from = if untyped(m, a.value) {
-            plain_arg(m, mut c, args, 0, want)?
-        } else {
-            plain_arg(m, mut c, args, 0, types.NO_TYPE)?
-        }
-        let lossless = if types.is_signed(from) == types.is_signed(want) {
-            types.width(want) >= types.width(from)
-        } else {
-            !types.is_signed(from) && types.width(want) > types.width(from)
-        }
-        if !types.is_integer(from) || !lossless {
-            return Error(refuse(
-                m,
-                n, "`int.widen` cannot take \(text(m, c, from)) to \(text(m, c, want))",
-            ))
-        }
-        if is_constant(c, a.value) {
-            fold(mut c, e, bits_of(c, a.value))
-        }
-        c.kind[at] = SAME_WORDS
-        return Ok(want)
-    }
-    if spelled(m, q, "string") && spelled(m, n, "as_bytes") {
-        arity(m, n, args, 1)?
-        let _ = plain_arg(m, mut c, args, 0, types.STRING)?
-        c.kind[at] = SAME_WORDS
-        return Ok(intern(mut c, types.ListOf(types.U8)))
-    }
-    if spelled(m, q, "int") && spelled(m, n, "narrow") {
-        arity(m, n, args, 1)?
-        if !types.is_integer(want) {
-            return Error(refuse(m, n, "`int.narrow` needs an integer context"))
-        }
-        let a = arg(m, args, 0)
-        let from = plain_arg(m, mut c, args, 0, types.NO_TYPE)?
-        if !types.is_integer(from) {
-            return Error(refuse(m, n, "`int.narrow` needs an integer"))
-        }
-        if is_constant(c, a.value) {
-            let v = bits_of(c, a.value)
-            let value_fits = if types.is_signed(from) == types.is_signed(want) {
-                fits(want, v)
-            } else if types.is_signed(from) {
-                let s: i64 = int.truncate(v)
-                s >= 0 && fits(want, v)
-            } else {
-                fits(want, v) && v <= 9223372036854775807
-            }
-            if !value_fits {
-                return Error(refuse(m, n, "constant does not fit \(text(m, c, want))"))
-            }
-            fold(mut c, e, v)
-        }
-        c.kind[at] = NARROW
-        c.target[at] = from
-        return Ok(want)
-    }
-    if spelled(m, q, "stdout") && spelled(m, n, "write_bytes") {
-        arity(m, n, args, 2)?
-        let _ = plain_arg(m, mut c, args, 0, types.STDOUT)?
-        let data = intern(mut c, types.ListOf(types.U8))
-        let _ = plain_arg(m, mut c, args, 1, data)?
-        c.kind[at] = WRITE_BYTES
-        return Ok(intern(mut c, types.ResultOf(ok: types.UNIT, err: types.WRITE_ERROR)))
-    }
-    Error(refuse(m, n, "unknown function"))
-}
-
 fn assigned(m: source.syntax.Module, x: source.syntax.ExprId) -> Option[u32] {
     match source.syntax.expr(m, x) {
         Name(token: n) => Some(n),
         Field(base: b, ..) => assigned(m, b),
+        Index(base: b, ..) => assigned(m, b),
         _ => None,
     }
 }
@@ -1680,7 +1587,7 @@ fn block(
                     return Error(refuse(
                         m,
                         t,
-                        "assignment outside the subset: only to a local or its fields",
+                        "assignment outside the subset: only to a local, its fields or elements",
                     ))
                 }
                 let Some(local) = local_of(m, c, n) else {

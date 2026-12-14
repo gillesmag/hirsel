@@ -1,0 +1,258 @@
+pub fn call(
+    m: source.syntax.Module,
+    mut c: check.Ctx,
+    e: source.syntax.ExprId,
+    q: u32,
+    n: u32,
+    args: source.syntax.Range,
+    want: u32,
+) -> Result[u32, check.Refusal] {
+    let at: u64 = int.widen(e.index)
+    if check.spelled(m, q, "list") {
+        if check.spelled(m, n, "new") {
+            check.no_alloc(m, c, n)?
+            check.arity(m, n, args, 0)?
+            if types.element(c.tys, want) == None {
+                return Error(check.refuse(m, n, "`list.new` needs a list context"))
+            }
+            c.kind[at] = check.LIST_NEW
+            return Ok(want)
+        }
+        if check.spelled(m, n, "push") {
+            check.no_alloc(m, c, n)?
+            check.arity(m, n, args, 2)?
+            let lt = check.mut_arg(m, mut c, args, 0)?
+            let Some(el) = types.element(c.tys, lt) else {
+                return Error(check.refuse(m, n, "`list.push` needs a list"))
+            }
+            let _ = check.plain_arg(m, mut c, args, 1, el)?
+            c.kind[at] = check.LIST_PUSH
+            return Ok(types.UNIT)
+        }
+        if check.spelled(m, n, "len") || check.spelled(m, n, "is_empty") {
+            check.arity(m, n, args, 1)?
+            let lt = check.plain_arg(m, mut c, args, 0, types.NO_TYPE)?
+            if types.element(c.tys, lt) == None {
+                return Error(check.refuse(m, n, "`list.\(check.token_text(m, n))` needs a list"))
+            }
+            if check.spelled(m, n, "len") {
+                c.kind[at] = check.LIST_LEN
+                return Ok(types.U64)
+            }
+            c.kind[at] = check.LIST_IS_EMPTY
+            return Ok(types.BOOL)
+        }
+        if check.spelled(m, n, "with_capacity") {
+            check.no_alloc(m, c, n)?
+            check.arity(m, n, args, 1)?
+            if types.element(c.tys, want) == None {
+                return Error(check.refuse(m, n, "`list.with_capacity` needs a list context"))
+            }
+            let _ = check.plain_arg(m, mut c, args, 0, types.U64)?
+            c.kind[at] = check.LIST_NEW
+            return Ok(want)
+        }
+        if check.spelled(m, n, "pop")
+            || check.spelled(m, n, "fill")
+            || check.spelled(m, n, "truncate") {
+            let pop = check.spelled(m, n, "pop")
+            let fill = check.spelled(m, n, "fill")
+            if fill {
+                check.no_alloc(m, c, n)?
+            }
+            check.arity(
+                m,
+                n,
+                args,
+                if pop {
+                    1
+                } else if fill {
+                    3
+                } else {
+                    2
+                },
+            )?
+            let lt = check.mut_arg(m, mut c, args, 0)?
+            let Some(el) = types.element(c.tys, lt) else {
+                return Error(check.refuse(m, n, "`list.\(check.token_text(m, n))` needs a list"))
+            }
+            if pop {
+                c.kind[at] = check.LIST_POP
+                return Ok(check.intern(mut c, types.OptionOf(el)))
+            }
+            let _ = check.plain_arg(m, mut c, args, 1, types.U64)?
+            if fill {
+                let _ = check.plain_arg(m, mut c, args, 2, el)?
+                c.kind[at] = check.LIST_FILL
+            } else {
+                c.kind[at] = check.LIST_TRUNCATE
+            }
+            return Ok(types.UNIT)
+        }
+    }
+    if check.spelled(m, q, "int")
+        && (
+            check.spelled(m, n, "checked_add")
+                || check.spelled(m, n, "checked_sub")
+                || check.spelled(m, n, "checked_mul")
+        ) {
+        check.arity(m, n, args, 2)?
+        let hint = match types.option_of(c.tys, want) {
+            Some(x) => x,
+            None => types.NO_TYPE,
+        }
+        let ty = check.operands(
+            m,
+            mut c,
+            check.arg(m, args, 0).value,
+            check.arg(m, args, 1).value,
+            hint,
+            n,
+        )?
+        if !types.is_integer(ty) {
+            return Error(check.refuse(m, n, "checked arithmetic needs integer operands"))
+        }
+        c.kind[at] = check.CHECKED
+        c.target[at] = if check.spelled(m, n, "checked_add") {
+            int.widen(source.syntax.ADD)
+        } else if check.spelled(m, n, "checked_sub") {
+            int.widen(source.syntax.SUB)
+        } else {
+            int.widen(source.syntax.MUL)
+        }
+        return Ok(check.intern(mut c, types.OptionOf(ty)))
+    }
+    if check.spelled(m, q, "int") && check.spelled(m, n, "widen") {
+        check.arity(m, n, args, 1)?
+        if !types.is_integer(want) {
+            return Error(check.refuse(m, n, "`int.widen` needs an integer context"))
+        }
+        let a = check.arg(m, args, 0)
+        let from = if check.untyped(m, a.value) {
+            check.plain_arg(m, mut c, args, 0, want)?
+        } else {
+            check.plain_arg(m, mut c, args, 0, types.NO_TYPE)?
+        }
+        let lossless = if types.is_signed(from) == types.is_signed(want) {
+            types.width(want) >= types.width(from)
+        } else {
+            !types.is_signed(from) && types.width(want) > types.width(from)
+        }
+        if !types.is_integer(from) || !lossless {
+            return Error(check.refuse(
+                m,
+                n, "`int.widen` cannot take \(check.text(m, c, from)) to \(check.text(m, c, want))",
+            ))
+        }
+        if check.is_constant(c, a.value) {
+            check.fold(mut c, e, check.bits_of(c, a.value))
+        }
+        c.kind[at] = check.SAME_WORDS
+        return Ok(want)
+    }
+    if check.spelled(m, q, "int") && check.spelled(m, n, "ascii_digit") {
+        check.arity(m, n, args, 2)?
+        let _ = check.plain_arg(m, mut c, args, 0, types.U8)?
+        let _ = check.plain_arg(m, mut c, args, 1, types.U32)?
+        c.kind[at] = check.ASCII_DIGIT
+        return Ok(check.intern(mut c, types.OptionOf(types.U8)))
+    }
+    if check.spelled(m, q, "int") && check.spelled(m, n, "accumulate_digit") {
+        check.arity(m, n, args, 4)?
+        let _ = check.plain_arg(m, mut c, args, 0, types.U64)?
+        let _ = check.plain_arg(m, mut c, args, 1, types.U32)?
+        let _ = check.plain_arg(m, mut c, args, 2, types.U8)?
+        let _ = check.plain_arg(m, mut c, args, 3, types.U64)?
+        c.kind[at] = check.ACCUMULATE_DIGIT
+        return Ok(check.intern(mut c, types.OptionOf(types.U64)))
+    }
+    if check.spelled(m, q, "int") && check.spelled(m, n, "wrapping_neg") {
+        check.arity(m, n, args, 1)?
+        let hint = if types.is_integer(want) {
+            want
+        } else {
+            types.NO_TYPE
+        }
+        let ty = check.plain_arg(m, mut c, args, 0, hint)?
+        if !types.is_integer(ty) || types.is_signed(ty) {
+            return Error(check.refuse(
+                m,
+                n,
+                "`int.wrapping_neg` outside the subset: unsigned integers",
+            ))
+        }
+        c.kind[at] = check.WRAPPING_NEG
+        return Ok(ty)
+    }
+    if check.spelled(m, q, "char") {
+        if check.spelled(m, n, "from_u32") {
+            check.arity(m, n, args, 1)?
+            let _ = check.plain_arg(m, mut c, args, 0, types.U32)?
+            c.kind[at] = check.CHAR_FROM
+            return Ok(check.intern(mut c, types.OptionOf(types.CHAR)))
+        }
+        if check.spelled(m, n, "to_u32") {
+            check.arity(m, n, args, 1)?
+            let _ = check.plain_arg(m, mut c, args, 0, types.CHAR)?
+            c.kind[at] = check.SAME_WORDS
+            return Ok(types.U32)
+        }
+        if check.spelled(m, n, "utf8_len") {
+            check.arity(m, n, args, 1)?
+            let _ = check.plain_arg(m, mut c, args, 0, types.CHAR)?
+            c.kind[at] = check.UTF8_LEN
+            return Ok(types.U64)
+        }
+        if check.spelled(m, n, "utf8_byte") {
+            check.arity(m, n, args, 2)?
+            let _ = check.plain_arg(m, mut c, args, 0, types.CHAR)?
+            let _ = check.plain_arg(m, mut c, args, 1, types.U64)?
+            c.kind[at] = check.UTF8_BYTE
+            return Ok(types.U8)
+        }
+    }
+    if check.spelled(m, q, "string") && check.spelled(m, n, "as_bytes") {
+        check.arity(m, n, args, 1)?
+        let _ = check.plain_arg(m, mut c, args, 0, types.STRING)?
+        c.kind[at] = check.SAME_WORDS
+        return Ok(check.intern(mut c, types.ListOf(types.U8)))
+    }
+    if check.spelled(m, q, "int") && check.spelled(m, n, "narrow") {
+        check.arity(m, n, args, 1)?
+        if !types.is_integer(want) {
+            return Error(check.refuse(m, n, "`int.narrow` needs an integer context"))
+        }
+        let a = check.arg(m, args, 0)
+        let from = check.plain_arg(m, mut c, args, 0, types.NO_TYPE)?
+        if !types.is_integer(from) {
+            return Error(check.refuse(m, n, "`int.narrow` needs an integer"))
+        }
+        if check.is_constant(c, a.value) {
+            let v = check.bits_of(c, a.value)
+            let value_fits = if types.is_signed(from) == types.is_signed(want) {
+                check.fits(want, v)
+            } else if types.is_signed(from) {
+                let s: i64 = int.truncate(v)
+                s >= 0 && check.fits(want, v)
+            } else {
+                check.fits(want, v) && v <= 9223372036854775807
+            }
+            if !value_fits {
+                return Error(check.refuse(m, n, "constant does not fit \(check.text(m, c, want))"))
+            }
+            check.fold(mut c, e, v)
+        }
+        c.kind[at] = check.NARROW
+        c.target[at] = from
+        return Ok(want)
+    }
+    if check.spelled(m, q, "stdout") && check.spelled(m, n, "write_bytes") {
+        check.arity(m, n, args, 2)?
+        let _ = check.plain_arg(m, mut c, args, 0, types.STDOUT)?
+        let data = check.intern(mut c, types.ListOf(types.U8))
+        let _ = check.plain_arg(m, mut c, args, 1, data)?
+        c.kind[at] = check.WRITE_BYTES
+        return Ok(check.intern(mut c, types.ResultOf(ok: types.UNIT, err: types.WRITE_ERROR)))
+    }
+    Error(check.refuse(m, n, "unknown function"))
+}
