@@ -502,8 +502,11 @@ fn expr(
             if ty == types.UNIT {
                 list.new()
             } else {
+                let k = source.syntax.token(m, t)
                 let mut data: List[u8] = list.new()
-                if !source.lex.decode(m.source, source.syntax.token(m, t), mut data, 4294967295) {
+                if k.kind == source.lex.RAW_LINE {
+                    data = raw_lines(m, t)
+                } else if !source.lex.decode(m.source, k, mut data, 4294967295) {
                     return refuse(m, e, "a bytes literal that does not decode")
                 }
                 [literal_list(mut l, data)]

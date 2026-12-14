@@ -577,6 +577,12 @@ fn string_call(
         c.kind[at] = check.LIST_LEN
         return Ok(types.U64)
     }
+    if check.spelled(m, n, "is_empty") {
+        check.arity(m, n, args, 1)?
+        let _ = check.plain_arg(m, mut c, args, 0, types.STRING)?
+        c.kind[at] = check.LIST_IS_EMPTY
+        return Ok(types.BOOL)
+    }
     if check.spelled(m, n, "push") {
         check.no_alloc(m, c, n)?
         check.arity(m, n, args, 2)?

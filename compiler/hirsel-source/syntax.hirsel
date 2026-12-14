@@ -1334,7 +1334,7 @@ fn expression(mut p: Parser) -> Result[ExprId, Fault] {
     if keyword_is(p, "return") {
         p.at += 1
         let mut value: Option[ExprId] = None
-        if !ends_line(p) {
+        if !ends_line(p) && !kind_is(p, lex.COMMA) {
             enter(mut p)?
             value = Some(expression(mut p)?)
             leave(mut p)

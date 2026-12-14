@@ -57,6 +57,25 @@ fn push_literal(mut l: Lower, ptr: ir.ValueId, data: List[u8]) {
     }
 }
 
+// The text of the raw line group from token `t`: each line after its `#|` marker, with one
+// LF between lines.
+fn raw_lines(m: source.syntax.Module, t: u32) -> List[u8] {
+    let mut out: List[u8] = list.new()
+    let mut k: u64 = int.widen(t)
+    while k < list.len(m.tokens) && m.tokens[k].kind == source.lex.RAW_LINE {
+        if k > int.widen(t) {
+            list.push(mut out, b'\n')
+        }
+        let s = m.tokens[k].span
+        let first: u64 = int.widen(s.start)
+        for i in first + 2 .. source.lex.end(s) {
+            list.push(mut out, m.source[i])
+        }
+        k += 1
+    }
+    out
+}
+
 fn literal_list(mut l: Lower, data: List[u8]) -> ir.ValueId {
     let ptr = one(runtime(mut l, "list_new", list.new(), 1, true))
     push_literal(mut l, ptr, data)

@@ -640,6 +640,16 @@ pub fn untyped(m: source.syntax.Module, e: source.syntax.ExprId) -> bool {
     }
 }
 
+// Whether `e` has its own type in any context: a name, a field, an element, or an operator
+// whose left operand has one.
+fn self_typed(m: source.syntax.Module, e: source.syntax.ExprId) -> bool {
+    match source.syntax.expr(m, e) {
+        Name(..) | Field(..) | Index(..) => true,
+        Binary(left: l, ..) => self_typed(m, l),
+        _ => false,
+    }
+}
+
 // Whether `e` is an integer conversion whose result type comes from its context.
 fn contextual(m: source.syntax.Module, e: source.syntax.ExprId) -> bool {
     let Call(callee: f, ..) = source.syntax.expr(m, e) else {
@@ -912,7 +922,8 @@ pub fn expr(
                 no_alloc(m, c, t)?
                 types.STRING
             } else if k.kind == source.lex.RAW_LINE {
-                return Error(refuse(m, t, "a raw line literal is outside the subset"))
+                no_alloc(m, c, t)?
+                types.STRING
             } else if k.kind == source.lex.BOOL {
                 fold(
                     mut c,
@@ -1015,10 +1026,10 @@ pub fn expr(
                     }
                 },
             }
-            let iw = if untyped(m, i) || contextual(m, i) {
-                types.U64
-            } else {
+            let iw = if self_typed(m, i) {
                 types.NO_TYPE
+            } else {
+                types.U64
             }
             let it = expr(m, mut c, i, iw)?
             if it != types.NEVER && (!types.is_integer(it) || types.is_signed(it)) {
