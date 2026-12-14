@@ -382,7 +382,7 @@ fn workspace_test_grants_contained_foreign_and_explicit_exec() {
            dependencies: [],
            foreign: Some([("native", Contained(
                symbols: "hwl_", file: "box.wasm",
-               sha256: "3114870b9be53676e3e932272e06ba8205f1865da56902d6ff7a37c99b36afc7",
+               sha256: "26756c9074e87111481baa47b25529b4c67a741c4644c4651cb8e31680349900",
                imports: Some([("wasi_snapshot_preview1", "wasi")])
            ))]),
            tests: Some(Tests(sources: [("tests.hirsel", "tests")], root_limit: Some(67108864),
@@ -544,7 +544,7 @@ fn external(f: Foreign[host.laws.Host]) -> Result[(), ()] {
                 sources: [("laws.hirsel", "laws"), ("native.hirsel", "native"), ("wasi.hirsel", "wasi")],
                 dependencies: [("host", Path(package: "fixture.test/host", major: 1, path: "../host", authority: [Foreign]))],
                 foreign: Some([("native", Contained(symbols: "hwl_", file: "box.wasm",
-                    sha256: "3114870b9be53676e3e932272e06ba8205f1865da56902d6ff7a37c99b36afc7",
+                    sha256: "26756c9074e87111481baa47b25529b4c67a741c4644c4651cb8e31680349900",
                     imports: Some([("wasi_snapshot_preview1", "wasi")])))]),
                 tests: Some(Tests(sources: [("tests.hirsel", "tests")], root_limit: Some(67108864),
                     grants: [{grants}], runs: [])),

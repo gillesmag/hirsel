@@ -480,8 +480,12 @@ fn uses_host_clock(c: Clock) -> Result[(), ()] {
         );
     }
 
-    let wasm_bytes = std::fs::read(law.libraries.join("programs/wasm_laws/box.wasm")).unwrap();
-    law.write("foreign_app/box.wasm", wasm_bytes);
+    for file in ["box.wasm", "wasi.hirsel"] {
+        law.write(
+            &format!("foreign_app/{file}"),
+            std::fs::read(law.libraries.join("programs/wasm_laws").join(file)).unwrap(),
+        );
+    }
     law.write("foreign_app/laws.hirsel", "pub opaque type Box {}\n");
     law.write(
         "foreign_app/native.hirsel",
@@ -501,10 +505,11 @@ fn contained_wasm(f: Foreign[laws.Box]) -> Result[(), ()] {
         "local/foreign_app",
         "1.0.0",
         r#"
-            sources: [("laws.hirsel", "laws"), ("native.hirsel", "native")],
+            sources: [("laws.hirsel", "laws"), ("native.hirsel", "native"), ("wasi.hirsel", "wasi")],
             dependencies: [],
             foreign: Some([("native", Contained(symbols: "hwl_", file: "box.wasm",
-                sha256: "3114870b9be53676e3e932272e06ba8205f1865da56902d6ff7a37c99b36afc7"))]),
+                sha256: "26756c9074e87111481baa47b25529b4c67a741c4644c4651cb8e31680349900",
+                imports: Some([("wasi_snapshot_preview1", "wasi")])))]),
             tests: Some(Tests(sources: [("tests.hirsel", "tests")], root_limit: Some(67108864),
                 grants: [Foreign("local/foreign_app@1/laws/Box")], runs: [])),
         "#,

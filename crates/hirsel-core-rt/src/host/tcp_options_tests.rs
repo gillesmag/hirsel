@@ -95,7 +95,7 @@ fn p3_s1_law3_monotone_socket_ceiling() {
             IoError::OK
         );
         assert_eq!(
-            hirsel_core_net_narrow_ceiling(&mut context, b, 0, 0, 0, 0, 1).error,
+            hirsel_core_net_narrow_ceiling(&mut context, b, 0, 0, 0, 0, 0, 1).error,
             IoError::OK
         );
         let strict = hirsel_core_net_narrow_end(&mut context, b, 1);
@@ -116,7 +116,8 @@ fn p3_s1_law3_monotone_socket_ceiling() {
             IoError::OK
         );
         assert_eq!(
-            hirsel_core_net_narrow_ceiling(&mut context, b3, 65536, 65536, 50, 7, 1).error,
+            hirsel_core_net_narrow_ceiling(&mut context, b3, 65536, 65536, 50, 7, u64::MAX, 1)
+                .error,
             IoError::OK
         );
         let still_strict = hirsel_core_net_narrow_end(&mut context, b3, 1);
