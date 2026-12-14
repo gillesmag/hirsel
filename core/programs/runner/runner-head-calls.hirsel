@@ -441,6 +441,7 @@ fn execute_local[G: send, H: shareable + inert + send](
     closed: bool,
 ) -> Result[(), store.Error] waits {
     if !latest.read(q.lease).active {
+        request_dropped(local_prof_id(q))
         return Ok(())
     }
     let mut request = take q
@@ -830,7 +831,9 @@ fn head_arrival[G: send, H: shareable + inert + send](
                 see_anonymous(mut hd.anonymous, q.caller)
             }
             refresh_waiting(mut hd, true)
-            if latest.read(q.live).active {
+            if !latest.read(q.live).active {
+                request_dropped(call_prof_id(q))
+            } else {
                 let mut req = take q
                 if let Ordered(mut route) = req.origin {
                     if let Some(meta) = route.cross {
@@ -846,6 +849,7 @@ fn head_arrival[G: send, H: shareable + inert + send](
                 }
                 let owner = owner_number(mut hd, req.identity, mut req.seed)
                 if !latest.read(req.live).active {
+                    request_dropped(call_prof_id(req))
                     return Ok(())
                 }
                 note_port(mut hd.ports, owner, to, req.live)
@@ -883,7 +887,8 @@ fn refresh_waiting[G: send, H: shareable + inert + send](mut hd: Head[G, H], unp
     let mut i = 0u64
     while i < list.len(hd.waiting) {
         if !latest.read(hd.waiting[i].req.live).active {
-            let _ = list.remove(mut hd.waiting, i)
+            let Waiting(req: take dropped, ..) = list.remove(mut hd.waiting, i)
+            request_dropped(call_prof_id(dropped))
         } else {
             if unpark {
                 hd.waiting[i].parked = false

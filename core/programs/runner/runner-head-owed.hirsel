@@ -135,6 +135,8 @@ fn owe_to(mut owed: Owed, owner: u64, to: WirePort, take row: DeliveryRow) {
 fn owe_answer(mut owed: Owed, ports: HeadPorts, take answer: CallAnswer) {
     match take answer {
         CallAnswer(owner, take row) => {
+            let request = reply_prof_id(row)
+            let mut reason = prof.REASON_NONE
             let last = list.len(owed.spans)
             if last != 0u64 && owed.spans[last - 1u64].owner == owner {
                 owed.spans[last - 1u64].count += 1u64
@@ -142,6 +144,19 @@ fn owe_answer(mut owed: Owed, ports: HeadPorts, take answer: CallAnswer) {
             } else if let Some(port) = map.get(ports.known, owner) {
                 list.push(mut owed.spans, Span(owner: owner, to: copy_port(port.to), count: 1u64))
                 list.push(mut owed.outcomes, take row)
+            } else {
+                reason = prof.REASON_ABANDONED
+            }
+            if let Some(id) = request {
+                prof.mark(
+                    prof.STAGE_REQUEST,
+                    prof.EDGE_END,
+                    prof.ENTITY_REQUEST,
+                    id,
+                    1u64,
+                    0u64,
+                    reason,
+                )
             }
         },
         RelayAnswer(take done) => list.push(mut owed.relay, take done),

@@ -539,6 +539,17 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                     list.swap(mut batch.items, i, count - 1u64 - i)
                 }
                 for item in batch.items {
+                    if let Some(id) = request_prof_id(item) {
+                        prof.mark(
+                            prof.STAGE_REQUEST,
+                            prof.EDGE_BEGIN,
+                            prof.ENTITY_REQUEST,
+                            id,
+                            1u64,
+                            0u64,
+                            prof.REASON_NONE,
+                        )
+                    }
                     prof.mark(
                         prof.STAGE_HEAD_QUEUE,
                         prof.EDGE_BEGIN,
@@ -1176,6 +1187,66 @@ fn head_in_id(item: HeadIn) -> u64 noalloc {
     match item {
         Requested(q) => (q.stream_id.n << 40) | (q.p & 0xFFFFFFFFFFu64),
         LocalRequested(q) => q.id | (1u64 << 63),
+    }
+}
+
+// A Request interval spans a Wire call from its Head arrival to the release of its
+// reply, so it covers the Head queue, the run and the durable release keyed by the
+// same id. Relayed, queue-ordered and claim calls answer through routes that drop
+// the id and are not marked.
+fn request_prof_id(item: HeadIn) -> Option[u64] noalloc {
+    match item {
+        Requested(q) => call_prof_id(q),
+        LocalRequested(q) => local_prof_id(q),
+    }
+}
+
+fn call_prof_id(q: Request) -> Option[u64] noalloc {
+    if option.is_some(q.claim) || !replies_by_row(q.origin) {
+        return None
+    }
+    Some((q.stream_id.n << 40) | (q.p & 0xFFFFFFFFFFu64))
+}
+
+fn local_prof_id(q: LocalRequest) -> Option[u64] noalloc {
+    if !replies_by_row(q.origin) {
+        return None
+    }
+    Some(q.id | (1u64 << 63))
+}
+
+fn replies_by_row(origin: Origin) -> bool noalloc {
+    match origin {
+        Wire(_) | Hooked(_) => true,
+        _ => false,
+    }
+}
+
+// The reply row's Request id: the stream key ends in the big-endian stream number.
+fn reply_prof_id(row: DeliveryRow) -> Option[u64] noalloc {
+    match row {
+        DeliveryRow(stream: stream, p: p, ..) => {
+            let size = list.len(stream)
+            if size < 16u64 {
+                return None
+            }
+            Some((list.word_be(stream, size - 8u64) << 40) | (p & 0xFFFFFFFFFFu64))
+        },
+        LocalDelivery(id, _, _) => Some(id | (1u64 << 63)),
+    }
+}
+
+fn request_dropped(id: Option[u64]) noalloc {
+    if let Some(at) = id {
+        prof.mark(
+            prof.STAGE_REQUEST,
+            prof.EDGE_END,
+            prof.ENTITY_REQUEST,
+            at,
+            1u64,
+            0u64,
+            prof.REASON_ABANDONED,
+        )
     }
 }
 
