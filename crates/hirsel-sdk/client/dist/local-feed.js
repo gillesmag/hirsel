@@ -4,6 +4,7 @@
 /**
  * @import {Cover} from './cover.js'
  */
+import { slotCover } from './cover.js';
 /**
  * @import {PinResult} from './kept.js'
  */
@@ -232,13 +233,14 @@ export function localFeeds(session, { intentArgs, label = '', onError } = {}) {
      * @returns {LocalPublication}
      */
     function publish(entry) {
+        const reader = subscriptionReader((/**
+         * @type {never}
+         */
+        (entry.handle)));
         const state = (/**
          * @type {Sub | undefined}
          */
-        (subscriptionReader((/**
-         * @type {never}
-         */
-        (entry.handle)))?.state));
+        (reader?.state));
         if (!state?.active)
             return { tag: 'Ended' };
         const live = session.state === 'Ready';
@@ -256,6 +258,11 @@ export function localFeeds(session, { intentArgs, label = '', onError } = {}) {
             const slot = state.image.slots.get(name);
             image.set(name, new Map([...(slot?.entries ?? [])].map(([key, v]) => [key, v.decoded])));
         }
+        // The image's rows are keyed by the codec's keys, so its cover is read in the same key space.
+        const prefix = (/**
+         * @type {{ state: import("./image.js").ImageState & { active: boolean; handle?: number; want?: Want; args?: Uint8Array; proof?: import("./image.js").Proof; due?: boolean; }; codec: Sub["codec"]; }}
+         */
+        (reader)).codec.keyPrefixBytes ?? 0;
         /**
          * @type {Record<string, Coverage>}
          */
@@ -263,7 +270,7 @@ export function localFeeds(session, { intentArgs, label = '', onError } = {}) {
         for (const [slot, cover] of state.cover ?? []) {
             const name = slots[slot];
             if (name !== undefined)
-                covered[name] = coverage(cover);
+                covered[name] = coverage(slotCover(cover, prefix));
         }
         const current = !state.restored;
         return { tag: 'Ready', basis: { id: `${label}h${entry.handle.id}#${epoch}`, freshness: current && live ? 'live' : 'saved' },

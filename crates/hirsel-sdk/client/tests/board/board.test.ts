@@ -126,8 +126,9 @@ async function bounded(open: Open, mutants?: Mutants) {
   return {net, a, ha, hb, wa, wb, full, answers};
 }
 
-// On `hirsel.16` AU02, AU06, AU07, AU09 and AU20 answer NeedsData: the Runner publishes every slot opaque
-// with no covers, so the client knows only the rows it was sent.
+// The Place sends row keys and cover bounds as data-tree keys, with the table id leading both, so a
+// covered absence and a covered range are known only when the client reads the cover in the same key
+// space as the rows.
 test('[hirsel.16] bounded board: present, Known(None), NeedsData, opaque comments, different bounds over identical rows', async () => {
   const {net, a, ha, hb, wa, wb, full, answers} = await bounded(real);
   assert.deepEqual(answers, AU_EXPECTED);

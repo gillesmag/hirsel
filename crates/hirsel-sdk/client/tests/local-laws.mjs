@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {normalizeSpans, slotCover} from '../client/cover.js';
 import {all, attachLocalFeed, local, replace, rule} from '../client/local.js';
 
 const utf8 = new TextEncoder();
@@ -155,6 +156,40 @@ test('ranges and points over composite variable-width keys match an independent 
     view.close();
   }
   assert.ok(readies > 100 && misses > 100 && empties > 100, `${readies} ${misses} ${empties}`);
+});
+
+// A wire cover bounds data-tree keys, `id ‖ key`; the feed reads it over codec keys. Oracle: a codec key is
+// covered exactly when its data-tree key is in one of the wire's half-open byte spans.
+test('a table-id prefixed wire cover certifies exactly the codec keys whose data-tree keys it spans', () => {
+  const ID = 0x0100;
+  const u32 = n => [n >>> 24 & 0xff, n >>> 16 & 0xff, n >>> 8 & 0xff, n & 0xff];
+  const tree = (id, key) => Uint8Array.from([...u32(id), ...key]);
+  const less = (a, b) => { for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] < b[i]; return a.length < b.length; };
+  const inside = (spans, k) => spans.some(([lo, hi]) => (lo === null || !less(k, lo)) && (hi === null || less(k, hi)));
+  const suffixes = [[], [0], [0, 0], [1], [7, 10], [7, 20], [7, 20, 0], [7, 30], [0xff], [0xff, 0xff]];
+  const random = rng(1691);
+  const pick = list => list[Math.floor(random() * list.length)];
+  // Bounds a Runner emits for one slot: a key of its table, the table's first key (`id` alone), the next
+  // table's (`id + 1`, closing a whole-table span) and, as the wire allows, an infinite end.
+  const low = () => pick([null, tree(ID, []), tree(ID, pick(suffixes)), tree(ID, pick(suffixes))]);
+  const high = () => pick([null, tree(ID + 1, []), tree(ID, pick(suffixes)), tree(ID, pick(suffixes))]);
+  let certified = 0, open = 0;
+  for (let round = 0; round < 400; round++) {
+    const wire = normalizeSpans(Array.from({length: 1 + Math.floor(random() * 3)}, () => [low(), high()]));
+    const local = slotCover({tag: 'Covered', spans: wire, tail: null}, 4);
+    assert.equal(local.tag, 'Covered');
+    // With no end inside the table the wire does not name which table it covers, so nothing is certified.
+    const named = wire.some(([lo, hi]) => lo !== null || (hi !== null && hi.length > 4));
+    for (const key of suffixes) {
+      const expected = named ? inside(wire, tree(ID, key)) : wire.some(([lo, hi]) => lo === null && hi === null);
+      assert.equal(inside(local.spans, Uint8Array.from(key)), expected, JSON.stringify({wire, key}));
+      expected ? certified++ : open++;
+    }
+  }
+  assert.ok(certified > 500 && open > 500, `${certified} ${open}`);
+  // A window's cover over a table's keys reads back as the window's codec keys.
+  const au = slotCover({tag: 'Covered', spans: [[tree(1, [7, 10]), tree(1, [7, 20])]], tail: null}, 4);
+  assert.deepEqual(au.spans, [[Uint8Array.of(7, 10), Uint8Array.of(7, 20)]]);
 });
 
 test('opaque, zero-span and empty-span slots are three different answers', () => {

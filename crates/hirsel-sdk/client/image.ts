@@ -2,7 +2,7 @@ import {equal} from './bindings.js';
 export {equal} from './bindings.js';
 import type {Coverage, Frame, Group, GroupEvent, Row as SlotRow, SlotCover as WireCover, Want} from './protocol/frame.js';
 import type {EventFeed} from './event.js';
-import {normalizeSpans, type Cover, type SlotCover, type Span} from './cover.js';
+import {normalizeSpans, slotKey, type Cover, type SlotCover, type Span} from './cover.js';
 
 export type Access<T> = {tag: 'Pending' | 'Ended'} | {tag: 'Ready'; value: T};
 export interface SubscriptionControl { readonly id: number; unsubscribe(): void }
@@ -183,8 +183,7 @@ export function stageImageValue(codec: SubscriptionCodec<unknown, ImageSlots, Im
   const prefix = codec.keyPrefixBytes ?? 0;
   for (const row of group.rows) {
     const slot = codec.slot(row.slot);
-    if (row.key.length < prefix) throw new TypeError('Truncated row key');
-    const hex = key(row.key.subarray(prefix));
+    const hex = key(slotKey(row.key, prefix));
     const before = image?.slots.get(slot)?.entries.get(hex);
     const raw = row.value.tag === 'Some' ? row.value.value : undefined;
     const after = raw && before && equal(before.raw, raw) ? before

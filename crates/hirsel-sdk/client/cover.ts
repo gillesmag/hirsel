@@ -21,6 +21,36 @@ const loBefore = (a: Uint8Array | null, b: Uint8Array | null) => a === null ? b 
 const reaches = (lo: Uint8Array | null, hi: Uint8Array | null) => hi === null || lo === null || compare(lo, hi) <= 0;
 const empty = ([lo, hi]: Span) => lo !== null && hi !== null && compare(lo, hi) >= 0;
 
+// On the wire a slot's `Row.key` and its cover spans are data-tree keys: the collection's id, `prefix`
+// bytes, then the key the slot's codec encodes (RUNNER-SPEC §3 "Rows", "Coverage"). `slotKey` and
+// `slotCover` are the client's one map from that byte space into the codec's.
+export function slotKey(key: Uint8Array, prefix: number): Uint8Array {
+  if (key.length < prefix) throw new TypeError('Truncated row key');
+  return key.subarray(prefix);
+}
+
+// A wire boundary in the codec's key space: each span clipped to the slot's collection, with the
+// collection's id removed. A slot is one collection, so its id is what a bounded end inside it begins
+// with: a low end of at least `prefix` bytes, or a high end longer than that (a high end of exactly
+// `prefix` bytes is where a collection starts, such as the next id closing a whole-table span). A bound
+// below the collection leaves the span open on that side and one above it leaves it unbounded; a span
+// that ends at or before the collection's first key, or starts after its last, certifies none of it.
+export function slotCover(cover: Cover, prefix: number): Cover {
+  if (cover.tag === 'Opaque' || prefix === 0) return cover;
+  const id = (cover.spans.find(([lo]) => lo !== null && lo.length >= prefix)?.[0]
+    ?? cover.spans.find(([, hi]) => hi !== null && hi.length > prefix)?.[1])?.subarray(0, prefix);
+  // Where a bound's collection lies against the slot's: -1 below, 0 inside, 1 above.
+  const side = (bound: Uint8Array) => Math.sign(compare(bound.subarray(0, prefix), id!));
+  const spans: Span[] = [];
+  for (const [lo, hi] of cover.spans) {
+    const low = lo === null ? -1 : id === undefined ? 1 : side(lo);
+    const high = hi === null ? 1 : id === undefined ? -1 : hi.length === prefix ? (side(hi) > 0 ? 1 : -1) : side(hi);
+    if (low > 0 || high < 0) continue;
+    spans.push([low < 0 ? null : lo!.subarray(prefix), high > 0 ? null : hi!.subarray(prefix)]);
+  }
+  return {tag: 'Covered', spans: normalizeSpans(spans), tail: cover.tail};
+}
+
 // Disjoint, sorted, non-touching nonempty spans: one byte form for one certified key set.
 export function normalizeSpans(spans: readonly Span[]): Span[] {
   const sorted = spans.filter(span => !empty(span)).sort((a, b) => loBefore(a[0], b[0]) ? -1 : loBefore(b[0], a[0]) ? 1 : 0);

@@ -9,7 +9,7 @@ export { equal } from './bindings.js';
 /**
  * @import {Cover, SlotCover, Span} from './cover.js'
  */
-import { normalizeSpans } from './cover.js';
+import { normalizeSpans, slotKey } from './cover.js';
 /**
  * @template T
  * @typedef {{tag: 'Pending' | 'Ended'} | {tag: 'Ready'; value: T}} Access
@@ -261,9 +261,7 @@ export function stageImageValue(codec, image, group, replaced, bytes) {
     const prefix = codec.keyPrefixBytes ?? 0;
     for (const row of group.rows) {
         const slot = codec.slot(row.slot);
-        if (row.key.length < prefix)
-            throw new TypeError('Truncated row key');
-        const hex = key(row.key.subarray(prefix));
+        const hex = key(slotKey(row.key, prefix));
         const before = image?.slots.get(slot)?.entries.get(hex);
         const raw = row.value.tag === 'Some' ? row.value.value : undefined;
         const after = raw && before && equal(before.raw, raw) ? before

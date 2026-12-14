@@ -1,5 +1,5 @@
 import type {State} from './client-api.js';
-import type {Cover} from './cover.js';
+import {slotCover, type Cover} from './cover.js';
 import type {PinResult} from './kept.js';
 import {subscriptionReader, type Sub, type SubscriptionControl} from './image.js';
 import {attachLocalFeed, type Coverage, type LocalCodec, type LocalFeed, type LocalIntent, type LocalPublication, type Pin,
@@ -168,7 +168,8 @@ export function localFeeds(session: FeedSession, {intentArgs, label = '', onErro
   }
 
   function publish(entry: Entry): LocalPublication {
-    const state = subscriptionReader(entry.handle as never)?.state as Sub | undefined;
+    const reader = subscriptionReader(entry.handle as never);
+    const state = reader?.state as Sub | undefined;
     if (!state?.active) return {tag: 'Ended'};
     const live = session.state === 'Ready';
     if (!state.image) return live ? {tag: 'Pending'} : {tag: 'Unavailable', reason: 'Offline'};
@@ -180,10 +181,12 @@ export function localFeeds(session: FeedSession, {intentArgs, label = '', onErro
       const slot = state.image.slots.get(name);
       image.set(name, new Map([...(slot?.entries ?? [])].map(([key, v]) => [key, v.decoded])));
     }
+    // The image's rows are keyed by the codec's keys, so its cover is read in the same key space.
+    const prefix = reader!.codec.keyPrefixBytes ?? 0;
     const covered: Record<string, Coverage> = {};
     for (const [slot, cover] of state.cover ?? []) {
       const name = slots[slot];
-      if (name !== undefined) covered[name] = coverage(cover);
+      if (name !== undefined) covered[name] = coverage(slotCover(cover, prefix));
     }
     const current = !state.restored;
     return {tag: 'Ready', basis: {id: `${label}h${entry.handle.id}#${epoch}`, freshness: current && live ? 'live' : 'saved'},

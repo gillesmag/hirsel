@@ -45,6 +45,16 @@ export const QUERY_KIND = {board_window: 'window', board_all: 'all', board_tally
 const SLOT_NAMES: Record<Query['kind'], readonly string[]> = {window: ['cards', 'comments'], all: ['cards', 'comments'],
   tally: ['tallies']};
 const slotIndex = (kind: Query['kind'], name: string) => SLOT_NAMES[kind].indexOf(name);
+// As in the Runner, a row key and a cover bound are data-tree keys: the table's id as a big-endian u32,
+// then the slot's key codec bytes. The ids are `board.hirsel`'s, numbered in declaration order.
+const TABLE_ID: Record<string, number> = {cards: 1, comments: 2, tallies: 4};
+const TABLE_KEY = 4;
+const treeKey = (slot: string, key: Uint8Array) => {
+  const out = new Uint8Array(TABLE_KEY + key.length);
+  new DataView(out.buffer).setUint32(0, TABLE_ID[slot]!);
+  out.set(key, TABLE_KEY);
+  return out;
+};
 
 // A query's value: one byte, 1 for a selection and 0 for the Place's `Denied` answer.
 const DENIED = 0, SELECTED = 1;
@@ -93,6 +103,7 @@ function buildSubscriptionCodec(kind: Query['kind']): BoardCodec {
     slot: position => { const name = names[position]; if (name === undefined) throw new TypeError('BadSlot'); return name; },
     row: row => { if (row.value.tag !== 'Some') throw new TypeError('NoRow'); return Object.freeze(decodeJson(row.value.value)); },
     key: (slot, key) => encodeKey(String(slot), key),
+    keyPrefixBytes: TABLE_KEY,
   } as BoardCodec;
 }
 
@@ -324,15 +335,15 @@ get serving() { return this.subs.size; }
 function complete(sub: ServedSub, answer: Answer): Group {
   if (answer.denied) return {tag: 'Complete', values: [sub.id, Uint8Array.of(DENIED), [], []]};
   const rows = [...answer.image].flatMap(([slot, rows]) => [...rows].map(([key, row]) => ({
-    slot: slotIndex(sub.query.kind, slot), key: Uint8Array.from(key.match(/../g)!.map(b => parseInt(b, 16))),
+    slot: slotIndex(sub.query.kind, slot), key: treeKey(slot, Uint8Array.from(key.match(/../g)!.map(b => parseInt(b, 16)))),
     value: {tag: 'Some' as const, value: encodeJson(row)}})));
-  // Half-open spans over encoded keys, as the wire states them. Only `cards` and `tallies` disclose one.
-  const span = (lo: Uint8Array, hi: Uint8Array): WireCoverage =>
-    ({tag: 'Covered', values: [[{lo: {tag: 'Some', value: lo}, hi: {tag: 'Some', value: hi}}], {tag: 'None'}]});
+  // Half-open spans over data-tree keys, as the wire states them. Only `cards` and `tallies` disclose one.
+  const span = (slot: string, lo: Uint8Array, hi: Uint8Array): WireCoverage =>
+    ({tag: 'Covered', values: [[{lo: {tag: 'Some', value: treeKey(slot, lo)}, hi: {tag: 'Some', value: treeKey(slot, hi)}}], {tag: 'None'}]});
   const {query} = sub;
-  const cover = query.kind === 'tally' ? {slot: 0, cover: span(u64(query.args), u64(query.args + 1n))}
-    : query.kind === 'window' ? {slot: 0, cover: span(tuple([query.args.project, query.args.low], 2), tuple([query.args.project, query.args.high], 2))}
-    : {slot: 0, cover: span(tuple([query.args.project, 0n], 2), tuple([query.args.project + 1n, 0n], 2))};
+  const cover = query.kind === 'tally' ? {slot: 0, cover: span('tallies', u64(query.args), u64(query.args + 1n))}
+    : query.kind === 'window' ? {slot: 0, cover: span('cards', tuple([query.args.project, query.args.low], 2), tuple([query.args.project, query.args.high], 2))}
+    : {slot: 0, cover: span('cards', tuple([query.args.project, 0n], 2), tuple([query.args.project + 1n, 0n], 2))};
   if (query.kind === 'all' && query.args.project === LAST) throw new RangeError('project');
   return {tag: 'Complete', values: [sub.id, Uint8Array.of(SELECTED), rows, [cover]]};
 }

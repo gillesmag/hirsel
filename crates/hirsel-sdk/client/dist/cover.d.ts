@@ -21,6 +21,8 @@ export type Answer = {
 } | {
     readonly tag: 'NeedsData';
 };
+export declare function slotKey(key: Uint8Array, prefix: number): Uint8Array;
+export declare function slotCover(cover: Cover, prefix: number): Cover;
 export declare function normalizeSpans(spans: readonly Span[]): Span[];
 export declare function normalizeContent(snapshot: Snapshot, cover: readonly SlotCover[]): Content | null;
 export declare function encodeContent({ snapshot: { value, rows }, cover }: Content): Uint8Array;
