@@ -400,6 +400,224 @@ fn test_repair_one_unsent(tasks: Tasks, clock: Clock, random: Random) -> Result[
     }
 }
 
+// Write key 1 = k, publish that round with the queue decided through terminal k, and offer
+// it to the joined owners.
+fn held_round(
+    mut db: store.Db,
+    t: store.Table[u64, u64],
+    mut b: Board[(), Qh],
+    mut joined: List[Joiner],
+    queue: store.QueueOwner,
+    k: u64,
+) -> () waits {
+    set(mut db, t, 1u64, k)
+    b.newest = Some(store.snapshot(db))
+    let mut fenced = Fenced(sessions: map.new())
+    let owes = owe_rows(round(mut b, mut fenced))
+    progress_note(mut b.subs.progress, Seed(clone(queue), Some(k), None))
+    let mut waiting: List[Replies] = list.new()
+    settle(mut b.subs, mut joined, mut waiting, take owes, published_version(b.base))
+}
+
+// The owner takes one delivered round; a Reset or an empty inbox gives None.
+fn held_take(inbox: Receiver[WireEvent]) -> Option[OweContent] {
+    let Ok(WireEvent(e: FromRunner(take notice))) = channel.try_receive(inbox) else {
+        return None
+    }
+    let Notice(e: take e) = take notice
+    let Updated(Update(content: Some(take owed), ..)) = take e else {
+        return None
+    }
+    let Owe(body: take body, ..) = take owed
+    match take body {
+        Content(take content) => Some(take content),
+        Reset(_) => None,
+    }
+}
+
+fn held_advance(content: OweContent, k: u64) -> bool {
+    list.len(content.progress) == 1u64 && content.progress[0u64].terminal == Some(k)
+}
+
+fn held_due_one(content: OweContent) -> bool {
+    list.len(content.due) == 1u64 && content.due[0u64] == 1u32
+}
+
+fn held_diff(content: OweContent) -> bool {
+    list.len(content.groups) == 1u64
+        && content.groups[0u64].sub == 1u32
+        && !content.groups[0u64].complete
+}
+
+// RUNNER-SPEC "Delivery by session ID" and "Queue progress (Round)": an owner that takes
+// nothing holds its C publication slots. The round after C bounces instead of waiting or
+// resetting: sub 1 falls due and the queue advance stays untaken. Each later round the owner
+// takes lists sub 1 in `due` beside the newest advance, until the repair `complete` with the
+// current rows is delivered; rounds after it list nothing due.
+pub fn law_held_bounce_due_until_repair(c: Clock, r: Random) -> bool waits {
+    let mut db = result
+        .unwrap(store.memory(
+        c,
+        r,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
+    let name = store.StreamKey(
+        caller: law_caller(1u64),
+        id: store.StreamId(t: host.wall_ms(c), n: 1u64),
+    )
+    let QueueReady(
+        take queue,
+        _,
+        _,
+    ) = result
+        .unwrap(store.resume_queue(
+        mut db,
+        name,
+        store.queue_binding([1u8; 16], [2u8; 16]),
+        1u64,
+        9u64,
+        None,
+        None,
+        true,
+    )) else {
+        return false
+    }
+    let h = result.unwrap(install_subs_data(mut db))
+    let t: store.Table[u64, u64] = clone(h.t)
+    set(mut db, t, 0u64, 1u64)
+    set(mut db, t, 1u64, 0u64)
+    let board_reg = result.unwrap(placed(subs_place, 1048576u64))
+    let mut bound_registry = take board_reg
+    result.unwrap(bind_query_slots(mut bound_registry, h))
+    let mut b = Board(
+        r: take bound_registry,
+        h: arc.new(take h),
+        read_handle: result.unwrap(store.reader(db)),
+        reads: publisher_reads(),
+        base: RowsAt(store.snapshot(db)),
+        newest: None,
+        subs: subscriptions(),
+    )
+    let _ = at_base_generation(
+        mut b,
+        7u64,
+        1u32,
+        1u64,
+        SubscriptionInput(
+            required: None,
+            grants: None,
+            room: None,
+            key: arc.new(query_key(q1)),
+            arg: no_arg(),
+            caller: arc.new(law_caller(1u64)),
+        ),
+    )
+    progress_note(mut b.subs.progress, Seed(clone(queue), None, None))
+    let number = arc.new(OwnerNumber(number: store.queue_owner_claim(queue)))
+    let identity = latest.new(take number)
+    let (to_owner, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(64u64)
+    let (token, progress): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let mut joined: List[Joiner] = list.new()
+    list.push(
+        mut joined,
+        Joiner(
+            grants: None,
+            who: 7u64,
+            slots: result.unwrap(reserve_publication_slots()),
+            to: wire_port(take to_owner),
+            pending: None,
+            identity: Some(latest.handle(identity)),
+            fence: None,
+            due: false,
+            progressed: false,
+            taken: None,
+            handed: 0u64,
+            http_credit: None,
+            plan: None,
+            signals: join_signals(None, None, Some(DrainInbox(take progress))),
+        ),
+    )
+    let first = 10u64
+    for i in 0 .. SESSION_OUTPUT_C {
+        held_round(mut db, t, mut b, mut joined, queue, first + i)
+    }
+    let filled = !joined[0u64].due && list.len(due_subs(b.subs, 7u64)) == 0u64
+    let over = first + SESSION_OUTPUT_C
+    held_round(mut db, t, mut b, mut joined, queue, over)
+    let kept = progress_untaken(b.subs.progress, store.queue_owner_claim(queue), 7u64, false)
+    let bounced = joined[0u64].due
+        && option.is_none(joined[0u64].pending)
+        && list.len(due_subs(b.subs, 7u64)) == 1u64
+        && due_subs(b.subs, 7u64)[0u64] == 1u32
+        && list.len(kept) == 1u64
+        && kept[0u64].terminal == Some(over)
+    held_round(mut db, t, mut b, mut joined, queue, over + 1u64)
+    let still = joined[0u64].due && option.is_none(joined[0u64].pending)
+    let mut drained = true
+    for i in 0 .. SESSION_OUTPUT_C {
+        drained = drained
+            && match held_take(inbox) {
+                Some(
+                    content,
+                ) => list.len(content.due) == 0u64
+                    && held_advance(content, first + i)
+                    && held_diff(content),
+                None => false,
+            }
+    }
+    drained = drained && option.is_none(held_take(inbox))
+    let _ = channel.try_send(token, ())
+    held_round(mut db, t, mut b, mut joined, queue, over + 2u64)
+    let listed = joined[0u64].due
+        && match held_take(inbox) {
+            Some(
+                content,
+            ) => held_due_one(content)
+                && held_advance(content, over + 2u64)
+                && list.len(content.groups) == 0u64,
+            None => false,
+        }
+    let mut owes = owes_new()
+    repair(mut b, mut joined, mut owes)
+    progress_note(mut b.subs.progress, Seed(clone(queue), Some(over + 3u64), None))
+    let mut waiting: List[Replies] = list.new()
+    settle(mut b.subs, mut joined, mut waiting, owe_rows(take owes), published_version(b.base))
+    let mut value: Bytes = list.new()
+    std.codec.put_u64(mut value, over + 2u64)
+    let repaired = !joined[0u64].due
+        && match held_take(inbox) {
+            Some(
+                content,
+            ) => list.len(content.due) == 0u64
+                && held_advance(content, over + 3u64)
+                && list.len(owe_completes(content)) == 1u64
+                && owe_completes(content)[0u64] == 1u32
+                && list.len(content.rows) == 1u64
+                && content.rows[0u64].sub == 1u32
+                && content.rows[0u64].value == Some(value),
+            None => false,
+        }
+    held_round(mut db, t, mut b, mut joined, queue, over + 4u64)
+    let after = match held_take(inbox) {
+        Some(
+            content,
+        ) => list.len(content.due) == 0u64
+            && held_advance(content, over + 4u64)
+            && held_diff(content),
+        None => false,
+    }
+    filled && bounced && still && drained && listed && repaired && after
+}
+
+@test
+fn test_held_bounce_due_until_repair(clock: Clock, random: Random) -> Result[(), ()] waits {
+    if law_held_bounce_due_until_repair(clock, random) {
+        Ok(())
+    } else {
+        Error(())
+    }
+}
+
 type BurstDrain: send {
     from: PublisherInbox,
     back: Sender[PublisherInbox]
