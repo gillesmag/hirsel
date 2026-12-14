@@ -250,13 +250,34 @@ impl Reservation<'_> {
 
     /// Make each imported object available to durable readers before exposing the root.
     /// The installation and the launcher's store can live on different filesystems.
+    /// An installed object already durable in `store` is refreshed in place,
+    /// as `put` of its bytes would, without reading it from the installation.
     pub(super) fn publish_installed(&self, store: &CodeStore) -> io::Result<()> {
-        let installed: Vec<_> = self
+        let mut installed: Vec<_> = self
             .objects
             .iter()
             .filter(|(_, row)| row.installed)
             .map(|(&key, row)| (key, row.len))
             .collect();
+        installed.sort_unstable_by_key(|(key, _)| key.kind);
+        let mut absent = Vec::with_capacity(installed.len());
+        for group in installed.chunk_by(|(a, _), (b, _)| a.kind == b.kind) {
+            let objects: Vec<_> = group
+                .iter()
+                .map(|&(key, len)| hirsel_core_ir::release_recipe::ObjectRef {
+                    hash: key.hash,
+                    len,
+                })
+                .collect();
+            let present = store.republish_batch(group[0].0.kind, &objects)?;
+            absent.extend(
+                group
+                    .iter()
+                    .zip(present)
+                    .filter_map(|(&object, present)| (!present).then_some(object)),
+            );
+        }
+        let installed = absent;
         let Some(largest) = installed.iter().map(|(_, len)| *len).max() else {
             return Ok(());
         };

@@ -858,6 +858,11 @@ pub(crate) fn assert_installed_delta(
         assert_eq!(admitted.root(), root);
         assert_eq!(admitted.recipe_bytes(), bytes);
         let durable = CodeStore::new(harness.root());
+        for key in prepared.iter().step_by(2) {
+            durable
+                .put_addressed(key.kind, key.hash, &fixture.objects[key])
+                .unwrap();
+        }
         lease.publish(&durable, &bytes).unwrap();
         let independent = admit_local_with_verifier::<true>(
             &durable,
