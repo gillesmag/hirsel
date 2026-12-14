@@ -41,7 +41,7 @@ pkg_v1.Package(
             Contained(
                 symbols: "hwl_",
                 file: "box.wasm",
-                sha256: "3114870b9be53676e3e932272e06ba8205f1865da56902d6ff7a37c99b36afc7",
+                sha256: "26756c9074e87111481baa47b25529b4c67a741c4644c4651cb8e31680349900",
                 imports: Some([("wasi_snapshot_preview1", "wasi")]),
             ),
         ),

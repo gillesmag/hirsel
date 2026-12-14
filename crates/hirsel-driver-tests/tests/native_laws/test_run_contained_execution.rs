@@ -6,7 +6,7 @@ fn contained_calls_run_in_the_tasks_own_instance() {
     stage_wasm_laws(&law);
     let execution = ContainedExecution::new(&law);
     let trap = |x: &str| format!("contained trap: {x}");
-    let expected: [(&str, Vec<String>); 11] = [
+    let expected: [(&str, Vec<String>); 12] = [
         (
             "loans",
             [
@@ -25,6 +25,20 @@ fn contained_calls_run_in_the_tasks_own_instance() {
             .to_vec(),
         ),
         ("typed_loans", vec!["typed view 60006".into()]),
+        (
+            "settle",
+            [
+                "foreign pointer already held",
+                "settle held kept",
+                "settle cancelled",
+                "settle cancel kept",
+                "settle freed 0",
+                "settle len 4",
+                "settle marked 1",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        ),
         (
             "area",
             vec![

@@ -149,6 +149,122 @@ fn loans(f: Foreign[laws.Box], tasks: Tasks, out: Stdout) waits {
     number(out, "FW11 div", native.div_bits(f, 0.0, 0.0))
 }
 
+fn ramp() -> Bytes {
+    let mut b: Bytes = list.with_capacity(4)
+    for i in 1 .. 5u64 {
+        let byte: u8 = int.narrow(i)
+        list.push(mut b, byte)
+    }
+    b
+}
+
+fn is_ramp(b: Bytes) -> bool {
+    let mut next: u8 = 1
+    for byte in b {
+        if byte != next {
+            return false
+        }
+        next = next + 1
+    }
+    next == 5
+}
+
+resource type Watched: send {
+    d: Bytes,
+    tx: Sender[bool]
+} drop(o) {
+    // try_send-drop-ok: the only sender reports once into a fresh cap-1 channel held by the caller.
+    let _ = channel.try_send(o.tx, is_ramp(o.d))
+}
+
+fn watched(take tx: Sender[bool]) -> Watched {
+    match Watched(d: ramp(), tx: take tx) {
+        Ok(take w) => take w,
+        Error(_) => fail("wasm_laws: no room for a loan"),
+    }
+}
+
+fn fill_held(take parts: (Foreign[laws.Box], Sender[bool])) -> u64 {
+    let (f, take tx) = take parts
+    let _ = make_cell(f)
+    let mut w = watched(take tx)
+    match native.fill_cell(f, mut w.d, 0) {
+        Some(_) => 1,
+        None => 0,
+    }
+}
+
+fn spin_watched(f: Foreign[laws.Box], take tx: Sender[bool]) -> u64 {
+    let mut w = watched(take tx)
+    native.fill_spin(f, mut w.d, 1000000000000)
+}
+
+fn fill_cancelled(take parts: (Foreign[laws.Box], Sender[bool], Sender[()])) -> u64 waits {
+    let (f, take tx, take started) = take parts
+    result.unwrap(channel.send(started, ()))
+    match (
+        bound steps 1000000000000000 {
+            spin_watched(f, take tx)
+        }
+    ) {
+        Ok(n) => n,
+        Error(_) => 0,
+    }
+}
+
+fn kept(out: Stdout, label: String, rx: Receiver[bool]) waits {
+    let mut s = string.from(label)
+    match channel.receive(rx) {
+        Ok(true) => string.push(mut s, " kept"),
+        _ => string.push(mut s, " copied back"),
+    }
+    say(out, s)
+}
+
+fn settle(f: Foreign[laws.Box], tasks: Tasks, out: Stdout) waits {
+    let (tx, rx): (Sender[bool], Receiver[bool]) = channel.new(1)
+    let held = task.spawn(tasks, bytes 1048576, (f, take tx), fill_held)
+    match task.join(take held) {
+        Error(Failed(causes)) => {
+            for cause in causes {
+                match cause.kind {
+                    Fail(message) => say(out, message),
+                    _ => say(out, "other"),
+                }
+                break
+            }
+        },
+        _ => say(out, "not failed"),
+    }
+    kept(out, "settle held", rx)
+    let (tx, rx): (Sender[bool], Receiver[bool]) = channel.new(1)
+    let (started, ready): (Sender[()], Receiver[()]) = channel.new(1)
+    let mut spun = task.spawn(tasks, bytes 1048576, (f, take tx, take started), fill_cancelled)
+    let _ = result.unwrap(channel.receive(ready))
+    task.cancel(mut spun)
+    match task.join(take spun) {
+        Error(Cancelled(_)) => say(out, "settle cancelled"),
+        _ => say(out, "not cancelled"),
+    }
+    kept(out, "settle cancel", rx)
+    let mut b = ramp()
+    let freed = match native.fill_cell(f, mut b, 1) {
+        Some(q) => word(native.free(f, q)),
+        None => 9,
+    }
+    number(out, "settle freed", freed)
+    number(out, "settle len", list.len(b))
+    number(
+        out,
+        "settle marked",
+        if all(b, 0xABu8) {
+            1
+        } else {
+            0
+        },
+    )
+}
+
 fn area(f: Foreign[laws.Box], out: Stdout) waits {
     let _ = native.set_area(f, 1)
     let b = zeros(16)
@@ -694,6 +810,8 @@ pub fn main(f: Foreign[laws.Box], tasks: Tasks, argv: Args, out: Stdout) -> Resu
         slices(f, tasks, out)
     } else if mode == "bytes" {
         bytes_law(f, tasks, out)
+    } else if mode == "settle" {
+        settle(f, tasks, out)
     } else if mode == "fuel" {
         fuel(f, out)
     } else {

@@ -487,8 +487,7 @@ fn canonical_f64(bits: u64) -> u64 {
     }
 }
 
-/// Enter the function and return its result bits. Only on a normal return
-/// is each exclusive loan copied back.
+/// Enter the function and return its result bits, after the final checkpoint.
 ///
 /// # Safety
 /// As [`lend`]; handle words hold their resolved pointers.
@@ -566,11 +565,30 @@ unsafe fn enter(
         Some(Val::F64(bits)) => canonical_f64(*bits),
         Some(_) => unreachable!("an admitted export's result type"),
     };
+    Ok(bits)
+}
+
+/// FFI-12: the call's single publication, once delivery has accepted the
+/// result. Every exclusive loan is copied back and the result written.
+///
+/// # Safety
+/// As [`enter`], with the loan area unchanged since it returned.
+#[expect(clippy::expect_used, reason = "a returned call leaves its store idle")]
+unsafe fn publish(
+    live: &Live,
+    types: &[ArgumentType],
+    arguments: *const Argument,
+    area: u32,
+    result: *mut u64,
+    value: u64,
+) {
     let memory = live.memory.data(live.store.as_ref().expect("idle store"));
     // SAFETY: the checked linear-memory ranges remain valid because Wasm cannot
     // shrink memory. The Hirsel destinations are still pinned and exclusive.
-    unsafe { loans::copy_back(memory, area, types, arguments) };
-    Ok(bits)
+    unsafe {
+        loans::copy_back(memory, area, types, arguments);
+        result.write(value);
+    }
 }
 
 /// FFI-13: discard the instance, orphaning its handles, and end the call
@@ -702,17 +720,18 @@ unsafe fn call(
         operands.issue();
         match enter(context, &mut live, call, types, arguments, area, &crossing) {
             Ok(bits) => {
-                Instances::of(&mut *context, module).live.push((key, live));
                 let outcome = operands.deliver(bits);
-                if outcome.status != 0 {
-                    return if quiet {
-                        1
-                    } else {
-                        foreign::refuse(context, site, outcome.status)
-                    };
+                if outcome.status == 0 {
+                    publish(&live, types, arguments, area, result, outcome.value);
                 }
-                result.write(outcome.value);
-                0
+                Instances::of(&mut *context, module).live.push((key, live));
+                if outcome.status == 0 {
+                    0
+                } else if quiet {
+                    1
+                } else {
+                    foreign::refuse(context, site, outcome.status)
+                }
             }
             Err(stop) => stopped(context, operands, Some(live), stop, site, quiet),
         }

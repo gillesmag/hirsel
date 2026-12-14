@@ -115,6 +115,20 @@ uint64_t hwl_fill_trap(uint8_t *b_ptr, uint32_t b_len) {
     __builtin_trap();
 }
 
+void *hwl_fill_cell(uint8_t *b_ptr, uint32_t b_len, uint32_t pick) {
+    bump();
+    for (uint32_t i = 0; i < b_len; i++) ((volatile uint8_t *)b_ptr)[i] = 0xAB;
+    return pick < 8 ? &cells[pick] : 0;
+}
+
+uint64_t hwl_fill_spin(uint8_t *b_ptr, uint32_t b_len, uint64_t n) {
+    bump();
+    for (uint32_t i = 0; i < b_len; i++) ((volatile uint8_t *)b_ptr)[i] = 0xAB;
+    volatile uint64_t spun = 0;
+    while (spun < n) spun = spun + 1;
+    return spun;
+}
+
 int32_t hwl_clock(void) {
     bump();
     return wasi_clock_time_get(0, 1, &now);

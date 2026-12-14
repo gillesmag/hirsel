@@ -56,6 +56,11 @@ exports:
   slot 4; of slot 0; of slot 3 with type `[] -> [i32]`; `i32.div_s` of `-2^31` by `-1`;
   `i32.div_u` by 0; `i32.trunc_f32_s` of a NaN; a call of `recurse` with depth `2^32 − 1`; and
   `proc_exit(7)`;
+- `fill_cell(f, mut b: Bytes, pick: u32) -> Option[foreign.Ptr[Cell]]`, which writes `0xAB`
+  to each byte and returns the address of pool cell `pick` without marking it used, or 0 when
+  `pick` is 8 or more;
+- `fill_spin(f, mut b: Bytes, n: u64) -> u64`, which writes `0xAB` to each byte and then
+  counts to `n` in a volatile local;
 - `clock(f) -> i32`, which calls `clock_time_get(0, 1, a)` with an address `a` in its static
   data and returns the answer;
 - `count(f) -> u64`, the number of entries so far into the instance's exported functions other
@@ -109,6 +114,7 @@ manifests.
 | **FW29** fuel exhaustion without a bound | a guest fuel trap that aborts the process | On the slow tier, with no bound current, `isolate { tgrow(f, 2^33) }` exhausts Wasmtime's `2^64 − 1` fuel in about ten minutes (each refused `table.grow` is charged `2^32 − 1`). Its isolate returns the primary cause `Fail("contained trap: out of fuel")` and the program prints a line after it. |
 | **FW30** host memory refusal in contained code | an instantiation `mmap`/`mprotect` `ENOMEM` or `OutOfMemory` error that aborts in `trap_text` instead of stopping as `HostMemory` | Under `RLIMIT_AS` = 2 GiB (below Wasmtime's 4 GiB + 64 MiB linear memory reservation), a program prints a line and calls `count(f)`. Under `RLIMIT_DATA` = 96 MiB, it runs one task that calls `count(f)`, so its slot is cached, and then a task under a 192 MiB grant whose instance takes that slot and calls `grow(f, 2048)`. Each stops with status 102 and `run stop: HostMemory` (FFI-13 Bytes, FAIL-15), not `SIGABRT`. |
 | **FW31** a reused linear-memory slot | a cached slot that keeps the previous instance's bytes, its size or its open pages, or that charges a grow against the previous grant | A task under 4 MiB calls `count(f)`, `grow(f, 16)` and `fill_mem(f, 1114112)`, which reads back `0xAB` at page 1. The next task, under `bound bytes 196640` (its initial 131,104 bytes plus one page), takes that slot and reads `count(f)` = 1, `fill_mem(f, 0)` = 0 and `grow(f, 0)` = 2 pages, then `grow(f, 1)` = 2 and `grow(f, 1)` = −1. |
+| **FW32** one publication after settlement | an exclusive loan copied back before delivery refuses the result, or after cancellation | A task holds `p = make(f)` at pool cell 0 and calls `fill_cell(f, mut b, 0)` with `b` the bytes 1, 2, 3, 4. Delivery finds cell 0 in the pointer index, so the task fails with `Fail("foreign pointer already held")`, and its resource's finalizer sees `b` still 1, 2, 3, 4. A task cancelled while `bound steps 10^15 { fill_spin(f, mut b, 10^12) }` runs joins `Cancelled`, and its finalizer also sees 1, 2, 3, 4. Then `fill_cell(f, mut b, 1)` returns `Some(q)`, `free(f, q)` returns 0, and `b` keeps length 4 with every byte `0xAB`. |
 
 ## Freestanding compute
 

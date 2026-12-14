@@ -40,6 +40,10 @@ pub fn div_bits(f: Foreign[laws.Box], a: f64, b: f64) -> u64
 
 pub fn trap(f: Foreign[laws.Box], k: u32) -> i32
 
+pub fn fill_cell(f: Foreign[laws.Box], mut b: Bytes, pick: u32) -> Option[foreign.Ptr[laws.Cell]]
+
+pub fn fill_spin(f: Foreign[laws.Box], mut b: Bytes, n: u64) -> u64
+
 pub fn clock(f: Foreign[laws.Box]) -> i32
 
 pub fn count(f: Foreign[laws.Box]) -> u64
