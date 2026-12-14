@@ -175,13 +175,16 @@ def inputs(root, tests=False, package='store', with_tests=(), compiler=None):
             return
         placed.add(directory)
         manifest = hcfg.package(directory, compiler)
+        with_own_tests = (tests and selected) or manifest['name'] in with_tests
+        if with_own_tests:
+            manifest['dependencies'].update(manifest['tests']['dependencies'])
         for dep in manifest['dependencies'].values():
             if 'path' in dep:
                 place((directory / dep['path']).resolve(), False)
             elif 'root' in dep:
                 place_vendored(dep['root'])
         listed = dict(manifest['sources'])
-        if (tests and selected) or manifest['name'] in with_tests:
+        if with_own_tests:
             listed.update(manifest.get('tests', {}).get('sources', {}))
         for alias, dep in manifest['dependencies'].items():
             if alias != dep['package'].rsplit('/', 1)[-1]:

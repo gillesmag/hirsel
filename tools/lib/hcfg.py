@@ -162,6 +162,8 @@ def package_fields(data):
     data['dependencies'] = {alias: dep['fields'] for alias, dep in data['dependencies']}
     tests = option(data['tests']) or {}
     tests['sources'] = dict(tests.get('sources', []))
+    test_deps = tests.get('dependencies')
+    tests['dependencies'] = {alias: dep['fields'] for alias, dep in (option(test_deps) if test_deps else None) or []}
     data['tests'] = tests
     data['program'] = {key: option(value) for key, value in (option(data['program']) or {}).items()}
     return data
