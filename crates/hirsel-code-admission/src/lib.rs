@@ -75,6 +75,10 @@ pub(crate) mod fast_map {
     }
 
     pub(crate) type FxHashMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
+    pub(crate) type Closure = hirsel_pkg::publication_closure::ExactClosure<
+        crate::ObjectKey,
+        BuildHasherDefault<FxHasher>,
+    >;
 }
 pub mod foreign;
 pub mod foreign_header;
@@ -95,6 +99,7 @@ mod tests;
 
 pub use closure::send_order;
 pub use dev_frames::{DevFrames, GENERATION_ROWS, cap_rows};
+use fast_map::Closure;
 pub use hirsel_core_ids::ContentHash;
 pub use hirsel_core_ir::normal::EngineTag;
 use hirsel_core_ir::{
@@ -104,7 +109,6 @@ use hirsel_core_ir::{
     normal::{self, Annex, DecodedBody},
     release_recipe::{Backend, ObjectRef, Recipe},
 };
-use hirsel_pkg::publication_closure::ExactClosure;
 pub use object::ObjectKind;
 use prepared::PreparedEvidence;
 use std::time::Duration;
@@ -172,7 +176,7 @@ impl BackendSemantics for NativeSemantics {
 
 pub struct VerifiedCore {
     pub entry_idx: usize,
-    pub groups: Vec<Group>,
+    pub groups: Vec<std::sync::Arc<Group>>,
     pub group_hashes: Vec<ContentHash>,
     pub bodies: Vec<BodySummary>,
     pub serve_entry: (DecodedBody, std::sync::Arc<Annex>),
@@ -209,7 +213,7 @@ pub fn verify_release<A>(
         kind: ObjectKind::Recipe,
         hash: root,
     };
-    let mut closure = ExactClosure::new(objects.chain([root_key]));
+    let mut closure = Closure::new(objects.chain([root_key]));
     closure.require(root_key);
     let mut frames = match &verify_core {
         VerifyCore::Dev { frames, reread, .. } => dev_frames::Frames::new(Some(frames), *reread),
@@ -367,7 +371,7 @@ pub fn verify_release<A>(
 }
 
 fn require_object(
-    closure: &mut ExactClosure<ObjectKey>,
+    closure: &mut Closure,
     kind: ObjectKind,
     hash: ContentHash,
 ) -> Result<bool, AdmissionError> {

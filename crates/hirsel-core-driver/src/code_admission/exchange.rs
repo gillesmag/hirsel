@@ -411,7 +411,7 @@ fn send_needed(
     let groups = decode_rows(&recipe.groups, held, |group, budget| {
         let file = open_object(store, ObjectKind::Group, group.hash)?;
         let bytes = read_verified(file, ObjectKind::Group, group, budget)?;
-        Ok(Group::decode(&bytes, budget)?)
+        Ok(std::sync::Arc::new(Group::decode(&bytes, budget)?))
     })?;
     let order = super::closure::send_order(&recipe, &groups, held)?;
     for (&key, row) in &listing {

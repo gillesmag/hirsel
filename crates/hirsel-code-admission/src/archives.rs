@@ -1,13 +1,13 @@
-use super::{AdmissionError, ObjectKey, ObjectKind, charge_rows, require_object};
+use super::{AdmissionError, ObjectKind, charge_rows, require_object};
+use crate::fast_map::Closure;
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::decode::Debit;
 use hirsel_core_ir::release_recipe::{ForeignLeaf, ObjectRef, Recipe};
-use hirsel_pkg::publication_closure::ExactClosure;
 
 pub(super) fn check_foreign_archive_bindings(
     recipe: &Recipe,
     budget: &Debit<'_>,
-    closure: &mut ExactClosure<ObjectKey>,
+    closure: &mut Closure,
 ) -> Result<(), AdmissionError> {
     let mut visit = |archive: ObjectRef| {
         budget.check()?;

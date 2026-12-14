@@ -1,22 +1,22 @@
 use super::VerifyCore;
 use super::types::{BodySummary, bind_module_constants};
-use super::{AdmissionError, ObjectKey, ObjectKind, dev_frames, require_object};
+use super::{AdmissionError, ObjectKind, dev_frames, require_object};
+use crate::fast_map::Closure;
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::address::Group;
 use hirsel_core_ir::decode::Debit;
 use hirsel_core_ir::normal::{Annex, DecodedBody};
 use hirsel_core_ir::release_recipe::Recipe;
-use hirsel_pkg::publication_closure::ExactClosure;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn bind_constant_slots(
     root: ContentHash,
     recipe: &Recipe,
-    groups: &[Group],
+    groups: &[std::sync::Arc<Group>],
     bodies: &mut [BodySummary],
     values: Vec<(ContentHash, ContentHash, hirsel_core_ir::StaticValue)>,
     budget: &Debit<'_>,
-    closure: &mut ExactClosure<ObjectKey>,
+    closure: &mut Closure,
     verify_core: &VerifyCore<'_>,
     first_wf_err: &mut Option<AdmissionError>,
     entry_candidate: &mut Option<(usize, DecodedBody, std::sync::Arc<Annex>)>,

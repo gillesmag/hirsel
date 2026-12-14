@@ -60,11 +60,11 @@ pub fn decode_pack(
 pub(super) fn merge_groups(
     root: ContentHash,
     recipe: &Recipe,
-    loose_groups: Vec<(Group, Option<Arc<[ContentHash]>>)>,
+    loose_groups: Vec<(Arc<Group>, Option<Arc<[ContentHash]>>)>,
     budget: &Debit<'_>,
 ) -> Result<
     (
-        Vec<Group>,
+        Vec<Arc<Group>>,
         Vec<ContentHash>,
         Vec<bool>,
         Vec<Option<Arc<[ContentHash]>>>,
@@ -96,7 +96,7 @@ pub(super) fn merge_groups(
                 } else {
                     let inline = inline_iter.next().unwrap();
                     hashes.push(inline.hash);
-                    groups.push(inline.to_group());
+                    groups.push(Arc::new(inline.to_group()));
                     is_loose.push(false);
                     addresses.push(None);
                 }
@@ -111,7 +111,7 @@ pub(super) fn merge_groups(
             (None, Some(_)) => {
                 let inline = inline_iter.next().unwrap();
                 hashes.push(inline.hash);
-                groups.push(inline.to_group());
+                groups.push(Arc::new(inline.to_group()));
                 is_loose.push(false);
                 addresses.push(None);
             }

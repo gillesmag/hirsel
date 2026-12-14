@@ -154,9 +154,9 @@ impl<R: BufRead> BundleReader<R> {
     }
 }
 
-pub struct ExactClosure<K>(std::collections::HashMap<K, bool>);
+pub struct ExactClosure<K, S = std::hash::RandomState>(std::collections::HashMap<K, bool, S>);
 
-impl<K: Copy + Ord + std::hash::Hash> ExactClosure<K> {
+impl<K: Copy + Ord + std::hash::Hash, S: std::hash::BuildHasher + Default> ExactClosure<K, S> {
     pub fn new(keys: impl IntoIterator<Item = K>) -> Self {
         Self(keys.into_iter().map(|key| (key, false)).collect())
     }
@@ -180,7 +180,7 @@ fn exact_closure_keeps_typed_membership_and_first_extra() {
     let body = (0, [3_u8; 32]);
     let annex = (1, body.1);
     let group = (2, [1; 32]);
-    let mut closure = ExactClosure::new([group, annex, body, annex]);
+    let mut closure = ExactClosure::<_>::new([group, annex, body, annex]);
     assert_eq!(closure.require((0, group.1)), None);
     assert_eq!(closure.require(body), Some(true));
     assert_eq!(closure.require(body), Some(false));

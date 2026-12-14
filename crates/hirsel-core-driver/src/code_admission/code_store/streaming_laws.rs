@@ -673,6 +673,49 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
 }
 
 #[test]
+fn resident_admission_rereads_a_cached_loose_group() {
+    let fixture = Fixture::leaf();
+    let dir = tempfile::tempdir().unwrap();
+    let store = CodeStore::new(dir.path());
+    for (&key, bytes) in &fixture.objects {
+        store.put_addressed(key.kind, key.hash, bytes).unwrap();
+    }
+    let root = store
+        .put(ObjectKind::Recipe, &fixture.recipe.encode())
+        .unwrap()
+        .hash;
+    let limits = crate::code_admission::limits::local_admission_limits();
+    let cold = || {
+        admit_local(COMPILER, &store, root, &limits, &NativeSemantics)
+            .map(|v| v.body_count())
+            .map_err(|e| format!("{e:?}"))
+    };
+    let mut frames = crate::code_admission::DevFrames::default();
+    let mut resident = || {
+        frames
+            .admit(COMPILER, &store, root)
+            .map(|v| v.body_count())
+            .map_err(|e| format!("{e:?}"))
+    };
+    assert_eq!(resident(), Ok(1));
+    assert_eq!(resident(), Ok(1));
+
+    let path = store.path(ObjectKind::Group, fixture.recipe.groups[0].hash);
+    let original = std::fs::read(&path).unwrap();
+    let mut bytes = original.clone();
+    *bytes.last_mut().unwrap() ^= 1;
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(&path, bytes).unwrap();
+    let refusal = cold();
+    assert!(refusal.is_err());
+    assert_eq!(resident(), refusal);
+
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(&path, original).unwrap();
+    assert_eq!(resident(), Ok(1));
+}
+
+#[test]
 fn packed_closure_and_inline_groups_collapse_objects_and_bytes_with_exact_refusals() {
     use hirsel_core_ir::address::{Group, Member};
     use hirsel_core_ir::normal::PackedClosureBuilder;

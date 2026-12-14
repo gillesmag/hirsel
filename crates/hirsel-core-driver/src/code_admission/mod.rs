@@ -78,7 +78,7 @@ pub struct VerifiedRelease {
     root: ContentHash,
     recipe_bytes: Vec<u8>,
     recipe: Recipe,
-    groups: Vec<Group>,
+    groups: Vec<std::sync::Arc<Group>>,
     group_hashes: Vec<ContentHash>,
     bodies: Vec<BodySummary>,
     serve_entry: (DecodedBody, std::sync::Arc<Annex>),
@@ -91,7 +91,7 @@ pub struct VerifiedRelease {
 pub type VerifiedParts = (
     ContentHash,
     Recipe,
-    Vec<Group>,
+    Vec<std::sync::Arc<Group>>,
     Vec<Identity>,
     Vec<Vec<usize>>,
 );
@@ -134,7 +134,7 @@ impl VerifiedRelease {
     }
 
     /// Groups in ascending content-hash order (loose + inline merged).
-    pub fn groups(&self) -> &[Group] {
+    pub fn groups(&self) -> &[std::sync::Arc<Group>] {
         &self.groups
     }
 

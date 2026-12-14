@@ -1,8 +1,9 @@
 use super::{
-    AdmissionError, BackendSemantics, BodySummary, Limit, LimitContext, ObjectKey, ObjectKind,
-    SlotContract, charge_map, charge_rows, require_object,
+    AdmissionError, BackendSemantics, BodySummary, Limit, LimitContext, ObjectKind, SlotContract,
+    charge_map, charge_rows, require_object,
 };
 use crate::PreparedEvidence;
+use crate::fast_map::Closure;
 use crate::fast_map::FxHashMap;
 use crate::identity_ids::{IdentityId, IdentityIds};
 use hirsel_core_ids::launch::GrantKind;
@@ -13,7 +14,6 @@ use hirsel_core_ir::normal::{Annex, DecodedBody};
 use hirsel_core_ir::release_recipe::{Export, ObjectRef, Recipe, Role};
 use hirsel_core_ir::{Callee, Identity, Param, PlaceTy};
 use hirsel_core_layout::{Scalar, Ty};
-use hirsel_pkg::publication_closure::ExactClosure;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -55,7 +55,7 @@ enum BoundIdentity {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check_bindings(
     recipe: &Recipe,
-    groups: &[Group],
+    groups: &[Arc<Group>],
     group_hashes: &[ContentHash],
     group_is_loose: &[bool],
     group_addresses: &[Option<Arc<[ContentHash]>>],
@@ -63,7 +63,7 @@ pub(super) fn check_bindings(
     ids: &[IdentityIds],
     semantics: &impl BackendSemantics,
     retained: &Debit<'_>,
-    closure: &mut ExactClosure<ObjectKey>,
+    closure: &mut Closure,
     prepared: Option<PreparedEvidence<'_>>,
     entry_candidate: Option<(usize, &DecodedBody, &Annex)>,
     first_engine_err: Option<AdmissionError>,
@@ -654,7 +654,7 @@ fn reach_body(
     recipe: &Recipe,
     ordinal: usize,
     body_reached: &mut [bool],
-    closure: &mut ExactClosure<ObjectKey>,
+    closure: &mut Closure,
 ) -> Result<(), AdmissionError> {
     if !std::mem::replace(&mut body_reached[ordinal], true) {
         let pair = &recipe.bodies[ordinal];
@@ -674,7 +674,7 @@ fn reach_body(
 
 fn index(
     recipe: &Recipe,
-    groups: &[Group],
+    groups: &[Arc<Group>],
     group_hashes: &[ContentHash],
     group_addresses: &[Option<Arc<[ContentHash]>>],
     budget: &Debit<'_>,
@@ -912,7 +912,7 @@ fn check_launch(
 /// this subset either already lives with the receiver or is its refusal.
 pub fn send_order(
     recipe: &Recipe,
-    groups: &[Group],
+    groups: &[Arc<Group>],
     budget: &Debit<'_>,
 ) -> Result<Vec<usize>, AdmissionError> {
     let work = budget.scratch();

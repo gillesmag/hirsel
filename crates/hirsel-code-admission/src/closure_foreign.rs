@@ -137,7 +137,7 @@ const GUEST_MEMORY: &str = "core@1/foreign/GuestMemory";
 
 pub(super) fn checked_reach(
     root: super::MemberIndex,
-    groups: &[hirsel_core_ir::address::Group],
+    groups: &[std::sync::Arc<hirsel_core_ir::address::Group>],
     index: &super::GroupIndex,
     load_body: &mut impl FnMut(
         usize,

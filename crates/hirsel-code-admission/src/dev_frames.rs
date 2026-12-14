@@ -36,7 +36,7 @@ struct CachedBody {
 }
 
 struct CachedGroup {
-    group: Group,
+    group: Arc<Group>,
     addresses: Arc<[ContentHash]>,
 }
 
@@ -233,7 +233,7 @@ impl<'a> Frames<'a> {
         trusted: Option<PreparedEvidence<'_>>,
         budget: &Debit<'_>,
         load: impl FnOnce() -> Result<Vec<u8>, AdmissionError>,
-    ) -> Result<(Group, Option<Arc<[ContentHash]>>), AdmissionError> {
+    ) -> Result<(Arc<Group>, Option<Arc<[ContentHash]>>), AdmissionError> {
         let k = key(object);
         let cached = match self.previous.and_then(|prior| prior.groups.get(&k)) {
             Some(cached) => {
@@ -245,7 +245,7 @@ impl<'a> Frames<'a> {
                 Arc::clone(cached)
             }
             None => {
-                let group = Group::decode(&load()?, budget)?;
+                let group = Arc::new(Group::decode(&load()?, budget)?);
                 if self.previous.is_some() {
                     let addresses: Arc<[ContentHash]> = (0..group.members.len())
                         .map(|m| Group::member_address(object.hash, m as u32))
@@ -259,7 +259,10 @@ impl<'a> Frames<'a> {
         if self.previous.is_some() {
             self.next.groups.insert(k, Arc::clone(&cached));
         }
-        Ok((cached.group.clone(), Some(Arc::clone(&cached.addresses))))
+        Ok((
+            Arc::clone(&cached.group),
+            Some(Arc::clone(&cached.addresses)),
+        ))
     }
 
     #[allow(clippy::too_many_arguments)]

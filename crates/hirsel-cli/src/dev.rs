@@ -184,9 +184,16 @@ struct Supervisor<'a> {
     link: Option<SocketAddr>,
     places: std::cell::OnceCell<hirsel_launch::places::Harness>,
     admission: std::cell::RefCell<hirsel_core_driver::code_admission::DevFrames>,
+    superseded: Option<([Option<u64>; 3], u64)>,
 }
 
 impl<'a> Supervisor<'a> {
+    fn prune_superseded(&mut self) {
+        if let Some((previous, keep)) = self.superseded.take() {
+            self.directory.prune_superseded(&previous, keep);
+        }
+    }
+
     fn places(&self, executable: &Path) -> Result<Option<&hirsel_launch::places::Harness>, Error> {
         if !hirsel_launch::services(executable)?.has_places_grants() {
             return Ok(None);
@@ -237,6 +244,7 @@ impl<'a> Supervisor<'a> {
         proof: Option<PlaceReady>,
         generation: Option<directory::Generation<'a>>,
     ) -> Result<(), Error> {
+        self.prune_superseded();
         let previous = self.locator.generations();
         self.locator.active = Some(image.reference);
         self.locator.pending = None;
@@ -290,7 +298,7 @@ impl<'a> Supervisor<'a> {
             child,
             proof,
         });
-        self.directory.prune_superseded(&previous, number);
+        self.superseded = Some((previous, number));
         self.control.set_desk(desk_endpoint);
         let active = self.active.as_ref().unwrap();
         self.control
@@ -918,8 +926,10 @@ fn serve_place(
         sdk: sdk_outputs::Outputs::new(options.sdk.len()),
         places: std::cell::OnceCell::new(),
         admission: Default::default(),
+        superseded: None,
     };
     let mut result = watch(&mut dev, discovery);
+    dev.prune_superseded();
     dev.control.close_jobs();
     if let Err(error) = dev.stop_place()
         && result.is_ok()

@@ -7,7 +7,7 @@ pub(super) fn activation(
     recipe: &Recipe,
     export: &Export,
     root: MemberIndex,
-    groups: &[Group],
+    groups: &[std::sync::Arc<Group>],
     index: &GroupIndex,
     bodies: &[BodySummary],
     entry_candidate: Option<(usize, &DecodedBody)>,

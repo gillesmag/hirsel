@@ -57,6 +57,7 @@ pub(super) fn watch(
     while !stopped() {
         dev.reap()?;
         dev.run_job();
+        dev.prune_superseded();
         if build {
             build = false;
             dev.cycle_started = Some(Instant::now());
@@ -149,6 +150,7 @@ pub(super) fn watch(
                     )?;
                 }
             }
+            dev.prune_superseded();
             result?;
             if build {
                 continue;

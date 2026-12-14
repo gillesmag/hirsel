@@ -863,7 +863,7 @@ pub fn check_library_closure(head: Root, entries: &BTreeMap<Root, Library>) -> R
     let head_entry = entries
         .get(&head)
         .ok_or_else(|| format!("missing root {head}"))?;
-    let mut closure = ExactClosure::new(entries.keys().copied());
+    let mut closure = ExactClosure::<_>::new(entries.keys().copied());
     closure.require(head);
     let head = &head_entry.content;
     let mut visiting = BTreeSet::from([&head.id]);
