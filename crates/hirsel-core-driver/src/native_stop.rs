@@ -1,6 +1,6 @@
 //! How a [`NativeStop`] reads and what converts into one.
 
-use super::{BuildProduct, DefPath, InstanceStop};
+use crate::{BuildProduct, DefPath, InstanceStop};
 use std::{fmt, io};
 
 #[derive(Debug)]
@@ -13,7 +13,7 @@ pub enum NativeStop {
         reason: String,
         site: String,
     },
-    Archive(crate::code_admission::AdmissionError),
+    Archive(hirsel_code_admission::AdmissionError),
     Emit {
         definition: DefPath,
         message: String,
@@ -79,8 +79,8 @@ impl From<io::Error> for NativeStop {
         Self::Input(e)
     }
 }
-impl From<crate::code_admission::AdmissionError> for NativeStop {
-    fn from(error: crate::code_admission::AdmissionError) -> Self {
+impl From<hirsel_code_admission::AdmissionError> for NativeStop {
+    fn from(error: hirsel_code_admission::AdmissionError) -> Self {
         Self::Archive(error)
     }
 }

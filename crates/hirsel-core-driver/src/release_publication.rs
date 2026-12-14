@@ -59,22 +59,8 @@ pub use place_members::PlaceLink;
 mod placement;
 #[path = "release_units.rs"]
 mod release_units;
-/// The launcher's record of one assembly (launch.md "Recording and replay"). It lists
-/// the admitted recipe's encoded length and the admitting envelope's `decoded_bytes`, so a
-/// later re-read or packed re-admission is bounded by what was admitted rather than by
-/// the current envelope or the process allowance.
-#[derive(Debug, Serialize)]
-pub struct AssemblyRecord {
-    pub identity: ContentHash,
-    pub recipe: ContentHash,
-    pub recipe_len: u64,
-    pub decoded_bytes: u64,
-    pub toolchain: ContentHash,
-    pub link_closure: ContentHash,
-    pub digest: ContentHash,
-    pub recording: bool,
-    pub packed: bool,
-}
+
+pub use crate::build_product::AssemblyRecord;
 
 impl AssemblyRecord {
     pub const LEN: usize = 145;

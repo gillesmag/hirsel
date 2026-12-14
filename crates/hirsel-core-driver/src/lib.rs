@@ -59,6 +59,11 @@ pub mod host;
 mod instance_walk;
 mod instances;
 pub mod native;
+pub mod native_stop;
+pub use native_stop::NativeStop;
+pub mod build_product;
+pub use build_product::BuildProduct;
+pub mod module_placement;
 pub mod native_debug;
 pub mod native_entry;
 mod native_facts;
@@ -78,6 +83,7 @@ pub mod request_record;
 pub mod test_eval;
 pub mod test_inputs;
 mod tool_inputs;
+pub use build_product::AssemblyRecord;
 pub use core_inventory::{allowlist, core_declarations, core_inventory};
 pub use diagnostics::*;
 pub use hirsel_core_layout::OutputKind;
@@ -86,10 +92,8 @@ pub use image::{CoreImage, LibraryInput};
 pub use instances::{
     DEFAULT_INSTANCE_LIMIT, InstanceLimit, InstanceStop, Units, collect_instances,
 };
-pub use native::recipe_build::{AssemblyRecord, Publication};
-pub use native::{
-    Backend, BuildProduct, Link, NativeOptions, NativeStop, ObjectProduct, ReplayPlan,
-};
+pub use native::recipe_build::Publication;
+pub use native::{Backend, Link, NativeOptions, ObjectProduct, ReplayPlan};
 pub use reach::ReachCounters;
 pub use reachability::{GapStop, Reachable, default_target};
 mod reuse;

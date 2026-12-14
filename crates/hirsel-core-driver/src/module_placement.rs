@@ -202,14 +202,3 @@ impl fmt::Display for ModulePlacement {
         Ok(())
     }
 }
-
-impl crate::native::Backend {
-    /// How a module this backend builds places its cells: a development backend leaves
-    /// room for edits, a release backend packs.
-    pub fn density(self) -> hirsel_mod::Density {
-        match self {
-            Self::Cranelift => hirsel_mod::Density::Edit,
-            Self::Llvm => hirsel_mod::Density::Packed,
-        }
-    }
-}
