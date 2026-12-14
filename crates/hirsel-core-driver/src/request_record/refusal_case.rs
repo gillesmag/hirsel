@@ -1,5 +1,6 @@
 use super::{Answer, Request, Value, publish};
-use crate::{CheckProduct, ContentHash, diagnostics::Diagnostic, remote::Remote};
+use crate::remote_access::RecordRemote;
+use crate::{CheckProduct, ContentHash, diagnostics::Diagnostic};
 use std::{io, path::PathBuf, sync::Arc};
 
 /// Compiler diagnostics used to match a package refusal case. The matcher reads
@@ -8,13 +9,13 @@ use std::{io, path::PathBuf, sync::Arc};
 pub struct RefusalCaseRecord(Request);
 
 impl RefusalCaseRecord {
-    pub fn new(cas: PathBuf, remote: Option<Arc<Remote>>) -> Self {
+    pub fn new<R: RecordRemote + 'static>(cas: PathBuf, remote: Option<Arc<R>>) -> Self {
         Self(Request {
             tuple: b"hirsel.refusal-case-check.v2".to_vec(),
             cas,
-            native: false,
+            native: None,
             workers: None,
-            remote,
+            remote: remote.map(|remote| remote as Arc<dyn RecordRemote>),
         })
     }
 

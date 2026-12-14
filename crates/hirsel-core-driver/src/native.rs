@@ -52,6 +52,8 @@ mod options;
 mod reached;
 pub use reached::ReachedObjects;
 pub(crate) use reached::build_target;
+mod request_tuple;
+pub(crate) use request_tuple::native_tuple;
 mod staged;
 mod variant_publish;
 pub use options::BuildProduct;

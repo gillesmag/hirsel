@@ -407,27 +407,7 @@ pub(crate) fn publish(
     Ok(bare)
 }
 
-/// The remote keys a result rests on: the `trusted` builders whose records
-/// it used, the `trusted_checkers` whose package images it used and the
-/// `trusted_testers` that sealed it. A result is served only while every one
-/// is still listed in its own list, each tester at the result's tier or
-/// above.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Basis {
-    builders: BTreeSet<ContentHash>,
-    checkers: BTreeSet<ContentHash>,
-    pub(crate) testers: BTreeSet<ContentHash>,
-}
-
-impl Basis {
-    pub fn is_empty(&self) -> bool {
-        self.builders.is_empty() && self.checkers.is_empty() && self.testers.is_empty()
-    }
-    /// Every key, in order, as a link key is bound over them.
-    fn ids(&self) -> BTreeSet<ContentHash> {
-        self.builders.union(&self.checkers).copied().collect()
-    }
-}
+pub use crate::remote_access::Basis;
 
 /// Whether `session` still trusts every key `basis` rests on, for a result
 /// of `tier`: an empty basis rests on nothing; any other needs a session

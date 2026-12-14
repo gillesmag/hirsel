@@ -54,7 +54,7 @@ impl Variant {
         }) {
             return Err(io::Error::other("publication is not a serving Place"));
         }
-        let options_hash = Sha256::digest(crate::request_record::native_tuple(options)?).into();
+        let options_hash = Sha256::digest(super::native_tuple(options)?).into();
         let inputs = Inputs::from_build(
             production.tree,
             tree.lock(),
