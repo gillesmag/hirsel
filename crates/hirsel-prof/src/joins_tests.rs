@@ -148,6 +148,84 @@ fn a_unit_and_its_interval_follow_the_work_across_workers() {
     );
 }
 
+/// A Unit's cumulative `(ns, entries)` in one state as of `ts`.
+fn unit_time(
+    s: &mut Stream,
+    (tid, ts): (u32, u64),
+    unit: u64,
+    (state, cause): (UnitState, UnitCause),
+    (ns, entries): (u64, u64),
+) {
+    s.record(
+        tid,
+        ts,
+        Kind::UnitTime,
+        &[unit, state as u64, cause as u64, ns, entries],
+    );
+}
+
+const RUNNING: (UnitState, UnitCause) = (UnitState::Running, UnitCause::None);
+const RUNNABLE: (UnitState, UnitCause) = (UnitState::Runnable, UnitCause::None);
+
+/// Totals are cumulative: the later worker's record replaces the earlier
+/// one, so the 30 ns already reported on worker 1 is not counted twice.
+#[test]
+fn unit_time_keeps_the_latest_total_across_workers() {
+    let mut s = Stream::new(64 * 1024);
+    let wake = (UnitState::Blocked, UnitCause::Wake);
+    unit_time(&mut s, (1, 130), 7, RUNNING, (30, 1));
+    unit_time(&mut s, (1, 130), 7, wake, (0, 1));
+    unit_time(&mut s, (2, 260), 7, RUNNING, (80, 2));
+    unit_time(&mut s, (2, 260), 7, RUNNABLE, (10, 1));
+    unit_time(&mut s, (2, 260), 7, wake, (70, 1));
+    let ended = (UnitState::Ended, UnitCause::None);
+    unit_time(&mut s, (2, 260), 7, ended, (0, 1));
+    let capture = Capture::import(s);
+    assert_eq!(
+        capture.rows(
+            "SELECT state, cause, entries, ns, share, ended FROM unit_time_breakdown ORDER BY state"
+        ),
+        [
+            "blocked|wake|1|70|0.4375|1",
+            "runnable|-|1|10|0.0625|1",
+            "running|-|2|80|0.5|1"
+        ],
+    );
+    assert!(capture.rows("SELECT source FROM loss_ledger").is_empty());
+}
+
+/// Unit 3 never ends: it keeps its last reported totals, and the time after
+/// its last record is unknown, so the ledger names it open from that record.
+#[test]
+fn a_unit_live_at_the_end_keeps_its_last_totals_and_is_ledgered_open() {
+    let mut s = Stream::new(64 * 1024);
+    let timer = (UnitState::Blocked, UnitCause::Timer);
+    unit_time(&mut s, (1, 200), 3, RUNNING, (50, 1));
+    unit_time(&mut s, (1, 200), 3, timer, (100, 1));
+    unit_time(&mut s, (2, 300), 4, RUNNING, (5, 1));
+    let ended = (UnitState::Ended, UnitCause::None);
+    unit_time(&mut s, (2, 300), 4, ended, (0, 1));
+    unit_time(&mut s, (2, 400), 3, RUNNING, (60, 2));
+    unit_time(&mut s, (2, 400), 3, timer, (100, 1));
+    unit_time(&mut s, (2, 400), 3, RUNNABLE, (40, 2));
+    let capture = Capture::import(s);
+    assert_eq!(
+        capture.rows(
+            "SELECT unit_id, state, cause, entries, ns, ended FROM unit_time_breakdown ORDER BY unit_id, state"
+        ),
+        [
+            "3|blocked|timer|1|100|0",
+            "3|runnable|-|2|40|0",
+            "3|running|-|2|60|0",
+            "4|running|-|1|5|1"
+        ],
+    );
+    assert_eq!(
+        capture.rows("SELECT source, cause, tid, count, first_ns, last_ns FROM loss_ledger"),
+        ["unit_time|open|-|1|400|400"]
+    );
+}
+
 /// One sync makes 40 requests in two journal groups durable. Each request's
 /// latency includes the whole sync; the stage budget counts it once.
 #[test]
@@ -370,6 +448,7 @@ fn a_rolled_back_group_and_its_retry_stay_separate_intervals() {
 /// marks are dropped. The ledger stores that gap with its times before the
 /// next stored record. After one drain the tenth mark is dropped again and
 /// the writer retires before it can store that gap: the footer keeps it.
+/// Batch 99 spans the lost window, so its duration is unknown.
 #[test]
 fn ring_overflow_is_ledgered_with_its_times() {
     let mut s = Stream::new(2 * MARK_BYTES);
@@ -377,7 +456,12 @@ fn ring_overflow_is_ledgered_with_its_times() {
         if ts == 7 {
             s.drain();
         }
-        mark(&mut s, 4, ts * 10, Stage::Serve, Edge::Point, request(ts));
+        let (edge, entity) = match ts {
+            1 => (Edge::Begin, (Entity::Batch, 99)),
+            7 => (Edge::End, (Entity::Batch, 99)),
+            _ => (Edge::Point, request(ts)),
+        };
+        mark(&mut s, 4, ts * 10, Stage::Serve, edge, entity);
     }
     let capture = Capture::import(s);
     assert_eq!(
@@ -388,11 +472,48 @@ fn ring_overflow_is_ledgered_with_its_times() {
         capture.rows(
             "SELECT group_concat(entity_id) FROM (SELECT entity_id FROM stage_interval ORDER BY id)"
         ),
-        ["1,2,3,4,7,8,9"],
+        ["99,2,3,4,8,9"],
     );
     assert_eq!(
-        capture.rows("SELECT source, cause, count FROM loss_ledger ORDER BY source"),
-        ["footer|unlocated|1", "writer|lost|2"],
+        capture.rows(
+            "SELECT start_ns, end_ns, duration_ns, boundary FROM stage_interval WHERE entity_id = 99"
+        ),
+        ["10|70|-|gap"],
+    );
+    assert_eq!(
+        capture.rows("SELECT source, cause, count FROM loss_ledger ORDER BY source, cause"),
+        ["footer|unlocated|1", "interval|gap|1", "writer|lost|2"],
+    );
+}
+
+/// Records emitted while the worker's writer is in use, as from an
+/// allocation hook inside it, are dropped and ledgered as omitted ahead of
+/// the next stored record instead of aborting the worker.
+#[test]
+fn records_emitted_while_the_writer_is_in_use_are_ledgered() {
+    use hirsel_rt_kernel::prof::{Callback, Phase, testing::while_writing};
+    use hirsel_rt_kernel::prof_join::{Counter, count};
+    let sync = |value| count(Counter::Syncs, (Entity::Sync, 1), value);
+    let mut s = Stream::new(64 * 1024);
+    s.on_this_thread(4, || {
+        sync(23);
+        while_writing(|| {
+            sync(29);
+            drop(Callback::begin(7, Phase::Wait));
+            sync(31);
+        });
+        sync(37);
+    });
+    let capture = Capture::import(s);
+    assert_eq!(
+        capture.rows(
+            "SELECT group_concat(value) FROM (SELECT value FROM runtime_counter ORDER BY id)"
+        ),
+        ["23,37"],
+    );
+    assert_eq!(
+        capture.rows("SELECT source, cause, tid, count FROM loss_ledger"),
+        ["writer|omitted|4|3"],
     );
 }
 
@@ -463,6 +584,11 @@ fn join_records_refuse_codes_outside_their_vocabulary() {
             Kind::UnitState,
             vec![1, 6, 0, 0],
             "invalid observed unit state 6",
+        ),
+        (
+            Kind::UnitTime,
+            vec![1, UnitState::Idle as u64, 0, 0, 0],
+            "invalid observed unit time state idle",
         ),
         (Kind::Gap, vec![3, 1, 0, 0], "invalid observed gap cause 3"),
         (

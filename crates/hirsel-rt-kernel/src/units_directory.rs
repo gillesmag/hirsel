@@ -631,10 +631,8 @@ impl Unit {
     /// the directory can see the header only after publish_unit installs it.
     pub(crate) fn unpublished() -> Self {
         Self {
-            #[cfg(feature = "testing")]
-            observed_queue_ns: AtomicU64::new(0),
-            #[cfg(feature = "testing")]
-            observed_queue_cpu: AtomicU32::new(u32::MAX),
+            #[cfg(any(feature = "testing", feature = "prof"))]
+            note: Default::default(),
             #[cfg(any(feature = "unit-check", feature = "charge-observation"))]
             observations: Default::default(),
             sanitizer: hirsel_stack::sanitizer::FiberState::new(),

@@ -8,10 +8,13 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     let n = a[1].parse().expect("a number");
     #[cfg(feature = "prof")]
-    let _profile = hirsel_rt_kernel::prof::Run::start();
+    let profile = hirsel_rt_kernel::prof::Run::start();
     let workers = hirsel_rt_kernel::units::resolve_workers(
         a.get(2).map_or(0, |s| s.parse::<u64>().expect("workers")),
         0,
     );
-    std::process::exit(hirsel_rt_kernel::units_lang::bench::pingpong(workers, n).into());
+    let code = hirsel_rt_kernel::units_lang::bench::pingpong(workers, n);
+    #[cfg(feature = "prof")]
+    drop(profile);
+    std::process::exit(code.into());
 }

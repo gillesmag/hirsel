@@ -876,8 +876,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("runtime.observations");
         let mut wire = b"HIRSOBS4".to_vec();
-        // Both frames have no words or bytes. Kind 29 is unassigned; 65,534 is END.
-        for kind in [29u16, 65_534] {
+        // Both frames have no words or bytes. Kind 30 is unassigned; 65,534 is END.
+        for kind in [30u16, 65_534] {
             let mut header = [0; 20];
             header[12..14].copy_from_slice(&kind.to_le_bytes());
             wire.extend_from_slice(&header);
@@ -889,7 +889,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             error.to_string(),
-            "unassigned runtime observation kind 29 in HIRSOBS4"
+            "unassigned runtime observation kind 30 in HIRSOBS4"
         );
     }
 

@@ -66,8 +66,8 @@ fn cpu() -> u32 {
 
 pub(super) fn queued(unit: &Unit) {
     if enabled() {
-        unit.observed_queue_cpu.store(cpu(), Ordering::Relaxed);
-        unit.observed_queue_ns.store(now(), Ordering::Relaxed);
+        unit.note.queue_cpu.store(cpu(), Ordering::Relaxed);
+        unit.note.queue_ns.store(now(), Ordering::Relaxed);
     }
 }
 
@@ -80,8 +80,8 @@ fn save(observer: &mut Observer, event: Event) {
 }
 
 pub(super) fn enter(unit: &Unit, worker: usize, ns: u64) {
-    let queued_ns = unit.observed_queue_ns.load(Ordering::Relaxed);
-    let publisher_cpu = unit.observed_queue_cpu.load(Ordering::Relaxed);
+    let queued_ns = unit.note.queue_ns.load(Ordering::Relaxed);
+    let publisher_cpu = unit.note.queue_cpu.load(Ordering::Relaxed);
     let ordinal = with_observer(|state| {
         state.entries += 1;
         state.entries

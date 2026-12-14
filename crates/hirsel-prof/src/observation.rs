@@ -252,7 +252,8 @@ impl RecordKind {
                 | Kind::Link
                 | Kind::UnitState
                 | Kind::Counter
-                | Kind::Gap,
+                | Kind::Gap
+                | Kind::UnitTime,
                 _,
                 _,
             ) => {

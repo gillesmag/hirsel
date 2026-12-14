@@ -67,6 +67,8 @@ pub mod prof_join;
 pub mod prof_sampler;
 #[cfg(feature = "prof")]
 mod prof_stack;
+#[cfg(feature = "prof")]
+mod prof_units;
 pub mod provider;
 pub mod readiness;
 #[cfg(feature = "record")]

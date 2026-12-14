@@ -364,7 +364,7 @@ CREATE TABLE stage_interval (
     width ANY NOT NULL,
     bytes ANY NOT NULL,
     reason TEXT CHECK (reason IN ('commit', 'rollback', 'refused', 'abandoned')),
-    boundary TEXT CHECK (boundary IN ('open', 'reopened', 'missing_begin')),
+    boundary TEXT CHECK (boundary IN ('open', 'reopened', 'missing_begin', 'gap')),
     CHECK ((boundary IS NULL) = (duration_ns IS NOT NULL))
 ) STRICT;
 CREATE INDEX stage_interval_by_entity ON stage_interval(entity_kind, entity_id, stage);
@@ -390,6 +390,24 @@ CREATE TABLE unit_state_slice (
     end_ns ANY,
     duration_ns ANY
 ) STRICT;
+
+CREATE TABLE unit_time (
+    id INTEGER PRIMARY KEY,
+    unit_id ANY NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('running', 'runnable', 'blocked', 'ended')),
+    cause TEXT CHECK (cause IN ('wake', 'timer', 'vacate', 'reply', 'sync', 'credit')),
+    ns ANY NOT NULL,
+    entries ANY NOT NULL,
+    tid INTEGER NOT NULL,
+    ts_ns ANY NOT NULL,
+    UNIQUE (unit_id, state, cause)
+) STRICT;
+
+CREATE VIEW unit_time_breakdown AS
+SELECT unit_id, state, cause, entries, ns,
+       ns * 1.0 / sum(ns) OVER (PARTITION BY unit_id) AS share,
+       EXISTS (SELECT 1 FROM unit_time e WHERE e.unit_id = t.unit_id AND e.state = 'ended') AS ended
+FROM unit_time t WHERE state <> 'ended';
 
 CREATE TABLE runtime_counter (
     id INTEGER PRIMARY KEY,
@@ -479,6 +497,11 @@ FROM stage_interval WHERE boundary IS NOT NULL GROUP BY boundary, coalesce(begin
 UNION ALL
 SELECT 'unit', 'open', tid, count(*), min(start_ns), max(start_ns)
 FROM unit_state_slice WHERE end_ns IS NULL GROUP BY tid
+UNION ALL
+SELECT 'unit_time', 'open', NULL, count(*), min(last_ns), max(last_ns)
+FROM (SELECT unit_id, max(ts_ns) AS last_ns FROM unit_time GROUP BY unit_id
+      HAVING sum(state = 'ended') = 0)
+HAVING count(*) > 0
 UNION ALL
 SELECT 'footer', 'unlocated', NULL,
        (SELECT coalesce(sum(lost), 0) FROM runtime_loss_footer)

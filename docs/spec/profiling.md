@@ -438,7 +438,9 @@ Each worker appends to two preallocated host chunks outside the program's
 memory budget. `HIRSEL_PROFILE_CHUNK_BYTES` sets each chunk's size in
 bytes for all runtime streams, from 65,536 bytes to 67,108,864 bytes.
 Live memory defaults to 524,288 bytes. Other streams default to 65,536 bytes.
-A drain thread writes sealed chunks. A full buffer drops the new record.
+A drain thread writes sealed chunks, and sealing a chunk wakes it. A full
+buffer drops the new record, and so does a record emitted while its
+thread's writer is already in use, such as from an allocation inside it.
 At worker retirement the drain writes a LOSS footer with the recorded OS
 thread ID, the worker's dropped record count and its memory record attempt
 count. Import writes a `runtime_loss_footer` row for each complete footer,
@@ -468,7 +470,7 @@ runtime writer and import use:
 | 12 | Mapping |
 | 13–14 | CpuSample, CodeFrames |
 | 16–23 | Alloc, Peak, BudgetScope, ScopeStack, MemoryMeta, SlackMember, ResidentSnapshot, ResidentMember |
-| 24–28 | Mark, Link, UnitState, Counter, Gap |
+| 24–29 | Mark, Link, UnitState, Counter, Gap, UnitTime |
 | 65 534 | END |
 | 65 535 | LOSS |
 
@@ -505,14 +507,17 @@ ordinary build pays no allocation, wake, timer or wire field for them.
 | UnitState | Unit, state, cause, pending eligible work |
 | Counter | counter, entity kind, entity ID, value |
 | Gap | drop cause, count, first and last drop time |
+| UnitTime | Unit, state, cause, nanoseconds and entries since the capture began |
 
 A begin and the next end of the same stage and entity form one
 `stage_interval`, whichever workers recorded them; `begin_tid` and
 `end_tid` keep both. The end's width, bytes and outcome describe the
 interval. A point is an interval of zero length. A begin without an end is
 `open`, a second begin before an end leaves the first `reopened`, and an end
-without an earlier begin is `missing_begin`. Such rows have no duration and
-contribute to no summary. Import orders records by the per-process
+without an earlier begin is `missing_begin`. An interval spanning a window
+in which a writer lost records is `gap`, because its edges may belong to
+different intervals. Such rows have no duration and contribute to no
+summary. Import orders records by the per-process
 monotonic clock, so an end stamped before its begin on another worker is
 reported as `missing_begin` followed by `open`, never as an interval.
 
@@ -536,9 +541,22 @@ requests by duration, and `tail_stage` sums the spans of the requests at or
 above the nearest-rank p99 by stage. One sync appears in the latency of
 every request it released and once in `stage_busy`.
 
-`unit_state_slice` records each Unit's `running`, `runnable`, `blocked` and
-`idle` slices with their cause and pending eligible work. The runtime
-records `runnable` when a Unit is queued, `running` when a worker enters it,
+The scheduler keeps each Unit's time per state and cause in cycle-counter
+ticks on the Unit and stores the totals as UnitTime records when the Unit
+ends and at most once a millisecond before, so a capture writes no record
+per turn. Each record holds the total since the capture began, converted to
+nanoseconds against the monotonic clock; a later record replaces an earlier
+one, so a lost record costs nothing once a later one arrives. `unit_time`
+keeps the last total of each Unit, state and cause and an `ended` row when
+the Unit ended. `unit_time_breakdown` gives each state's time, entries and
+share of the Unit's time. A Unit with no `ended` row is `unit_time` `open`
+in `loss_ledger`: its time after its last record is unknown.
+`HIRSEL_PROFILE_TASKS=0` turns UnitTime off with the task records.
+
+`unit_state_slice` records the `running`, `runnable`, `blocked` and `idle`
+slices Hirsel code reports through the `unit_state` marker, with their cause
+and pending eligible work. UnitTime counts `runnable` from when a Unit is
+queued, `running` from when a worker enters it,
 `blocked` when it parks (cause `timer` with a deadline, `vacate` when its
 stack was given back, `wake` otherwise) and ends the last slice when it is
 done. The Unit ID is its pool key; a task's `unit_id` is its scheduler.

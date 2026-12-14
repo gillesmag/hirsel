@@ -2,7 +2,7 @@
 pub(crate) use hirsel_observation_format::Kind;
 use hirsel_observation_format::{GapCause, HEADER_BYTES, MAGIC, RECORD_BYTES, payload_bytes};
 use std::{
-    cell::{RefCell, UnsafeCell},
+    cell::{Cell, RefCell, UnsafeCell},
     fs::File,
     io::{self, BufWriter, Write},
     mem::MaybeUninit,
@@ -25,6 +25,18 @@ const MAX_CHUNK_BYTES: usize = 64 * 1024 * 1024;
 
 thread_local! {
     static WRITER: RefCell<Option<Writer>> = const { RefCell::new(None) };
+    /// Records emitted while this thread's writer was already in use, as by
+    /// an allocation inside the runtime's own writer: count, first and last
+    /// time. The writer stores them as an omitted gap.
+    static NESTED: Cell<[u64; 3]> = const { Cell::new([0; 3]) };
+    static TASKS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Make `writer` this thread's writer. The previous one retires after the
+/// slot is released, so records it emits while retiring reach the new one.
+fn install(writer: Option<Writer>) {
+    TASKS.set(writer.as_ref().is_some_and(|writer| writer.tasks));
+    drop(WRITER.replace(writer));
 }
 static RUN: Mutex<Option<Arc<Shared>>> = Mutex::new(None);
 
@@ -94,6 +106,8 @@ pub struct Writer {
     memory_emitted: u64,
     /// Drops not yet stored as a `Gap`, by cause: count, first and last time.
     gaps: [[u64; 3]; 2],
+    /// The drain of a live run, woken as each chunk seals.
+    drain: Option<Arc<Shared>>,
 }
 
 impl Writer {
@@ -107,6 +121,7 @@ impl Writer {
             lost: 0,
             memory_emitted: 0,
             gaps: [[0; 3]; 2],
+            drain: None,
         }
     }
 
@@ -116,6 +131,9 @@ impl Writer {
             chunk.len.store(self.used, Ordering::Release);
             self.used = 0;
             self.index ^= 1;
+            if let Some(shared) = &self.drain {
+                shared.drain.unpark();
+            }
         }
     }
 
@@ -133,13 +151,24 @@ impl Writer {
         } else {
             GapCause::Lost
         };
+        self.dropped(cause, [1, now, now]);
+    }
+
+    fn dropped(&mut self, cause: GapCause, [count, first, last]: [u64; 3]) {
         let gap = &mut self.gaps[cause as usize - 1];
         if gap[0] == 0 {
-            gap[1] = now;
+            gap[1] = first;
         }
-        gap[0] += 1;
-        gap[2] = now;
-        self.lost = self.lost.saturating_add(1);
+        gap[0] += count;
+        gap[2] = gap[2].max(last);
+        self.lost = self.lost.saturating_add(count);
+    }
+
+    #[inline]
+    fn take_nested(&mut self) {
+        if NESTED.get()[0] != 0 {
+            self.dropped(GapCause::Omitted, NESTED.take());
+        }
     }
 
     /// False when a pending gap could not be stored ahead of the next record.
@@ -197,6 +226,7 @@ impl Writer {
 
 impl Drop for Writer {
     fn drop(&mut self) {
+        self.take_nested();
         self.flush_gaps(now_ns());
         self.seal();
         self.thread.lost.store(self.lost, Ordering::Relaxed);
@@ -217,8 +247,9 @@ fn header(ts: u64, tid: u32, kind: u16, words: u16, bytes: u32) -> [u8; HEADER_B
     header
 }
 
+/// A writer in use on this thread counts as present.
 pub(crate) fn enabled() -> bool {
-    WRITER.with(|slot| slot.borrow().is_some())
+    WRITER.with(|slot| slot.try_borrow().map_or(true, |writer| writer.is_some()))
 }
 
 pub(crate) fn now_ns() -> u64 {
@@ -227,12 +258,26 @@ pub(crate) fn now_ns() -> u64 {
 
 pub(crate) fn append(kind: Kind, words: &[u64], bytes: &[u8]) {
     WRITER.with(|slot| {
-        if let Some(writer) = slot.borrow_mut().as_mut()
-            && (writer.tasks || kind.is_untimed())
-        {
-            writer.append(kind, words, bytes);
+        let Ok(mut slot) = slot.try_borrow_mut() else {
+            return nested(kind);
+        };
+        if let Some(writer) = slot.as_mut() {
+            writer.take_nested();
+            if writer.tasks || kind.is_untimed() {
+                writer.append(kind, words, bytes);
+            }
         }
     });
+}
+
+#[cold]
+fn nested(kind: Kind) {
+    if !(TASKS.get() || kind.is_untimed()) {
+        return;
+    }
+    let now = now_ns();
+    let [count, first, _] = NESTED.get();
+    NESTED.set([count + 1, if count == 0 { now } else { first }, now]);
 }
 
 pub(super) fn task_state([unit, id]: [u64; 2], state: State, reason: Reason, object: u64) {
@@ -285,7 +330,9 @@ impl Worker {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(slot.clone());
-        WRITER.set(Some(Writer::new(slot, capacity, shared.tasks)));
+        let mut writer = Writer::new(slot, capacity, shared.tasks);
+        writer.drain = Some(shared.clone());
+        install(Some(writer));
         Self(true)
     }
 }
@@ -293,7 +340,7 @@ impl Worker {
 impl Drop for Worker {
     fn drop(&mut self) {
         if self.0 {
-            WRITER.set(None);
+            install(None);
         }
     }
 }
@@ -479,6 +526,7 @@ impl Run {
             .spawn(move || drain(&reader, output, rss_ns))?;
         *RUN.lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(shared.clone());
+        crate::prof_units::start_units(tasks);
         Ok(Self {
             shared,
             drain: Some(drain),
@@ -505,6 +553,7 @@ impl Drop for Run {
             let _worker = Worker::enter();
             crate::mem_prof::finish();
         }
+        crate::prof_units::stop_units();
         *RUN.lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         self.shared.done.store(true, Ordering::Release);
@@ -705,7 +754,11 @@ impl Drop for Callback {
 }
 
 pub(crate) fn timing_start() -> u64 {
-    if WRITER.with(|slot| slot.borrow().as_ref().is_some_and(|writer| writer.tasks)) {
+    if WRITER.with(|slot| {
+        slot.try_borrow().map_or(true, |writer| {
+            writer.as_ref().is_some_and(|writer| writer.tasks)
+        })
+    }) {
         now_ns()
     } else {
         0
@@ -725,6 +778,15 @@ pub(crate) fn pending(token: u64, start: u64) {
 #[cfg(feature = "testing")]
 pub mod testing {
     use super::*;
+
+    /// Run `emit` while this thread's writer is in use, as code reached from
+    /// inside the writer would.
+    pub fn while_writing(emit: impl FnOnce()) {
+        WRITER.with(|slot| {
+            let _in_use = slot.borrow_mut();
+            emit();
+        });
+    }
 
     /// A runtime stream built by the production chunk writer: one writer per
     /// worker TID, drained in the order the test chooses, then LOSS footers
@@ -760,6 +822,21 @@ pub mod testing {
                 }
             };
             self.workers[index].1.as_mut().unwrap()
+        }
+
+        /// Run `emit` with worker `tid`'s writer as this thread's writer.
+        pub fn on_this_thread(&mut self, tid: u32, emit: impl FnOnce()) {
+            self.writer(tid);
+            #[expect(clippy::unwrap_used, reason = "writer(tid) registered it")]
+            let (_, slot) = self
+                .workers
+                .iter_mut()
+                .find(|(thread, _)| thread.tid == tid)
+                .unwrap();
+            install(slot.take());
+            emit();
+            TASKS.set(false);
+            *slot = WRITER.take();
         }
 
         pub fn record(&mut self, tid: u32, ts: u64, kind: Kind, words: &[u64]) {

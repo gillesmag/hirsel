@@ -1,4 +1,4 @@
-//! Stage intervals, entity membership, Unit states, counters and drop gaps of
+//! Stage intervals, entity membership, Unit states and time, counters and drop gaps of
 //! the profiling runtime, and the non-overlapping summaries derived from them.
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -29,6 +29,13 @@ pub(crate) enum JoinRecord {
         state: UnitState,
         cause: UnitCause,
         pending: u64,
+    },
+    UnitTime {
+        unit: u64,
+        state: UnitState,
+        cause: UnitCause,
+        ns: u64,
+        entries: u64,
     },
     Counter {
         counter: Counter,
@@ -72,6 +79,18 @@ impl JoinRecord {
                 cause: code(UnitCause::from_wire, cause, "unit cause")?,
                 pending,
             },
+            (Kind::UnitTime, &[unit, state, cause, ns, entries]) => Self::UnitTime {
+                unit,
+                state: code(UnitState::from_wire, state, "unit state").and_then(
+                    |state| match state {
+                        UnitState::Idle => Err("invalid observed unit time state idle".into()),
+                        state => Ok(state),
+                    },
+                )?,
+                cause: code(UnitCause::from_wire, cause, "unit cause")?,
+                ns,
+                entries,
+            },
             (Kind::Counter, &[counter, kind, id, value]) => Self::Counter {
                 counter: code(Counter::from_wire, counter, "counter")?,
                 entity: entity(kind, id)?,
@@ -83,7 +102,15 @@ impl JoinRecord {
                 first,
                 last,
             },
-            (Kind::Mark | Kind::Link | Kind::UnitState | Kind::Counter | Kind::Gap, _) => {
+            (
+                Kind::Mark
+                | Kind::Link
+                | Kind::UnitState
+                | Kind::Counter
+                | Kind::Gap
+                | Kind::UnitTime,
+                _,
+            ) => {
                 return Err(format!(
                     "invalid runtime observation payload for kind {}",
                     kind as u16
@@ -109,6 +136,11 @@ struct Interval {
 pub(crate) struct Joins {
     open: HashMap<(Stage, EntityKey), i64>,
     units: HashMap<u64, (i64, u64)>,
+    /// The latest cumulative total per unit, state and cause: ts, tid, ns
+    /// and entries.
+    unit_times: BTreeMap<(u64, UnitState, UnitCause), (u64, u32, u64, u64)>,
+    /// Windows in which a writer lost records.
+    lost: Vec<(u64, u64)>,
     intervals: Vec<Interval>,
     starts: HashMap<i64, u64>,
     links: BTreeSet<(EntityKey, EntityKey)>,
@@ -255,6 +287,16 @@ impl Joins {
                     self.units.insert(unit, (db.last_insert_rowid(), ts));
                 }
             }
+            JoinRecord::UnitTime {
+                unit,
+                state,
+                cause,
+                ns,
+                entries,
+            } => {
+                self.unit_times
+                    .insert((unit, state, cause), (ts, tid, ns, entries));
+            }
             JoinRecord::Counter {
                 counter,
                 entity: (kind, id),
@@ -279,6 +321,9 @@ impl Joins {
                 first,
                 last,
             } => {
+                if cause == GapCause::Lost {
+                    self.lost.push((first, last));
+                }
                 db.execute(
                     "INSERT INTO runtime_gap(tid,cause,count,first_ns,last_ns) VALUES (?1,?2,?3,?4,?5)",
                     (tid, cause.name(), Unsigned(count), Timestamp(first), Timestamp(last)),
@@ -290,7 +335,41 @@ impl Joins {
 
     /// Busy time per stage as the union of its closed intervals, and each
     /// request's lifetime split among the intervals of the entities it joins.
-    pub(crate) fn finish(self, db: &Connection) -> Result<()> {
+    pub(crate) fn finish(mut self, db: &Connection) -> Result<()> {
+        for (&(unit, state, cause), &(ts, tid, ns, entries)) in &self.unit_times {
+            db.execute(
+                "INSERT INTO unit_time(unit_id,state,cause,ns,entries,tid,ts_ns)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7)",
+                rusqlite::params![
+                    Unsigned(unit),
+                    state.name(),
+                    (cause != UnitCause::None).then(|| cause.name()),
+                    Unsigned(ns),
+                    Unsigned(entries),
+                    tid,
+                    Timestamp(ts)
+                ],
+            )?;
+        }
+        // An interval spanning lost records may pair edges of different
+        // intervals: its duration is unknown.
+        let lost = std::mem::take(&mut self.lost);
+        let mut kept = Vec::with_capacity(self.intervals.len());
+        for interval in std::mem::take(&mut self.intervals) {
+            if interval.start < interval.end
+                && lost
+                    .iter()
+                    .any(|&(first, last)| interval.start <= last && first <= interval.end)
+            {
+                db.execute(
+                    "UPDATE stage_interval SET duration_ns=NULL,boundary='gap' WHERE id=?1",
+                    [interval.id],
+                )?;
+            } else {
+                kept.push(interval);
+            }
+        }
+        self.intervals = kept;
         let mut by_stage: BTreeMap<u64, Vec<&Interval>> = BTreeMap::new();
         for interval in &self.intervals {
             by_stage

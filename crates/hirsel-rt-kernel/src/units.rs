@@ -241,10 +241,8 @@ impl Default for UnitExtensions {
 }
 
 pub struct Unit {
-    #[cfg(feature = "testing")]
-    observed_queue_ns: AtomicU64,
-    #[cfg(feature = "testing")]
-    observed_queue_cpu: AtomicU32,
+    #[cfg(any(feature = "testing", feature = "prof"))]
+    note: note::Marks,
     #[cfg(any(feature = "unit-check", feature = "charge-observation"))]
     pub(crate) observations: crate::peak::Stack,
     pub(super) sanitizer: hirsel_stack::sanitizer::FiberState,
@@ -254,6 +252,7 @@ pub struct Unit {
 #[cfg(not(any(
     feature = "unit-check",
     feature = "testing",
+    feature = "prof",
     feature = "charge-observation",
     feature = "sanitizer-asan",
     feature = "sanitizer-tsan"

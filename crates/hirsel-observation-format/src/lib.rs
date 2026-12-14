@@ -72,6 +72,11 @@ kinds! {
     /// Records the writer dropped since its last stored record: cause, count
     /// and the first and last drop times.
     Gap = 28,
+    /// A Unit's cumulative time in one scheduling state since the capture
+    /// began, as the scheduler measured it: unit, state, cause, nanoseconds
+    /// and entries. A later record replaces the earlier total for the same
+    /// unit, state and cause.
+    UnitTime = 29,
     End = u16::MAX - 1,
     Loss = u16::MAX,
 }
@@ -198,7 +203,8 @@ vocabulary! {
         Abandoned = 4 => "abandoned",
     }
     /// Why the writer dropped records. `Lost`: both chunks awaited the drain.
-    /// `Omitted`: the record exceeds a chunk.
+    /// `Omitted`: the record exceeds a chunk, or was emitted while the
+    /// thread's writer was already in use.
     GapCause {
         Lost = 1 => "lost",
         Omitted = 2 => "omitted",
