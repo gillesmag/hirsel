@@ -599,6 +599,14 @@ charges from the task charge, as for a connection still open, and the last drop 
 them to the owner. Reading a payload and sharing or dropping a holder that is not the last
 are not events.
 
+The last drop sends its refund before it returns and wakes home if home is waiting, so the
+refund needs no later operation of the dropping unit, which may wait forever or end. Home, or
+the owner that keeps the charges after home ends, takes every refund sent to it as long as it
+keeps taking inputs, whether its tasks wait or keep running: no refund stays unsent or
+untaken forever. No time bound follows, and the refund has no order with anything else the
+dropping unit sends. A unit can take a reader's item, or see its client cleaned, while an
+admission the refund would fund is still refused.
+
 A **`posted` register** (`Publisher[T]` and `Reader[T]`, for `T: shareable + cross`) holds one
 current `Shared[T]` holder and a monotonic `u64` version counter starting at `1`.
 `posted.new(take first)` admits a 64-byte root (`charge.posted()`,

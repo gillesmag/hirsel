@@ -27,6 +27,8 @@ mod p3_net_tests;
 mod posted_tests;
 pub mod profile;
 #[cfg(test)]
+mod refund_tests;
+#[cfg(test)]
 mod sim_tests;
 pub mod trace;
 pub mod udp;
