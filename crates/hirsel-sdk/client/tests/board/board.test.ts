@@ -14,6 +14,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {local, rule, type Answer, type Coverage, type Mode, type Scope} from '../../client/local.js';
 import {boardRules, cardAt, cardIds, commentBodies, commentsIn, countByColumn, idsBetween, search, tallyRules, tallyValue,
   type BoardQuery, type Card, type Move, type Rename, type WindowQuery} from './board.ts';
+import {Hirsel16, served} from './hirsel16.ts';
 import {Loopback} from './real-client.ts';
 import {Synthetic, type Mutants} from './synthetic.ts';
 import type {BoardTransport, Installation, Seed} from './transport.ts';
@@ -21,7 +22,10 @@ import type {BoardTransport, Installation, Seed} from './transport.ts';
 type Open = (s: Seed, mutants?: Mutants) => BoardTransport;
 const opened: BoardTransport[] = [];
 const track = (t: BoardTransport) => (opened.push(t), t);
-const real: Open = s => track(new Loopback(s));
+// With `BOARD_PLACE` set (`produce.py`), `real` is a served `board.hirsel` Place; otherwise the in-process one.
+const place = served();
+const hirsel16 = place && await Hirsel16.load(place);
+const real: Open = hirsel16 ? s => track(hirsel16(s)) : s => track(new Loopback(s));
 const synthetic: Open = (s, mutants) => track(new Synthetic(s, mutants));
 afterEach(async () => { for (const t of opened.splice(0)) await t.close(); });
 const settled = (...is: Installation[]) => Promise.all(is.map(i => i.settle())).then(() => {});
@@ -111,6 +115,8 @@ async function bounded(open: Open, mutants?: Mutants) {
   return {net, a, ha, hb, wa, wb, full, answers};
 }
 
+// On `hirsel.16` AU02, AU06, AU07, AU09 and AU20 answer NeedsData: the Runner publishes every slot opaque
+// with no covers, so the client knows only the rows it was sent.
 test('[hirsel.16] bounded board: present, Known(None), NeedsData, opaque comments, different bounds over identical rows', async () => {
   const {net, a, ha, hb, wa, wb, full, answers} = await bounded(real);
   assert.deepEqual(answers, AU_EXPECTED);
@@ -176,7 +182,7 @@ async function savedView(open: Open) {
     draft_mode: 'scenario', original_counts_after_drafts: {doing: 1, done: 1, todo: 2}});
   await settled(a);
   assert.deepEqual(a.outbox(), []);
-  assert.deepEqual(net.effects(), []);
+  assert.deepEqual(await net.effects(), []);
   assert.equal(a.logs.connects.length, 0);
   assert.equal(a.logs.frames.filter(f => f.dir === 'out' && f.phase !== 'subscribe').length, 0);
 
@@ -198,8 +204,9 @@ async function savedView(open: Open) {
   idle(a);
 }
 
-// On `Loopback` the pin answers `Unsupported`: `KeptImages.pin` needs crash-durable storage and release
-// artifacts, and no client path pins a live image, so nothing survives the restart to be read offline.
+// On `Loopback` and `hirsel.16` the pin answers `Unsupported`: `KeptImages.pin` needs release artifacts and a
+// Pinnable retention, the generated entries are `Cached`, and no client path opens a kept image, so nothing
+// survives the restart to be read offline.
 test('[synthetic] saved view: unseen questions offline, two drafts that leave no trace, one real submission', () => savedView(synthetic));
 
 // --- 3. A second installation edits; A recovers -----------------------------------------------------------
@@ -248,7 +255,7 @@ async function peer(open: Open, aOps: readonly Op[], bOps: readonly Op[], order:
 }
 
 const B0 = jrows(BOARD0);
-// On `Loopback` both orders converge, but A's offline read is `Unavailable`, not `predicted`: the client
+// On `Loopback` and `hirsel.16` both orders converge, but A's offline read is `Unavailable`, not `predicted`: the client
 // drops a live handle's image when the connection goes (`Subscriptions.clear`), and the pin that would keep
 // it answers `Unsupported` (see the saved view).
 test('[synthetic] PR01: A moves offline while B renames and moves other cards; both orders converge', async () => {
@@ -307,7 +314,7 @@ async function revoke(open: Open) {
   const facts = {Y_saved_pin: reopened.read(cardIds, undefined).tag === 'Unavailable' ? 'invalidated' : 'kept',
     Y_rows_visible: rowsVisible, Y_callbacks_after_revoke: callbacks,
     Y_unsent_retained: y.outbox().length + y.failures().filter(f => JSON.stringify(opOf(f.args)) === '["move",44,"todo",1]').length,
-    Y_command_outcome: y.failures()[0]?.reason, Y_writes: net.effects().filter(e => e.intent.startsWith('y')).length,
+    Y_command_outcome: y.failures()[0]?.reason, Y_writes: (await net.effects()).filter(e => e.intent.startsWith('y')).length,
     X_rows: jrows(ready(xv.read(allCards, undefined)))};
   assert.deepEqual(facts, {Y_saved_pin: 'invalidated', Y_rows_visible: 0, Y_callbacks_after_revoke: 0, Y_unsent_retained: 1,
     Y_command_outcome: 'Unauthorized', Y_writes: 0, X_rows: B0});
@@ -319,7 +326,7 @@ async function revoke(open: Open) {
   idle(y);
 }
 
-// On `Loopback` Y's pin answers `Unsupported` (see the saved view), so there is no pin to invalidate.
+// On `Loopback` and `hirsel.16` Y's pin answers `Unsupported` (see the saved view), so there is no pin to invalidate.
 test('[synthetic] PR03: X revokes Y\'s read through the roster; Y loses the rows and the pin, keeps its work', () => revoke(synthetic));
 
 test('[hirsel.16] a read-only member reads the board, and every write it tries is refused Unauthorized', async () => {
@@ -333,7 +340,7 @@ test('[hirsel.16] a read-only member reads the board, and every write it tries i
   await settled(r);
   assert.deepEqual(r.failures().map(f => [f.intent, f.reason]), [['r1', 'Unauthorized'], ['r2', 'Unauthorized']]);
   assert.deepEqual(jrows(ready(view.read(allCards, undefined))), B0);
-  assert.deepEqual(net.effects(), []);
+  assert.deepEqual(await net.effects(), []);
   view.close();
   await settled(r);
   idle(r);
@@ -357,7 +364,7 @@ async function switchAccount(open: Open) {
   a.connect();
   await settled(a);
   assert.deepEqual(offline.read(cardIds, undefined), {tag: 'Unavailable', reason: 'Revoked'});
-  assert.deepEqual(net.effects(), []);
+  assert.deepEqual(await net.effects(), []);
   offline.close();
   av.close();
   a.disconnect();
@@ -366,7 +373,7 @@ async function switchAccount(open: Open) {
   await (pin.tag === 'Ready' ? pin.unpin() : undefined);
 }
 
-// On `Loopback` the old handle still reads `Unavailable`, not `Ended`, after an offline switch: the client
+// On `Loopback` and `hirsel.16` the old handle still reads `Unavailable`, not `Ended`, after an offline switch: the client
 // learns its Caller only from a `Welcome`, so an offline installation cannot change account.
 test('[synthetic] switching account hides the previous account before any read, and switching back restores it', () => switchAccount(synthetic));
 
@@ -403,7 +410,7 @@ async function increments(open: Open, order: Order, mutants?: Mutants) {
   view.close();
   await settled(a);
   idle(a);
-  return {net, trace, final, effects: net.effects(), sends: a.logs.sends, stamps};
+  return {net, trace, final, effects: await net.effects(), sends: a.logs.sends, stamps};
 }
 
 test('[hirsel.16] both delivery orders, same-frame settlement, and a peer increment against our own', async () => {
@@ -444,8 +451,9 @@ test('[hirsel.16] CX05: a send-once command whose reply is lost is reported Loca
   const status = a.outbox().map(e => e.state === 'uncertain' ? 'LocallyUnknown' : e.state);
   assert.deepEqual(status, ['LocallyUnknown']);
   assert.equal(a.logs.sends.length, 1);
-  assert.equal(net.effects().length, 1);
-  emit(net, 'CX05', 'crash', {status: status[0]}, {place_effects: net.effects(), sends: a.logs.sends});
+  const effects = await net.effects();
+  assert.equal(effects.length, 1);
+  emit(net, 'CX05', 'crash', {status: status[0]}, {place_effects: effects, sends: a.logs.sends});
 });
 
 // --- 5. Cleanup -------------------------------------------------------------------------------------------
@@ -501,6 +509,6 @@ async function cleanup(open: Open) {
     outbox_entries: left.outbox, live_consumer_released_early: releasedEarly});
 }
 
-// On `Loopback` two handles on one query hold two interests: the client sends a `Subscribe` per handle
+// On `Loopback` and `hirsel.16` two handles on one query hold two interests: the client sends a `Subscribe` per handle
 // and shares none. The pin also answers `Unsupported` (see the saved view).
 test('[synthetic] cleanup: a rule fault leaves the intent pending and writes nothing out of scope; close releases everything', () => cleanup(synthetic));

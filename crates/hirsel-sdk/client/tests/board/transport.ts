@@ -108,12 +108,13 @@ export function seeding(seed: Seed): readonly SeedCall[] {
 export interface PlaceEffect { readonly intent: string; readonly op: number | string }
 
 export interface BoardTransport {
-  /** What produced the evidence: `synthetic` for the modelled kernel, `hirsel.16-loopback` for the real client. */
+  /** What produced the evidence: `synthetic` for the modelled kernel, `hirsel.16-loopback` for the real client
+   * against the in-process Place, `hirsel.16` for the real client against a served `board.hirsel`. */
   readonly source: string;
   /** A new installation with its own storage, signed in as `caller`, connected. The Place already holds the seed. */
   install(name: string, caller: string): Promise<Installation>;
   /** The Place's own ledger of external effects, written by the Place and never by a client. */
-  effects(): readonly PlaceEffect[];
+  effects(): Promise<readonly PlaceEffect[]>;
   /** Stops every installation's process. */
   close(): Promise<void>;
 }

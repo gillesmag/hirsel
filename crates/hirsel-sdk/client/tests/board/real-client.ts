@@ -1,29 +1,27 @@
 // A `BoardTransport` over the real `hirsel.16` TypeScript client. Every installation is a real `Client`
-// (`live.js`) on its own `MemoryStorage`; its socket is an in-memory loopback to `Loopback`, which serves
-// the shared `place.ts` Place by decoding the client's frames and answering with frames it encodes, both
-// with the real `protocol/frame.js` codec. The client's own kernel, queues, ordered streams, Batch
-// publication, cover and Round proof decide what each installation holds.
+// (`live.js`). `Loopback` serves the shared `place.ts` Place in process: its socket decodes the client's
+// frames and answers with frames it encodes, both with the real `protocol/frame.js` codec. `hirsel16.ts`
+// connects the same installations to a served `board.hirsel` Place instead. The client's own kernel,
+// queues, ordered streams, Batch publication, cover and Round proof decide what each installation holds.
 //
 // What is test glue, not client code:
-// - The byte codecs of the board's arguments, rows and query value (the generated bindings would supply
-//   them). Arguments and rows are bigint-aware JSON; keys are `place.ts` `encodeKey`.
-// - The fold from the client's state to a `LocalFeed`. The client has no local feed yet, so `publish`
-//   reads `subscriptionReader(handle).state` (image, cover, proof, due, restored) and the session's
-//   `pending('arguments')` and Fates, and `standing` mirrors `signals.ts` `standing` line for line.
-// - `pin` asks the client's `KeptImages`, which needs crash-durable storage: on `MemoryStorage` it answers
-//   `Unsupported`, so the laws that pin run on `Synthetic` (see `board.test.ts`).
+// - `Binding`: the board's argument, result, row and query-value codecs. `Loopback` uses bigint-aware JSON
+//   and `place.ts` `encodeKey`; `hirsel16.ts` uses the generated bindings.
+// - The feed spec each subscription hands the client's `localFeeds` (`local-feed.js`): the query descriptor,
+//   key and row codecs, and the Place's `Denied` value read as `Revoked`. The fold itself is client code.
+// - `pin` asks the client's `KeptImages`, which needs crash-durable storage and release artifacts.
 // - The logs. `frames` records the client's `Call` and `Subscribe` frames and each `Batch` delivered to it;
 //   handshake, credit, resume and ping frames are left out, as the laws count application traffic only.
 //   `sends` records every call start the Place receives, a resend of a decided position included.
-import {Client, type Fate, type Publication} from '../../client/live.js';
+import {Client, type Fate, type Options, type Publication} from '../../client/live.js';
 import {MemoryStorage} from '../../client/memory.js';
+import type {Storage} from '../../client/persistence.js';
 import {Frame, Group, QueueReply, type Caller, type Coverage as WireCoverage, type Outcome as WireOutcome,
   type Round, type Want} from '../../client/protocol/frame.js';
-import {subscriptionReader, type Proof, type Sub, type Subscription, type SubscriptionCodec} from '../../client/image.js';
-import {fatePositions} from '../../client/publication.js';
-import type {Cover} from '../../client/cover.js';
+import {subscriptionReader, type Sub, type SubscriptionCodec, type SubscriptionControl} from '../../client/image.js';
 import type {Clock, Socket} from '../../client/browser.js';
-import {attachLocalFeed, type Coverage, type LocalFeed, type LocalIntent, type LocalPublication, type Pin} from '../../client/local.js';
+import type {EntryDescriptor, LocalCodec, Pin, QueryDescriptor} from '../../client/local.js';
+import {localFeeds, type LocalFeeds} from '../../client/local-feed.js';
 import type {BoardApi} from './board.ts';
 import {COMMANDS, ENTRIES, LAST, Place, QUERIES, codec as localCodec, encodeKey, print, tuple, u64, type Answer,
   type CommandName, type Query} from './place.ts';
@@ -38,10 +36,8 @@ const decodeJson = (bytes: Uint8Array): unknown => JSON.parse(text.decode(bytes)
   (_, x) => x !== null && typeof x === 'object' && typeof x.$n === 'string' && Object.keys(x).length === 1 ? BigInt(x.$n) : x);
 
 const NAMES = Object.keys(ENTRIES) as (keyof typeof ENTRIES)[];
-const WANTS: Want[] = NAMES.map(n => ENTRIES[n].want);
-const KINDS = NAMES.map(n => ENTRIES[n].kind);
-const STUBS = NAMES.map(n => ({key: ENTRIES[n].key, args: {decode: decodeJson}}));
-const QUERY_KIND = {board_window: 'window', board_all: 'all', board_tally: 'tally'} as const;
+export type QueryName = 'board_window' | 'board_all' | 'board_tally';
+export const QUERY_KIND = {board_window: 'window', board_all: 'all', board_tally: 'tally'} as const;
 const SLOT_NAMES: Record<Query['kind'], readonly string[]> = {window: ['cards', 'comments'], all: ['cards', 'comments'],
   tally: ['tallies']};
 const slotIndex = (kind: Query['kind'], name: string) => SLOT_NAMES[kind].indexOf(name);
@@ -49,16 +45,27 @@ const slotIndex = (kind: Query['kind'], name: string) => SLOT_NAMES[kind].indexO
 // A query's value: one byte, 1 for a selection and 0 for the Place's `Denied` answer.
 const DENIED = 0, SELECTED = 1;
 type Decision = {tag: 'Ok'; value: unknown} | {tag: 'Error'; reason: {tag: string}};
-const isError = (bytes: Uint8Array) => (decodeJson(bytes) as Decision).tag === 'Error';
 
-function subscriptionCodec(kind: Query['kind']): SubscriptionCodec<number, Record<string, unknown>, Record<string, unknown>> {
-  const names = SLOT_NAMES[kind];
-  return {
-    value: bytes => { if (bytes.length !== 1 || bytes[0]! > 1) throw new TypeError('BadValue'); return bytes[0]!; },
-    slot: position => { const name = names[position]; if (name === undefined) throw new TypeError('BadSlot'); return name; },
-    row: row => { if (row.value.tag !== 'Some') throw new TypeError('NoRow'); return Object.freeze(decodeJson(row.value.value)); },
-    key: (slot, key) => encodeKey(String(slot), key),
-  };
+export type BoardCodec = SubscriptionCodec<unknown, Record<string, unknown>, Record<string, unknown>>;
+/** The codecs and descriptors of one Place's entries, as the installation's glue uses them. */
+export interface Binding {
+  readonly identity: NonNullable<Options['identity']>;
+  readonly names: readonly string[];
+  readonly wants: Want[];
+  readonly kinds: Options['kinds'];
+  readonly stubs: NonNullable<Options['stubs']>;
+  readonly entries: Readonly<Record<CommandName | QueryName, EntryDescriptor>>;
+  readonly queries: Readonly<Record<Query['kind'], QueryDescriptor>>;
+  readonly codec: LocalCodec;
+  args(name: string, args: unknown): Uint8Array;
+  /** A stored intent's decoded arguments, in the board's shapes. */
+  board(name: string, args: unknown): unknown;
+  result(name: string, bytes: Uint8Array): unknown;
+  /** The `Refusal` tag of an entry's returned bytes, or undefined for a success. */
+  refusal(name: string, bytes: Uint8Array): string | undefined;
+  subscription(kind: Query['kind']): BoardCodec;
+  denied(value: unknown): boolean;
+  caller(name: string): Caller;
 }
 
 const callerOf = (name: string): Caller => {
@@ -66,8 +73,44 @@ const callerOf = (name: string): Caller => {
   subject.set(utf8.encode(name).subarray(0, 16));
   return {issuer: 2, subject};
 };
+
+// One codec object per kind, so handles on equal arguments share one interest (keyed by entry, args, codec).
+const SUBSCRIPTION_CODECS = new Map<Query['kind'], BoardCodec>();
+function subscriptionCodec(kind: Query['kind']): BoardCodec {
+  let c = SUBSCRIPTION_CODECS.get(kind);
+  if (!c) SUBSCRIPTION_CODECS.set(kind, c = buildSubscriptionCodec(kind));
+  return c;
+}
+
+function buildSubscriptionCodec(kind: Query['kind']): BoardCodec {
+  const names = SLOT_NAMES[kind];
+  return {
+    value: bytes => { if (bytes.length !== 1 || bytes[0]! > 1) throw new TypeError('BadValue'); return bytes[0]!; },
+    slot: position => { const name = names[position]; if (name === undefined) throw new TypeError('BadSlot'); return name; },
+    row: row => { if (row.value.tag !== 'Some') throw new TypeError('NoRow'); return Object.freeze(decodeJson(row.value.value)); },
+    key: (slot, key) => encodeKey(String(slot), key),
+  } as BoardCodec;
+}
+
+const LOOPBACK: Binding = {
+  identity: {digest: new Uint8Array(32).fill(0xb0), target: 'local-board', n_place: 1n},
+  names: NAMES,
+  wants: NAMES.map(n => ENTRIES[n].want),
+  kinds: NAMES.map(n => ENTRIES[n].kind),
+  stubs: NAMES.map(n => ({key: ENTRIES[n].key, args: {decode: decodeJson}})),
+  entries: ENTRIES, queries: QUERIES, codec: localCodec,
+  args: (_, args) => encodeJson(args),
+  board: (_, args) => args,
+  result: (_, bytes) => decodeJson(bytes),
+  refusal: (_, bytes) => { const d = decodeJson(bytes) as Decision; return d.tag === 'Error' ? d.reason.tag : undefined; },
+  subscription: subscriptionCodec,
+  denied: value => value === DENIED,
+  caller: callerOf,
+};
+
 const now = () => Number(process.hrtime.bigint() / 1000n);
 const intentKey = (bytes: Uint8Array) => bytes.reduce((n, byte) => n << 8n | BigInt(byte), 0n);
+const equalBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((byte, i) => byte === b[i]);
 
 // --- The Place's side of the wire ------------------------------------------------------------------------
 
@@ -75,12 +118,38 @@ interface Stream { through: bigint | undefined; readonly replies: Map<bigint, Wi
 type Unit = {readonly kind: 'content'; readonly publisher: number; readonly group: Group; readonly round: Round}
   | {readonly kind: 'fate'; readonly publisher: number; readonly reply: QueueReply};
 interface ServedSub { readonly id: number; readonly query: Query; last?: string }
-const IDENTITY = {digest: new Uint8Array(32).fill(0xb0), target: 'local-board', n_place: 1n};
 const GRANT = {calls: 0n, byte_count: 0n, share_calls: 16, share_bytes: 262144n};
 const STORE = {hi: 0x169n, lo: 1n};
 
+/** One connection as an installation holds it: its socket and the delivery controls the laws drive. */
+export interface Wire {
+  readonly socket: Socket;
+  readonly stagedBytes: number;
+  /** The Place went away under this connection, as a network loss would take it. */
+  hangUp(code?: number): void;
+  /** Deliver the oldest held unit of a kind, or every held unit in one Batch; answers its publisher stamp. */
+  release(what: Release): number | undefined;
+  /** Deliver each held unit as its own Batch, in order. */
+  drain(): number | undefined;
+}
+
+/** A Place the installations connect to. */
+export interface Net {
+  readonly binding: Binding;
+  readonly url: string;
+  readonly crashDurable: boolean;
+  /** One installation's durable storage; `reopen` opens it again as a restarted process would. */
+  storage(id: string, reopen: boolean): Storage;
+  connect(install: RealInstallation, caller: string, protocols: string[]): Wire;
+  credential?(caller: string): Promise<Uint8Array>;
+  /** Resolves once the Place has answered everything sent to it and gone quiet. */
+  quiet?(): Promise<void>;
+  adopt(install: RealInstallation): void;
+  drop(install: RealInstallation): void;
+}
+
 /** One connection, as the Place serves it. Handshake and credit frames go out at once; Batches queue as units. */
-class Conn {
+class Conn implements Wire {
   private readonly subs = new Map<number, ServedSub>();
   private readonly claims = new Map<bigint, {readonly stream: string; readonly epoch: bigint}>();
   private units: Unit[] = [];
@@ -109,7 +178,6 @@ class Conn {
     return this.units.reduce((n, u) => n + (u.kind === 'content' ? Group.encode(u.group).length : QueueReply.encode(u.reply).length), 0);
   }
 
-  /** The Place went away under this connection, as a network loss would take it. */
   hangUp(code = 1006) {
     if (this.closed) return;
     this.drop();
@@ -130,8 +198,8 @@ class Conn {
   private receive(frame: Frame) {
     switch (frame.tag) {
       case 'Hello':
-        this.emit({tag: 'Welcome', values: [callerOf(this.caller), 1n, GRANT, 262144, 262144n, IDENTITY.digest,
-          IDENTITY.target, IDENTITY.n_place, 14000000n, 5184000000n, STORE, 0,
+        this.emit({tag: 'Welcome', values: [callerOf(this.caller), 1n, GRANT, 262144, 262144n, LOOPBACK.identity.digest,
+          LOOPBACK.identity.target, LOOPBACK.identity.n_place, 14000000n, 5184000000n, STORE, 0,
           {item_bytes: 262132, positions: 64, retained_bytes: 262144n}]});
         frame.values[0].forEach((_, i) => this.emit({tag: 'Placed', value: {tag: 'Ready', value: i}}));
         return;
@@ -190,7 +258,7 @@ class Conn {
     const claim = this.claims.get(handle);
     if (!claim || claim.epoch !== epoch) throw new Error('call on an unclaimed queue');
     const stream = this.net.stream(claim.stream);
-    const label = this.install.labelAt(position);
+    const label = this.install.labelAt(position, once ? arg : undefined);
     this.install.sent(label);
     let outcome = stream.replies.get(position);
     if (!outcome) {
@@ -220,7 +288,6 @@ class Conn {
     this.units.push({kind: 'content', publisher: now(), group: complete(sub, answer), round});
   }
 
-  /** Deliver the oldest held unit of a kind, or every held unit in one Batch. */
   release(what: Release): number | undefined {
     const units = what === 'all' ? this.units.splice(0) : (() => {
       const i = this.units.findIndex(u => u.kind === what);
@@ -238,7 +305,6 @@ class Conn {
     return Math.max(...units.map(u => u.publisher));
   }
 
-  /** Deliver each held unit as its own Batch, in order. */
   drain(): number | undefined {
     let publisher: number | undefined;
     while (this.units.length) publisher = this.release(this.units[0]!.kind);
@@ -262,8 +328,12 @@ function complete(sub: ServedSub, answer: Answer): Group {
   return {tag: 'Complete', values: [sub.id, Uint8Array.of(SELECTED), rows, [cover]]};
 }
 
-export class Loopback implements BoardTransport {
+export class Loopback implements BoardTransport, Net {
   readonly source = 'hirsel.16-loopback';
+  readonly binding = LOOPBACK;
+  readonly url = 'ws://local-board/hirsel';
+  readonly crashDurable = false;
+  private readonly stores = new Map<string, MemoryStorage>();
   readonly place = new Place();
   private readonly conns = new Set<Conn>();
   private readonly streams = new Map<string, Stream>();
@@ -278,15 +348,16 @@ export class Loopback implements BoardTransport {
   }
 
   async install(name: string, caller: string): Promise<Installation> {
-    const durable: Durable = {name, prefix: name.toLowerCase(), storage: new MemoryStorage(), next: 0,
-      labels: new Map(), intents: new Map(), uncertain: new Map(), phase: 'start', connected: false,
-      logs: {frames: [], connects: [], outbox_appends: [], sends: []}};
-    const install = new RealInstallation(this, durable, caller, true);
-    await install.open();
-    return install;
+    return RealInstallation.install(this, name, caller);
   }
 
-  effects(): readonly PlaceEffect[] { return [...this.place.effects]; }
+  storage(id: string): Storage {
+    let storage = this.stores.get(id);
+    if (!storage) this.stores.set(id, storage = new MemoryStorage());
+    return storage;
+  }
+
+  async effects(): Promise<readonly PlaceEffect[]> { return [...this.place.effects]; }
 
   async close() { for (const i of [...this.installs]) await i.stop(); }
 
@@ -315,9 +386,9 @@ export class Loopback implements BoardTransport {
 // --- The installation: a real Client plus the glue that reads it -----------------------------------------
 
 interface Durable {
+  readonly id: string;
   readonly name: string;
   readonly prefix: string;
-  readonly storage: MemoryStorage;
   readonly logs: ClientLogs;
   /** Intent id (the client's) to the label the laws use, and the decoded arguments seen for it. */
   readonly labels: Map<bigint, string>;
@@ -329,28 +400,12 @@ interface Durable {
   connected: boolean;
 }
 
-// One intent as the fold sees it, as in `signals.ts` `Folded`.
-interface Folded { readonly id: bigint; readonly order: bigint; readonly queue: bigint; position?: bigint; sent: boolean; decided: boolean }
+let installs = 0;
 
-// `signals.ts` `standing`, unchanged: an intent whose position the image's proof covers is in the image
-// already; without a proof for its queue a sent intent and every later one wait; a positionless
-// success is in every current, not-due image; anything else applies over the image.
-function standing(intent: Folded, proof: Proof | undefined, current: boolean, blocked: boolean): LocalIntent['standing'] | undefined {
-  if (intent.position !== undefined) {
-    const through = proof?.get(intent.queue);
-    if (through === undefined) { if (intent.sent || intent.decided) return 'withheld'; }
-    else if (through !== null && intent.position <= through) return;
-  } else if (intent.decided && current) return;
-  return blocked ? 'withheld' : intent.decided ? 'decided' : 'open';
-}
-
-interface Feed { readonly handle: Subscription<number, Record<string, unknown>, Record<string, unknown>>; readonly kind: Query['kind'];
-  readonly listeners: Set<() => void>; released: boolean; cache?: {epoch: number; publication: LocalPublication} }
-
-class RealInstallation implements Installation {
+export class RealInstallation implements Installation {
   readonly api: BoardApi;
   private client!: Client;
-  private conn?: Conn;
+  private conn?: Wire;
   private online: boolean;
   private held = false;
   lossy = false;
@@ -358,21 +413,27 @@ class RealInstallation implements Installation {
   private epoch = 0;
   private last: Stamps = {publisher: 0, decoder: 0};
   private pendingPublisher = 0;
-  private readonly feeds = new Set<Feed>();
-  private readonly byHandle = new WeakMap<object, Feed>();
-  /** Successes whose Fate published, kept until no image still owes them (as `signals.ts` keeps them). */
-  private readonly decided = new Map<bigint, Folded>();
+  private feeds!: LocalFeeds;
   private readonly stops: (() => void)[] = [];
   caller: string;
-  private readonly net: Loopback;
+  private readonly net: Net;
   private readonly durable: Durable;
 
-  constructor(net: Loopback, durable: Durable, caller: string, online: boolean) {
+  static async install(net: Net, name: string, caller: string): Promise<RealInstallation> {
+    const durable: Durable = {id: `${name}-${++installs}`, name, prefix: name.toLowerCase(), next: 0,
+      labels: new Map(), intents: new Map(), uncertain: new Map(), phase: 'start', connected: false,
+      logs: {frames: [], connects: [], outbox_appends: [], sends: []}};
+    const install = new RealInstallation(net, durable, caller, true);
+    await install.open(false);
+    return install;
+  }
+
+  constructor(net: Net, durable: Durable, caller: string, online: boolean) {
     this.net = net; this.durable = durable;
     this.caller = caller;
     this.online = online;
-    const command = (name: CommandName) => Object.assign((args: unknown) => this.call(name, args), {entry: ENTRIES[name]});
-    const subscribe = (name: keyof typeof QUERY_KIND) => (args: unknown) => this.subscribe(name, args);
+    const command = (name: CommandName) => Object.assign((args: unknown) => this.call(name, args), {entry: net.binding.entries[name]});
+    const subscribe = (name: QueryName) => (args: unknown) => this.subscribe(name, args);
     this.api = Object.freeze({
       boardWindow: subscribe('board_window'), boardAll: subscribe('board_all'), boardTally: subscribe('board_tally'),
       moveCard: command('move_card'), renameCard: command('rename_card'), increment: command('increment'),
@@ -384,14 +445,28 @@ class RealInstallation implements Installation {
   get name() { return this.durable.name; }
   get logs() { return this.durable.logs; }
 
-  async open() {
+  get holding() { return this.held; }
+  /** Subscriptions the application still holds open; each is sent again on every connection. */
+  get live() { return this.feeds.open; }
+  /** Online and not yet admitted: a quiet Place does not mean this installation has settled. */
+  get connecting() { return this.online && !this.stopped && this.client.state !== 'Ready'; }
+  private get binding() { return this.net.binding; }
+
+  async open(reopen: boolean) {
     const clock: Clock = {now: () => Date.now(), random: () => Math.random(),
       set: (fn, ms) => setTimeout(fn, ms).unref(), clear: id => clearTimeout(id as ReturnType<typeof setTimeout>)};
+    const b = this.binding, net = this.net;
+    const name = (want: Want) => b.names[b.wants.findIndex(w => w.identity.length === want.identity.length
+      && w.identity.every((byte, i) => byte === want.identity[i]))] ?? '?';
     this.client = await Client.open({
-      url: 'ws://local-board/hirsel', storage: this.durable.storage, crashDurable: false, wants: WANTS, kinds: KINDS,
-      stubs: STUBS, identity: IDENTITY, clock, returnedError: (_, bytes) => isError(bytes),
-      socket: () => this.socket(),
+      url: net.url, storage: net.storage(this.durable.id, reopen), crashDurable: net.crashDurable, wants: b.wants,
+      kinds: b.kinds, stubs: b.stubs, identity: b.identity, clock,
+      returnedError: (want, bytes) => b.refusal(name(want), bytes) !== undefined,
+      socket: (_, protocols) => this.socket(protocols),
+      ...(net.credential && {credential: () => net.credential!(this.caller)}),
     });
+    this.feeds = localFeeds(this.client, {label: `${this.durable.name}/`,
+      intentArgs: (key, args) => b.board(key.slice(key.indexOf('/') + 1), args)});
     this.net.adopt(this);
     this.stops.push(this.client.observe(unit => this.published(unit)));
     this.stops.push(this.client.observeIntents(() => { this.learn(); this.changed(); }));
@@ -400,7 +475,7 @@ class RealInstallation implements Installation {
     await this.settle();
   }
 
-  private socket(): Socket {
+  private socket(protocols: string[]): Socket {
     if (!this.online || this.stopped) {
       // No network: a socket that never opens.
       const dead: Socket = {binaryType: '', onopen: null, onmessage: null, onclose: null, onerror: null,
@@ -411,19 +486,19 @@ class RealInstallation implements Installation {
     // The installation's first connection is its install; every later one is a reconnect.
     if (this.durable.connected) this.logs.connects.push({phase: this.durable.phase});
     this.durable.connected = true;
-    this.conn = this.net.connect(this, this.caller);
+    this.conn = this.net.connect(this, this.caller, protocols);
     return this.conn.socket;
   }
 
   log(dir: 'in' | 'out', phase: string | undefined) { this.logs.frames.push({dir, phase: phase ?? this.durable.phase}); }
   sent(label: string) { this.logs.sends.push({intent: label, phase: this.durable.phase}); }
 
-  /** The label of this installation's intent stored at `position` on its queue. */
-  labelAt(position: bigint): string {
-    for (const p of this.client.pending()) {
-      if ((p.phase.tag === 'Sent' || p.phase.tag === 'Persisted') && p.phase.value === position) {
-        return this.durable.labels.get(intentKey(p.intent)) ?? `${this.durable.prefix}?`;
-      }
+  /** The label of the intent a call start carries: a numbered start by its queue position, a send-once by its arguments. */
+  labelAt(position: bigint, once?: Uint8Array): string {
+    for (const p of this.client.pending('arguments')) {
+      const found = once ? p.phase.tag !== 'Sent' && p.phase.tag !== 'Persisted' && equalBytes(p.arguments, once)
+        : (p.phase.tag === 'Sent' || p.phase.tag === 'Persisted') && p.phase.value === position;
+      if (found) return this.durable.labels.get(intentKey(p.intent)) ?? `${this.durable.prefix}?`;
     }
     return `${this.durable.prefix}?`;
   }
@@ -434,49 +509,30 @@ class RealInstallation implements Installation {
       const id = intentKey(p.intent);
       if (this.durable.intents.has(id)) continue;
       const decoded = this.client.decodeIntent(p);
-      if (decoded) this.durable.intents.set(id, {entry: decoded.key.replace(/^board\//, ''), args: decoded.args, want: p.entry});
+      if (!decoded) continue;
+      const entry = decoded.key.slice(decoded.key.indexOf('/') + 1);
+      this.durable.intents.set(id, {entry, args: this.binding.board(entry, decoded.args), want: p.entry});
     }
   }
 
   private published(unit: Publication) {
     if (unit.tag === 'Batch' && unit.content.length) this.last = {publisher: this.pendingPublisher, decoder: now()};
-    if (unit.tag !== 'Room' && unit.tag !== 'Latest') {
-      const retained = new Set(this.client.pending().filter(p => p.phase.tag === 'Retained').map(p => intentKey(p.intent)));
-      for (const fate of unit.fates) this.fated(fate, retained);
-    }
-    if ((unit.tag === 'Gap' && unit.scopeChanged) || (unit.tag === 'Ended' && unit.handle === undefined)) this.decided.clear();
+    if (unit.tag !== 'Room' && unit.tag !== 'Latest') for (const fate of unit.fates) this.fated(fate);
     this.changed();
   }
 
-  private fated(fate: Fate, retained: ReadonlySet<bigint>) {
-    if (fate.outcome.tag === 'LocallyUnknown') {
-      const known = this.durable.intents.get(fate.intent);
-      this.durable.uncertain.set(fate.intent, {intent: this.label(fate.intent), entry: known?.entry ?? '?', args: known?.args,
-        state: 'uncertain'});
-      return;
-    }
-    if (fate.outcome.tag !== 'Returned' || retained.has(fate.intent)) return;
+  // The outbox log keeps every intent the client ended `LocallyUnknown`.
+  private fated(fate: Fate) {
+    if (fate.outcome.tag !== 'LocallyUnknown') return;
     const known = this.durable.intents.get(fate.intent);
-    if (!known) return;
-    const position = fatePositions.get(fate);
-    const queue = [...this.client.pending('arguments')].find(p => intentKey(p.intent) === fate.intent)?.queue;
-    this.decided.set(fate.intent, {id: fate.intent, order: fate.intent, queue: queue ? intentKey(queue) : this.queueToken(),
-      ...(position !== undefined && {position}), sent: true, decided: true});
+    this.durable.uncertain.set(fate.intent, {intent: this.label(fate.intent), entry: known?.entry ?? '?', args: known?.args,
+      state: 'uncertain'});
   }
-
-  // The default queue's token, read from any stored intent of this session. Every board call joins it.
-  private queueToken(): bigint {
-    for (const p of this.client.pending()) if (p.queue.length) return intentKey(p.queue);
-    return this.lastQueue ?? 0n;
-  }
-  private lastQueue?: bigint;
 
   private label(id: bigint) { return this.durable.labels.get(id) ?? `${this.durable.prefix}?`; }
 
-  private changed() {
-    this.epoch++;
-    for (const feed of [...this.feeds]) for (const listener of [...feed.listeners]) listener();
-  }
+  // Advances the settle mark; the feeds observe the client themselves.
+  private changed() { this.epoch++; }
 
   phase(label: string) { this.durable.phase = label; }
 
@@ -497,9 +553,9 @@ class RealInstallation implements Installation {
     for (const p of this.client.pending('arguments')) {
       if (p.phase.tag !== 'Retained' || p.phase.value.tag !== 'Runner') continue;
       const [outcome] = p.phase.value.values;
-      const reason = outcome.tag === 'Returned' ? (decodeJson(outcome.value) as Decision & {tag: 'Error'}).reason.tag
+      const id = intentKey(p.intent), entry = this.durable.intents.get(id)?.entry ?? '?';
+      const reason = outcome.tag === 'Returned' ? this.binding.refusal(entry, outcome.value) ?? 'Ok'
         : outcome.tag === 'Refused' ? outcome.value.tag : outcome.tag;
-      const id = intentKey(p.intent);
       out.push({intent: this.label(id), args: this.durable.intents.get(id)?.args, reason});
     }
     return out;
@@ -523,31 +579,29 @@ class RealInstallation implements Installation {
   dropReplies(on: boolean) { this.lossy = on; }
   private deliver(publisher: number | undefined) { if (publisher !== undefined) this.pendingPublisher = publisher; }
 
-  flush(conn: Conn) { if (conn === this.conn && !this.held) this.deliver(conn.drain()); }
-  flushAll(sender: Conn) { if (this.conn && this.conn !== sender) this.flush(this.conn); }
+  flush(conn: Wire) { if (conn === this.conn && !this.held) this.deliver(conn.drain()); }
+  flushAll(sender: Wire) { if (this.conn && this.conn !== sender) this.flush(this.conn); }
 
   stamps() { return this.last; }
 
   coverage(handle: object) {
-    const feed = this.byHandle.get(handle);
-    const publication = feed && this.current(feed);
+    const publication = this.feeds.feed(handle as SubscriptionControl)?.current();
     return publication?.tag === 'Ready' ? publication.coverage : undefined;
   }
 
   resources(): Resources {
-    let observers = 0, subscriptions = 0, interests = 0;
-    for (const feed of this.feeds) {
-      observers += feed.listeners.size;
-      const state = subscriptionReader(feed.handle)?.state as Sub | undefined;
+    let subscriptions = 0, interests = 0;
+    for (const handle of this.feeds.handles()) {
+      const state = subscriptionReader(handle as never)?.state as Sub | undefined;
       if (state?.active) { subscriptions++; if (state.wireId !== undefined) interests++; }
     }
-    return {subscriptions, interests, observers, leases: 0, stagedBytes: this.conn?.stagedBytes ?? 0, outbox: this.outbox().length};
+    return {subscriptions, interests, observers: this.feeds.observers, leases: 0, stagedBytes: this.conn?.stagedBytes ?? 0, outbox: this.outbox().length};
   }
 
   async restart(): Promise<Installation> {
     await this.stop();
     const next = new RealInstallation(this.net, this.durable, this.caller, false);
-    await next.open();
+    await next.open(true);
     return next;
   }
 
@@ -556,10 +610,10 @@ class RealInstallation implements Installation {
     this.stopped = true;
     this.online = false;
     for (const stop of this.stops.splice(0)) stop();
+    this.feeds.close();
     this.conn?.hangUp();
     this.conn = undefined;
     await this.client.close();
-    for (const feed of this.feeds) { feed.released = true; feed.listeners.clear(); }
     this.net.drop(this);
   }
 
@@ -578,118 +632,42 @@ class RealInstallation implements Installation {
       const mark = this.epoch + this.logs.frames.length * 7919;
       quiet = mark === seen ? quiet + 1 : 0;
       seen = mark;
+      if (quiet === 4 && this.net.quiet) {
+        await this.net.quiet();
+        if (this.epoch + this.logs.frames.length * 7919 !== seen) quiet = 0;
+      }
     }
   }
 
   private call(name: CommandName, args: unknown) {
-    const index = NAMES.indexOf(name);
+    const b = this.binding, want = b.wants[b.names.indexOf(name)]!;
     const phase = this.durable.phase, n = ++this.durable.next, label = `${this.durable.prefix}${n}`;
-    const pending = this.client.call(WANTS[index]!, encodeJson(args), bytes => decodeJson(bytes));
+    const pending = this.client.call(want, b.args(name, args), bytes => b.result(name, bytes));
     this.durable.labels.set(pending.intent, label);
-    this.durable.intents.set(pending.intent, {entry: name, args, want: WANTS[index]!});
+    this.durable.intents.set(pending.intent, {entry: name, args, want});
     void pending.stored?.then(() => this.logs.outbox_appends.push({intent: label, phase}), () => {});
     void pending.catch(() => {});
     return pending;
   }
 
-  private subscribe(name: keyof typeof QUERY_KIND, args: unknown) {
-    const kind = QUERY_KIND[name];
-    const handle = this.client.subscribe(ENTRIES[name].want, encodeJson(args), subscriptionCodec(kind));
-    const feed: Feed = {handle, kind, listeners: new Set(), released: false};
-    this.feeds.add(feed);
-    this.byHandle.set(handle, feed);
-    const local: LocalFeed = {
-      query: QUERIES[kind], args, codec: localCodec,
-      current: () => this.current(feed),
-      observe: listener => {
-        const once = () => listener();
-        feed.listeners.add(once);
-        return () => { feed.listeners.delete(once); };
-      },
-      release: () => {
-        if (feed.released) return;
-        feed.released = true;
-        handle.unsubscribe();
-        this.feeds.delete(feed);
-      },
-      pin: () => this.pin(feed),
-    };
-    attachLocalFeed(handle, local);
+  private subscribe(name: QueryName, args: unknown) {
+    const kind = QUERY_KIND[name], b = this.binding;
+    const handle = this.client.subscribe(b.entries[name].want, b.args(name, args), b.subscription(kind));
+    this.feeds.attach(handle, {query: b.queries[kind], args, codec: b.codec,
+      unavailable: value => b.denied(value) ? 'Revoked' : undefined, pin: () => this.pin(handle)});
     return handle;
   }
 
-  private async pin(feed: Feed): Promise<Pin> {
-    const state = subscriptionReader(feed.handle)?.state as Sub | undefined;
+  private async pin(handle: SubscriptionControl): Promise<Pin> {
+    const state = subscriptionReader(handle as never)?.state as Sub | undefined;
     if (!state?.image || state.restored) return {tag: 'Incomplete', missing: []};
     // The client's kept images need crash-durable storage; `KeptImages.pin` reports what it can do.
-    const result = await this.client.kept.pin({key: `${this.durable.name}/${feed.handle.id}`, caller: callerOf(this.caller),
-      basis: {id: `${this.durable.name}/h${feed.handle.id}`, version: 0n}, snapshot: {value: state.image.value.raw, rows: []},
+    const result = await this.client.kept.pin({key: `${this.durable.name}/${handle.id}`, caller: this.binding.caller(this.caller),
+      basis: {id: `${this.durable.name}/h${handle.id}`, version: 0n}, snapshot: {value: state.image.value.raw, rows: []},
       cover: [], progress: [], release: [], needs: [], maxBytes: 1 << 20} as unknown as Parameters<Client['kept']['pin']>[0]);
     if (result.tag === 'Ready') return {tag: 'Ready', basis: {id: `${this.durable.name}/pin`, freshness: 'saved'},
       bytes: BigInt(result.bytes), unpin: async () => { await result.unpin(); }};
     return result.tag === 'Capacity' ? {tag: 'Capacity', required: BigInt(result.required), available: BigInt(result.available)}
       : result.tag === 'Refused' ? {tag: 'Refused'} : {tag: 'Unsupported'};
   }
-
-  private current(feed: Feed): LocalPublication {
-    if (feed.released || this.stopped) return {tag: 'Ended'};
-    if (feed.cache?.epoch === this.epoch) return feed.cache.publication;
-    const publication = this.publish(feed);
-    feed.cache = {epoch: this.epoch, publication};
-    return publication;
-  }
-
-  private publish(feed: Feed): LocalPublication {
-    const state = subscriptionReader(feed.handle)?.state as Sub | undefined;
-    if (!state?.active) return {tag: 'Ended'};
-    const live = this.client.state === 'Ready';
-    if (!state.image) return live ? {tag: 'Pending'} : {tag: 'Unavailable', reason: 'Offline'};
-    if ((state.image.value.decoded as number) === DENIED) return {tag: 'Unavailable', reason: 'Revoked'};
-    const image = new Map<string, ReadonlyMap<string, unknown>>();
-    for (const name of SLOT_NAMES[feed.kind]) {
-      const slot = state.image.slots.get(name);
-      image.set(name, new Map([...(slot?.entries ?? [])].map(([key, v]) => [key, v.decoded])));
-    }
-    const coverage: Record<string, Coverage> = {};
-    for (const [slot, cover] of state.cover ?? []) {
-      const name = SLOT_NAMES[feed.kind][slot];
-      if (name !== undefined) coverage[name] = localCover(cover);
-    }
-    const current = !state.restored;
-    return {tag: 'Ready', basis: {id: `${this.durable.name}/h${feed.handle.id}#${this.epoch}`, freshness: current && live ? 'live' : 'saved'},
-      repairing: false, image, coverage, intents: this.intents(state, current)};
-  }
-
-  // The session's stored intents over one image, folded as `signals.ts` `refresh` folds them.
-  private intents(state: Sub, current: boolean): LocalIntent[] {
-    const folded: Folded[] = [];
-    for (const p of this.client.pending('arguments')) {
-      if (p.queue.length === 0 || p.phase.tag === 'Retained') continue;
-      const id = intentKey(p.intent);
-      this.lastQueue = intentKey(p.queue);
-      folded.push({id, order: p.order, queue: intentKey(p.queue), sent: p.phase.tag === 'Sent', decided: false,
-        ...((p.phase.tag === 'Persisted' || p.phase.tag === 'Sent') && {position: p.phase.value})});
-    }
-    for (const d of this.decided.values()) if (!folded.some(f => f.id === d.id)) folded.push(d);
-    folded.sort((a, b) => a.order < b.order ? -1 : a.order > b.order ? 1 : 0);
-    const out: LocalIntent[] = [];
-    let blocked = false;
-    for (const f of folded) {
-      const s = standing(f, current ? state.proof : undefined, current && !state.due, blocked);
-      if (s === 'withheld') blocked = true;
-      if (s === undefined) { if (f.decided) this.decided.delete(f.id); continue; }
-      const known = this.durable.intents.get(f.id);
-      if (!known) continue;
-      out.push({id: f.id, order: f.order, want: known.want, args: known.args, standing: s});
-    }
-    return out;
-  }
 }
-
-function localCover(cover: Cover): Coverage {
-  if (cover.tag === 'Opaque') return {tag: 'Opaque'} as unknown as Coverage;
-  return {tag: 'Covered', spans: cover.spans.map(([lo, hi]) => ({
-    lo: lo === null ? {tag: 'Unbounded'} : {tag: 'Included', key: lo},
-    hi: hi === null ? {tag: 'Unbounded'} : {tag: 'Excluded', key: hi}}))} as Coverage;
-}
-

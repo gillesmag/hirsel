@@ -80,6 +80,13 @@ pub type Notice: codec + send {
     to: String
 }
 
+// One write the Place committed, in commit order. `op` is an increment's `by` or a notice's id, else 0.
+pub type Effect: codec + send {
+    caller: store.Caller,
+    entry: String,
+    op: u64
+}
+
 pub type Refusal: codec + send = Missing | Conflict(u64) | Unauthorized | Unavailable
 
 // The query value says whether the caller could read; a refused read publishes no selection.
@@ -91,7 +98,8 @@ type Board: shareable + send {
     roster: store.Table[store.Caller, Member],
     tallies: store.Table[u64, Tally],
     notices: store.Table[u64, Notice],
-    owner: store.Table[u64, store.Caller]
+    owner: store.Table[u64, store.Caller],
+    effects: store.Table[u64, Effect]
 }
 
 const LAST: u64 = 18446744073709551615u64
@@ -154,6 +162,32 @@ fn comments_table(h: Board) -> store.Table[(u64, u64, u64), Comment] {
 
 fn tallies_table(h: Board) -> store.Table[u64, Tally] {
     clone(h.tallies)
+}
+
+fn effects_table(h: Board) -> store.Table[u64, Effect] {
+    clone(h.effects)
+}
+
+fn record(
+    mut tx: store.Tx,
+    h: Board,
+    caller: store.Caller,
+    entry: String,
+    op: u64,
+) -> Result[(), Refusal] {
+    let mut next = 0u64
+    while true {
+        match store.fetch(tx, h.effects, next) {
+            Ok(None) => break,
+            Ok(Some(_)) => {
+                next += 1u64
+            },
+            Error(_) => return Error(Unavailable),
+        }
+    }
+    store.put(mut tx, h.effects, next, Effect(caller: clone(caller), entry: clone(entry), op: op))
+        ?=> |_| Unavailable
+    Ok(())
 }
 
 fn tally_slots() -> Result[runner.Slots[Board], runner.RegisterError] {
@@ -230,6 +264,26 @@ fn board_tally(
     Ok(runner.Answer(value: Allowed, covers: take covers))
 }
 
+// The Place's effect ledger, readable by the board's owner alone.
+fn board_effects(
+    tx: store.Tx,
+    h: Board,
+    caller: store.Caller,
+    take _all: (),
+) -> Result[runner.Answer[Access], Capacity] {
+    match store.fetch(tx, h.owner, 0u64) {
+        Ok(Some(owner)) => if owner != caller {
+            return Ok(runner.Answer(value: Denied, covers: runner.covers()))
+        },
+        _ => return Ok(runner.Answer(value: Denied, covers: runner.covers())),
+    }
+    let runner.Answer(
+        value: _,
+        covers: take covers,
+    ) = runner.table_answer("effects", h.effects, Unbounded, Unbounded)?
+    Ok(runner.Answer(value: Allowed, covers: take covers))
+}
+
 // Writing needs both grants: a caller cannot change what it may not read.
 fn may_write(tx: store.Tx, h: Board, caller: store.Caller) -> bool {
     let member = grant(tx, h, caller)
@@ -262,6 +316,7 @@ fn move_card(
     let key = (edit.project, edit.card)
     let next = move(writable(tx, h, caller, key)?, edit)?
     store.put(mut tx, h.cards, key, clone(next)) ?=> |_| Unavailable
+    record(mut tx, h, caller, "move_card", 0u64)?
     Ok(take next)
 }
 
@@ -274,6 +329,7 @@ fn rename_card(
     let key = (edit.project, edit.card)
     let next = rename(writable(tx, h, caller, key)?, edit)?
     store.put(mut tx, h.cards, key, clone(next)) ?=> |_| Unavailable
+    record(mut tx, h, caller, "rename_card", 0u64)?
     Ok(take next)
 }
 
@@ -295,6 +351,7 @@ fn increment(
     let next = current + bump.by
     store.put(mut tx, h.tallies, bump.counter, Tally(counter: bump.counter, value: next))
         ?=> |_| Unavailable
+    record(mut tx, h, caller, "increment", bump.by)?
     Ok(next)
 }
 
@@ -310,6 +367,7 @@ fn send_once(
     }
     let id = notice.id
     store.put(mut tx, h.notices, id, take notice) ?=> |_| Unavailable
+    record(mut tx, h, caller, "send_once", id)?
     Ok(id)
 }
 
@@ -327,6 +385,7 @@ fn claim(
     }
     store.put(mut tx, h.owner, 0u64, clone(caller)) ?=> |_| Unavailable
     store.put(mut tx, h.roster, clone(caller), Member(read: true, write: true)) ?=> |_| Unavailable
+    record(mut tx, h, caller, "claim", 0u64)?
     Ok(board.project)
 }
 
@@ -348,6 +407,7 @@ fn add_card(
     }
     let Placed(project: _, card: take card) = take placed
     store.put(mut tx, h.cards, key, clone(card)) ?=> |_| Unavailable
+    record(mut tx, h, caller, "add_card", 0u64)?
     Ok(take card)
 }
 
@@ -369,6 +429,7 @@ fn add_comment(
     let n = posted.n
     let Posted(project: _, n: _, comment: take comment) = take posted
     store.put(mut tx, h.comments, key, take comment) ?=> |_| Unavailable
+    record(mut tx, h, caller, "add_comment", 0u64)?
     Ok(n)
 }
 
@@ -385,10 +446,13 @@ fn set_member(
     }
     let Membership(member: take member, grant: take granted) = take change
     store.put(mut tx, h.roster, take member, take granted) ?=> |_| Unavailable
+    record(mut tx, h, caller, "set_member", 0u64)?
     Ok(())
 }
 
-fn place(mut registry: runner.Registry[(), Board]) -> Result[(), runner.RegisterError] {
+fn place(
+    mut registry: runner.Registry[jwtbind.PublicGrant, Board],
+) -> Result[(), runner.RegisterError] {
     runner.query_as(
         mut registry,
         code.describe(board_window),
@@ -452,6 +516,14 @@ fn place(mut registry: runner.Registry[(), Board]) -> Result[(), runner.Register
         code.describe(add_comment),
         65536u64,
         runner.DEFAULT_STEPS,
+    )?
+    let effect_slots = runner.table_slot("effects", code.describe(effects_table))?
+    runner.query_as(
+        mut registry,
+        code.describe(board_effects),
+        take effect_slots,
+        1048576u64,
+        runner.DEFAULT_STEPS,
     )
 }
 
@@ -471,6 +543,8 @@ fn schema(mut d: store.Declare) -> Result[Board, store.Error] {
     let notices = store.finish(mut d, take notices)?
     let owner: store.TableDecl[u64, store.Caller] = store.declare_table(mut d, "owner")?
     let owner = store.finish(mut d, take owner)?
+    let effects: store.TableDecl[u64, Effect] = store.declare_table(mut d, "effects")?
+    let effects = store.finish(mut d, take effects)?
     Ok(Board(
         cards: take cards,
         comments: take comments,
@@ -478,12 +552,182 @@ fn schema(mut d: store.Declare) -> Result[Board, store.Error] {
         tallies: take tallies,
         notices: take notices,
         owner: take owner,
+        effects: take effects,
     ))
 }
 
-pub fn main(args: Args, clock: Clock) -> Result[(), Exit] waits {
-    let serve = scoped fn() -> Result[(), Exit] waits {
-        Ok(())
+const PLACE_BYTES: u64 = 16777216u64
+
+const LOCAL_ISSUER: u8 = 2u8
+
+// The local issuer's public keys, from `-- --jwks <JWKS>`.
+fn jwks(a: Args, errors: Stderr) -> Result[String, Exit] waits {
+    let mut i = 0u64
+    while i + 1u64 < args.len(a) {
+        if option.unwrap(args.get(a, i)) == "--jwks" {
+            let Some(keys) = args.get(a, i + 1u64) else {
+                break
+            }
+            return Ok(string.from(keys))
+        }
+        i += 1
     }
-    runner.launch_server(args, clock, code.describe(place), code.describe(schema), serve)
+    let _ = stderr.write(errors, "board: pass -- --jwks <JWKS>")
+    Error(Exit(status: 2u8))
+}
+
+// Every local token the issuer signs names its caller; the roster decides what that caller may do.
+fn bind(
+    grant: jwtbind.PublicGrant,
+    credential: Bytes,
+) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
+    let jwtbind.Verified(
+        caller: take caller,
+        expires_at_ms: expires_at_ms,
+        claims: _,
+    ) = jwtbind.verify_public(grant, credential)?
+    Ok(Named(runner.BoundCaller(caller: take caller, expires_at_ms: Some(expires_at_ms))))
+}
+
+fn mint(seed: jwtbind.PublicGrant, _h: Board, _input: ()) -> Result[jwtbind.PublicGrant, Capacity] {
+    Ok(jwtbind.share_public(seed))
+}
+
+fn grants(
+    clock: Clock,
+    keys: String,
+) -> runner.Grants[jwtbind.PublicGrant, Board, jwtbind.PublicGrant] {
+    let mut local = jwtbind.issuer_defaults(
+        "https://place.local.invalid",
+        "place-starter",
+        LOCAL_ISSUER,
+        std.jwt.allow(EdDsa),
+    )
+    local.max_life_s = 3600u64
+    let verifier = result.unwrap(jwtbind.static_verifier(take local, keys, clock))
+    let for_bind = runner.Mint(
+        seed: jwtbind.public_grant(verifier),
+        mint: mint,
+        mint_bytes: 65536u64,
+        mint_steps: runner.DEFAULT_STEPS,
+    )
+    runner.Grants(attempt: None, call: None, claim: None, bind: Some(take for_bind))
+}
+
+pub fn replay() -> runner.ReplayEntry[jwtbind.PublicGrant, Board] {
+    runner.replay_entry(code.describe(place), code.describe(schema), PLACE_BYTES)
+}
+
+pub fn main(
+    directory: Dir,
+    net: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    process: Process,
+    errors: Stderr,
+    trace_sink: Telemetry,
+) -> Result[(), Exit] waits {
+    let Some(
+        _,
+    ) = runner.launch_factory(
+        clock,
+        code.describe(place),
+        code.describe(schema),
+        code.describe(serve),
+    )? else {
+        return Ok(())
+    }
+    runner.store_place(
+        process,
+        errors,
+        tasks,
+        scoped fn() -> Result[runner.PlaceSetup[jwtbind.PublicGrant, Board, ()], runner.MainError] {
+            configuration(directory, net, clock, random, tasks, args, errors, trace_sink)
+        },
+    )
+}
+
+fn serve(
+    directory: Dir,
+    net: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    process: Process,
+    errors: Stderr,
+    trace_sink: Telemetry,
+) -> Result[(), Exit] waits {
+    runner.serve_main(
+        process,
+        errors,
+        tasks,
+        scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+            let setup = configuration(
+                directory,
+                net,
+                clock,
+                random,
+                tasks,
+                args,
+                errors,
+                trace_sink,
+            )?
+            let config = runner.place_config(
+                take setup,
+                Some(runner.wire(code.describe(bind), jwtbind.BIND_BYTES, jwtbind.BIND_STEPS)),
+                Some(grants(clock, jwks(args, errors) ?=> Usage)),
+                None,
+            )
+                ?=> Start
+            Ok(
+                runner.serve_installed(
+                    args,
+                    take config,
+                    take stop,
+                    result.unwrap(runner.status_root()),
+                    errors,
+                )
+                    ?=> Start,
+            )
+        },
+    )
+}
+
+fn configuration(
+    directory: Dir,
+    net: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    args: Args,
+    errors: Stderr,
+    trace_sink: Telemetry,
+) -> Result[runner.PlaceSetup[jwtbind.PublicGrant, Board, ()], runner.MainError] {
+    Ok(runner.PlaceSetup(
+        startup: None,
+        backing: runner.group_store_target(directory),
+        sizes: store.default_settings(),
+        selection: runner.launch_selection(args) ?=> Usage,
+        place: code.describe(place),
+        n_place: PLACE_BYTES,
+        schema: code.describe(schema),
+        session: runner.wire_defaults(65536u64, std.http_origin.native_origin()),
+        max_sessions: 16u64,
+        proxies: list.new(),
+        publisher_bytes: Some(8388608u64),
+        listen: Network(Addr(ip: V4(127, 0, 0, 1), port: 0u16)),
+        net: net,
+        tasks: tasks,
+        clock: clock,
+        random: random,
+        telemetry: trace_sink,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+        trigger_entries: runner.triggers.empty_entries(),
+        idle: None,
+        http: None,
+        members: None,
+    ))
 }

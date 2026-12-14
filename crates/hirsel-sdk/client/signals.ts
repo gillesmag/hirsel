@@ -19,10 +19,10 @@ export interface Projection {
 type Layer = Map<View, ImageEdits>;
 type Preview = Folded & {readonly project: (projection: Projection) => void};
 
-type Standing = 'open' | 'decided' | 'withheld';
+export type Standing = 'open' | 'decided' | 'withheld';
 // One stored intent as the fold sees it: its queue token, its position once it has one, whether it
 // has been sent, and whether its success has been delivered.
-interface Folded {
+export interface Folded {
   readonly id: bigint;
   readonly order: bigint;
   readonly queue: bigint;
@@ -35,7 +35,7 @@ interface Folded {
 // its queue the image cannot say whether a sent intent is in it, so the intent and every later one
 // wait for a Complete. A success with no position is in every image that is current and not due
 // when its Fate publishes. Anything else applies over the image.
-function standing(intent: Folded, proof: Proof | undefined, current: boolean, blocked: boolean): Standing | undefined {
+export function standing(intent: Folded, proof: Proof | undefined, current: boolean, blocked: boolean): Standing | undefined {
   const through = proof?.get(intent.queue);
   if (intent.position !== undefined) {
     if (through === undefined) { if (intent.sent || intent.decided) return 'withheld'; }

@@ -334,6 +334,6 @@ export class Synthetic implements BoardTransport {
     for (const c of this.clients) if (c !== sender) c.flush();
   }
 
-  effects() { return [...this.place.effects]; }
+  async effects() { return [...this.place.effects]; }
   async close() {}
 }

@@ -1,4 +1,4 @@
-import { type Change, type Frozen, type Subscription } from './image.js';
+import { type Change, type Frozen, type Proof, type Subscription } from './image.js';
 import type { PendingIntent } from './protocol/step.js';
 import { type Publications } from './publication.js';
 export interface Projection {
@@ -7,6 +7,16 @@ export interface Projection {
     delete<V, Slots extends object, Keys extends Record<keyof Slots, unknown>, S extends keyof Slots>(sub: Subscription<V, Slots, Keys>, slot: S, key: NoInfer<Keys[S]>): void;
     value<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(sub: Subscription<V, Slots, Keys>, value: NoInfer<V>): void;
 }
+export type Standing = 'open' | 'decided' | 'withheld';
+export interface Folded {
+    readonly id: bigint;
+    readonly order: bigint;
+    readonly queue: bigint;
+    position?: bigint;
+    sent: boolean;
+    decided: boolean;
+}
+export declare function standing(intent: Folded, proof: Proof | undefined, current: boolean, blocked: boolean): Standing | undefined;
 /** A tracked handle with the same entry and arguments as `handle`, or `handle` tracked. */
 export type Live = <V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(handle: Subscription<V, Slots, Keys>) => Subscription<V, Slots, Keys>;
 export type PreviewFn = (args: any, projection: Projection, live: Live) => void;

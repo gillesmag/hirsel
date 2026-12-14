@@ -51,6 +51,8 @@ browser_sources!(
     "local.d.ts",
     "local-domain.js",
     "local-domain.d.ts",
+    "local-feed.js",
+    "local-feed.d.ts",
     "memory.js",
     "memory.d.ts",
     "node.js",

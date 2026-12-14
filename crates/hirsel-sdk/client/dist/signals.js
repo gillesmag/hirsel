@@ -43,7 +43,7 @@ import { fatePositions } from './publication.js';
  * @param {boolean} blocked
  * @returns {Standing | undefined}
  */
-function standing(intent, proof, current, blocked) {
+export function standing(intent, proof, current, blocked) {
     const through = proof?.get(intent.queue);
     if (intent.position !== undefined) {
         if (through === undefined) {
